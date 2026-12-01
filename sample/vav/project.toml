@@ -1,0 +1,3 @@
+name = "sample-for-verification"
+analyse = ["src", "include", "defects"]
+cmake_args = ["-DLOCKER_DEFECTS=ON"]
