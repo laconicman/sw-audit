@@ -20,6 +20,10 @@ class ConfigTest(unittest.TestCase):
         self.dir = self.td.name
 
     def write_toml(self, text, name="project.toml"):
+        # analyse is a required key; tests that do not exercise it get
+        # a valid default appended
+        if "analyse" not in text:
+            text += 'analyse = ["src"]\n'
         path = os.path.join(self.dir, name)
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(text)
@@ -46,11 +50,15 @@ class ConfigTest(unittest.TestCase):
         path = self.write_toml('name = "minimal"\n')
         r = self.run_cfg(path)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout, "PROJECT_NAME=minimal\n")
+        self.assertEqual(
+            r.stdout,
+            "PROJECT_NAME=minimal\nANALYSE=(src)\nCMAKE_ARGS=()\n")
         self.assertEqual(r.stderr, "")
         r = self.run_cfg(path, "--show")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout, "name = minimal\n")
+        self.assertEqual(
+            r.stdout,
+            'name = minimal\nanalyse = ["src"]\ncmake_args = []\n')
 
     def test_name_charsets(self):
         for name in ("a", "a.b-c_d", "org/proj", "a..b", "A/9.z-Z_0"):
@@ -95,6 +103,65 @@ class ConfigTest(unittest.TestCase):
         r = self.run_cfg(os.path.join(self.dir, "nope.toml"))
         self.assertEqual(r.returncode, 2)
         self.assertIn("cannot read", r.stderr)
+
+    def test_analyse_required(self):
+        r = self.run_cfg(self.write_toml('name = "x"\nanalyse = []\n'))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("analyse", r.stderr)
+        # a toml without the key at all
+        path = os.path.join(self.dir, "bare.toml")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write('name = "x"\n')
+        r = self.run_cfg(path)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("missing required key analyse", r.stderr)
+
+    def test_analyse_entries_validated(self):
+        bad = [
+            'analyse = ["src", ""]',
+            'analyse = ["/abs"]',
+            'analyse = ["a/../b"]',
+            'analyse = [".."]',
+            'analyse = ["."]',
+            'analyse = ["./src"]',
+            'analyse = ["src//lib"]',
+            'analyse = ["src/"]',
+            'analyse = [42]',
+            'analyse = "src"',
+        ]
+        for text in bad:
+            with self.subTest(text=text):
+                r = self.run_cfg(self.write_toml(f'name = "x"\n{text}\n'))
+                self.assertEqual(r.returncode, 2, text)
+                self.assertIn("analyse", r.stderr)
+
+    def test_analyse_emit_quoted(self):
+        path = self.write_toml(
+            'name = "x"\nanalyse = ["src dir", "a/b"]\n')
+        r = self.run_cfg(path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ANALYSE=('src dir' a/b)\n", r.stdout)
+
+    def test_cmake_args_rules(self):
+        good = self.write_toml(
+            'name = "x"\nanalyse = ["src"]\n'
+            'cmake_args = ["-DLOCKER_DEFECTS=ON", "-DCMAKE_FOO=a b"]\n')
+        r = self.run_cfg(good)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(
+            "CMAKE_ARGS=(-DLOCKER_DEFECTS=ON '-DCMAKE_FOO=a b')\n", r.stdout)
+        bad = [
+            'cmake_args = "-DX"',
+            'cmake_args = [1]',
+            'cmake_args = ["a\\nb"]',
+            'cmake_args = ["a$b"]',
+            'cmake_args = ["a`b`"]',
+        ]
+        for text in bad:
+            with self.subTest(text=text):
+                r = self.run_cfg(self.write_toml(f'name = "x"\n{text}\n'))
+                self.assertEqual(r.returncode, 2, text)
+                self.assertIn("cmake_args", r.stderr)
 
 
 if __name__ == "__main__":
