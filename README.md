@@ -17,10 +17,12 @@ The engine never derives one location from another:
 - **engine** - the directory of the `sw-audit` script. Read-only; the engine never writes there and does not `cd` there.
 - **`--tree`** - the code under verification. Must exist; never written.
 - **`--vav`** - the description folder holding `project.toml`, which must be a regular file (a symlink is rejected). Must exist; never written.
-- **`--out`** - evidence of this run: `status.txt`, `run-id`, `provenance.txt`, `logs/`. Created if absent.
+- **`--out`** - evidence of this run: `status.txt`, `run-id`, `inputs`, `provenance.txt`, `logs/`. Created if absent.
 - **`--work`** - build products and caches. Default `$PWD/sw-audit-work`; created if absent. `<work>/tools/bin` is prepended to `PATH`, so user-installed tools land there.
 
 `--out` and `--work` must be disjoint from `--tree`, `--vav` and the engine directory and from each other, in both directions - neither may equal, contain or lie inside the other (`--tree` and `--vav` are unconstrained relative to each other). All paths are resolved to absolute form before use.
+
+An `--out` is bound to its inputs: on first use the engine digests `--tree` and `--vav` and records them in `<out>/inputs` next to `run-id`. A later command on the same `--out` with different inputs is refused (exit 2, "use a new --out"), so evidence of one run is never mixed with another's. The digest is taken at the start of every command and confirmed again at the end by the `provenance` step, which reports `ERROR` ("changed during the run") if the tree or description folder changed mid-run.
 
 ## Verdicts and exit codes
 
@@ -42,7 +44,7 @@ Every command a step runs is logged with the command as the first line and `[exi
 - `SAN_TIMEOUT` - per-probe time limit under sanitizers (default `60`).
 - `CLANG_TIDY` - explicit clang-tidy binary; otherwise the first of `clang-tidy`, `clang-tidy-21` ... `clang-tidy-14` found on `PATH`.
 
-When a needed tool is missing the engine exits 2 listing it and suggests `setup/install-tools.sh` - a separate utility the engine never calls: `check` reports present/missing tools with their Debian/Ubuntu packages, `system` apt-installs them (prints the command when not root), `user --work DIR` installs gcovr into a venv under `<work>/tools` (needs network). The engine itself never touches the network.
+When a needed tool is missing the affected step records `ERROR` (the run exits 2; under `all` the remaining steps still run) and the engine suggests `setup/install-tools.sh` - a separate utility the engine never calls: `check` reports present/missing tools with their Debian/Ubuntu packages, `system` apt-installs them (prints the command when not root), `user --work DIR` installs gcovr into a venv under `<work>/tools` (needs network). The engine itself never touches the network.
 
 ## Layout
 
@@ -55,6 +57,7 @@ steps/provenance.sh      run id, engine and tree/vav identities
 config/tools.sh          tool arguments and environment knobs
 probe/p_*.c, p_move.cpp  the eight probes
 tools/project_config.py  project.toml loader (Python >= 3.11, stdlib only)
+tools/cov_unexecuted.py  zero-count lines of a gcovr JSON report
 setup/install-tools.sh   optional tool installer (not called by the engine)
 norms/gost-r-iec-60880-2010.tsv   clause table for norm citations
 tests/                   unittest suite and the minimal fixture

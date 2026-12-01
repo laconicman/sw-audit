@@ -3,37 +3,39 @@
 # be caught by a specific tool.
 #
 # ГОСТ Р МЭК 60880-2010, 14.3.2 «Аттестация инструментальных программ», п. 14.3.2.3
-# (paraphrase: the tool attestation strategy accounts for analysis of the tool's development process and vendor information, the adequacy of its documentation, testing and validation of the tool, its assessment in use, and experience with it)
+# (paraphrase: the strategy for qualifying a tool takes into account, among other things, testing and validation of the tool; this step is evidence for that item)
 #
 # Builds under <work>/probe, logs under <out>/logs/probe/, summary at
 # <out>/logs/probe-summary.txt. A detector that stays silent makes the
 # step ERROR.
 
-# Expected detector hits: <probe>|<detector>|<fixed string>. Patterns
-# are matched with grep -F against the tool output only (log_body: the
-# "$ cmd" head and "[exit N]" tail of each run log are excluded), so a
-# check name or flag that appears in the command line cannot fake a
-# hit; bracketed forms ([id], [-W...], [check.name]) are the tags the
-# tools actually print. The "gcovr" detector for p_branch is checked
-# separately via the coverage summary.
+# Expected detector hits: <probe>|<detector>|<log>|<fixed string>, where
+# <log> is the prefix of the run log under <out>/logs/probe/ the
+# detector reads (cppcheck, san, gcc, tidy). Patterns are matched with
+# grep -F against the tool output only (log_body: the "$ cmd" head and
+# "[exit N]" tail of each run log are excluded), so a check name or flag
+# that appears in the command line cannot fake a hit; bracketed forms
+# ([id], [-W...], [check.name]) are the tags the tools actually print.
+# The "gcovr" detector for p_branch is checked separately via the
+# coverage summary.
 PROBE_EXPECT=(
-    'p_oob.c|cppcheck|[arrayIndexOutOfBounds]'
-    'p_oob.c|asan|AddressSanitizer: global-buffer-overflow'
-    'p_shift.c|cppcheck|[shiftTooManyBits]'
-    'p_shift.c|ubsan|runtime error: shift exponent 40 is too large'
-    'p_leak.c|fanalyzer|[-Wanalyzer-malloc-leak]'
-    'p_leak.c|lsan|LeakSanitizer: detected memory leaks'
-    'p_uaf.c|fanalyzer|[-Wanalyzer-use-after-free]'
-    'p_uaf.c|asan|AddressSanitizer: heap-use-after-free'
-    'p_voidptr.c|gcc|[-Wpointer-arith]'
-    'p_unused.c|cppcheck|[unusedFunction]'
-    'p_unused.c|cppcheck|[knownConditionTrueFalse]'
-    'p_move.cpp|clang-tidy|[bugprone-use-after-move]'
+    'p_oob.c|cppcheck|cppcheck|[arrayIndexOutOfBounds]'
+    'p_oob.c|asan|san|AddressSanitizer: global-buffer-overflow'
+    'p_shift.c|cppcheck|cppcheck|[shiftTooManyBits]'
+    'p_shift.c|ubsan|san|runtime error: shift exponent 40 is too large'
+    'p_leak.c|fanalyzer|gcc|[-Wanalyzer-malloc-leak]'
+    'p_leak.c|lsan|san|LeakSanitizer: detected memory leaks'
+    'p_uaf.c|fanalyzer|gcc|[-Wanalyzer-use-after-free]'
+    'p_uaf.c|asan|san|AddressSanitizer: heap-use-after-free'
+    'p_voidptr.c|gcc|gcc|[-Wpointer-arith]'
+    'p_unused.c|cppcheck|cppcheck|[unusedFunction]'
+    'p_unused.c|cppcheck|cppcheck|[knownConditionTrueFalse]'
+    'p_move.cpp|clang-tidy|tidy|[bugprone-use-after-move]'
 )
 
 step_probe() {
     need_tools probe gcc "$SAN_CC" cppcheck gcovr clang-tidy gcov \
-        python3 timeout
+        python3 timeout || return
     local PB=$WORK/probe
     # No stale evidence: a resumed --out must never supply an old hit.
     rm -rf "$PB" "$OUT/logs/probe" "$OUT/logs/probe-summary.txt"
@@ -61,8 +63,8 @@ step_probe() {
             "$ENGINE_DIR/probe/$n.c" -o "$PB/$n"
         if [ -x "$PB/$n" ]; then
             # shellcheck disable=SC2086
-            run "$OUT/logs/probe/san-$n.log" timeout "$SAN_TIMEOUT" \
-                env "${SAN_ENV[@]}" "$PB/$n"
+            run_in "$PB" "$OUT/logs/probe/san-$n.log" timeout \
+                "$SAN_TIMEOUT" env "${SAN_ENV[@]}" "./$n"
         fi
     done
 
@@ -85,25 +87,11 @@ step_probe() {
     # shellcheck disable=SC2086
     run "$OUT/logs/probe/cov-link-p_branch.log" gcc $COV_FLAGS \
         "$PB/p_branch.o" -o "$PB/p_branch"
-    run "$OUT/logs/probe/cov-run-p_branch.log" "$PB/p_branch"
+    run_in "$PB" "$OUT/logs/probe/cov-run-p_branch.log" ./p_branch
     run "$OUT/logs/probe/cov-gcovr.log" gcovr --root "$ENGINE_DIR" \
         --json-pretty --json="$PB/p_branch.json" "$PB"
-    python3 - "$PB/p_branch.json" > "$PB/p_branch-cov.txt" 2>&1 <<'PY'
-import json
-import sys
-
-try:
-    with open(sys.argv[1], encoding="utf-8") as fh:
-        data = json.load(fh)
-except (OSError, ValueError) as exc:
-    print("cannot read %s: %s" % (sys.argv[1], exc))
-    sys.exit(1)
-for entry in data.get("files") or []:
-    name = entry.get("file") or "?"
-    for ln in entry.get("lines") or []:
-        if ln.get("count", 0) == 0:
-            print("%s:%s" % (name, ln.get("line_number", 0)))
-PY
+    python3 "$ENGINE_DIR/tools/cov_unexecuted.py" "$PB/p_branch.json" \
+        > "$PB/p_branch-cov.txt" 2>&1
 
     # 6. Summary: one line per (probe, detector) pair.
     local line_no branch_sig=''
@@ -118,11 +106,13 @@ PY
     fi
 
     local summary=$OUT/logs/probe-summary.txt
-    local -A pair_re
-    local order=() e p2 r2 d2 re2 key
+    local -A pair_re pair_kind
+    local order=() e p2 d2 k2 re2 rest key
     for e in "${PROBE_EXPECT[@]}"; do
-        p2=${e%%|*}; r2=${e#*|}; d2=${r2%%|*}; re2=${r2#*|}
+        p2=${e%%|*}; rest=${e#*|}; d2=${rest%%|*}; rest=${rest#*|}
+        k2=${rest%%|*}; re2=${rest#*|}
         key="$p2|$d2"
+        pair_kind[$key]=$k2
         if [ -z "${pair_re[$key]+set}" ]; then
             order+=("$key")
             pair_re[$key]=$re2$'\n'
@@ -131,18 +121,13 @@ PY
         fi
     done
 
-    local silent='' verdict sig found re_line base log
+    local silent='' verdict sig found re_line base log kind
     {
         for key in "${order[@]}"; do
             p2=${key%%|*}; d2=${key#*|}
             base=${p2%.*}
-            case $d2 in
-                cppcheck) log=$OUT/logs/probe/cppcheck-$base.log ;;
-                asan | ubsan | lsan) log=$OUT/logs/probe/san-$base.log ;;
-                fanalyzer | gcc) log=$OUT/logs/probe/gcc-$base.log ;;
-                clang-tidy) log=$OUT/logs/probe/tidy-$base.log ;;
-                *) log=/dev/null ;;
-            esac
+            kind=${pair_kind[$key]:-}
+            log=$OUT/logs/probe/$kind-$base.log
             verdict=1; sig=''; found=''
             while IFS= read -r re_line; do
                 [ -z "$re_line" ] && continue

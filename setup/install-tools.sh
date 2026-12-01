@@ -16,7 +16,12 @@
 #            nothing else is installed this way
 set -uo pipefail
 
-TOOLS=(gcc g++ gcov cmake make python3 nm readelf cppcheck clang-tidy gcovr)
+# The tool list is the engine's own: REQUIRED_TOOLS plus clang-tidy,
+# resolved through CLANG_TIDY_CANDIDATES like the engine does.
+SCRIPT_DIR=$(CDPATH='' cd -P -- "$(dirname -- "$0")" 2>/dev/null && pwd)
+# shellcheck disable=SC1091
+. "$SCRIPT_DIR/../config/tools.sh"
+CHECK_TOOLS=("${REQUIRED_TOOLS[@]}" clang-tidy)
 
 pkg_for() { # Debian/Ubuntu package providing a tool
     case $1 in
@@ -37,9 +42,7 @@ pkg_for() { # Debian/Ubuntu package providing a tool
 tool_path() { # path of the tool; any clang-tidy* candidate counts
     local t=$1 c
     if [ "$t" = clang-tidy ]; then
-        for c in clang-tidy clang-tidy-21 clang-tidy-20 clang-tidy-19 \
-            clang-tidy-18 clang-tidy-17 clang-tidy-16 clang-tidy-15 \
-            clang-tidy-14; do
+        for c in "${CLANG_TIDY_CANDIDATES[@]}"; do
             command -v "$c" >/dev/null 2>&1 && { command -v "$c"; return 0; }
         done
         return 1
@@ -51,7 +54,7 @@ tool_present() { tool_path "$1" >/dev/null; }
 
 missing_tools() {
     local t out=''
-    for t in "${TOOLS[@]}"; do
+    for t in "${CHECK_TOOLS[@]}"; do
         tool_present "$t" || out="$out $t"
     done
     printf '%s' "${out# }"
@@ -59,7 +62,7 @@ missing_tools() {
 
 cmd_check() {
     local t pkg missing=''
-    for t in "${TOOLS[@]}"; do
+    for t in "${CHECK_TOOLS[@]}"; do
         if tool_present "$t"; then
             printf 'present %s (%s)\n' "$t" "$(tool_path "$t")"
         else

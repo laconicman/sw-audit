@@ -84,7 +84,9 @@ tidy_bin() { # first clang-tidy candidate found on PATH
     return 1
 }
 
-need_tools() { # <step> <tool>... - clang-tidy via tidy_bin; records ERROR
+need_tools() { # <step> <tool>... - clang-tidy via tidy_bin; records
+    # ERROR and returns 1 so the caller can stop its own step while a
+    # multi-step run continues with the remaining steps
     local step=$1
     shift
     local missing='' t
@@ -99,7 +101,7 @@ need_tools() { # <step> <tool>... - clang-tidy via tidy_bin; records ERROR
         set_status "$step" ERROR "missing tools:${missing}"
         echo "missing tools:${missing}" >&2
         echo "see setup/install-tools.sh for installation options" >&2
-        exit 2
+        return 1
     fi
 }
 
@@ -114,6 +116,46 @@ ensure_run_id() { # create $OUT/run-id when absent; set RUN_ID
         RUN_ID="${PROJECT_NAME//\//.}-$(date -u '+%Y%m%dT%H%M%SZ')"
         printf '%s\n' "$RUN_ID" > "$OUT/run-id"
     fi
+}
+
+bound_digest() { # <inputs-file> <tree|vav> -> stored digest or nothing
+    sed -n "s/^$2 sha256 //p" "$1" 2>/dev/null | head -1
+}
+
+bind_inputs() { # an --out is bound to the tree+vav digests it was
+    # created for: <out>/inputs is written once, next to run-id, and a
+    # later command on the same --out with different inputs is refused.
+    # Digests are taken here, at the start of the run.
+    local td tv inf=$OUT/inputs ot ov
+    ensure_run_id
+    td=$(dir_digest "$TREE") || {
+        set_status provenance ERROR 'cannot digest tree'
+        exit 2
+    }
+    tv=$(dir_digest "$VAV") || {
+        set_status provenance ERROR 'cannot digest vav'
+        exit 2
+    }
+    if [ -f "$inf" ]; then
+        ot=$(bound_digest "$inf" tree)
+        ov=$(bound_digest "$inf" vav)
+        if [ "$ot" != "$td" ] || [ "$ov" != "$tv" ]; then
+            die "--out belongs to a run on different inputs (tree/vav digest differs); use a new --out"
+        fi
+    else
+        {
+            printf 'tree sha256 %s\n' "$td"
+            printf 'vav sha256 %s\n' "$tv"
+        } > "$inf" || die "cannot write $inf"
+    fi
+}
+
+run_in() { # <dir> <log> <cmd...> - run the command in <dir> with core
+    # dumps off, logged with the run() convention; for built probe/test
+    # binaries that must never run in the caller's directory
+    local dir=$1 log=$2
+    shift 2
+    (cd "$dir" 2>/dev/null && ulimit -c 0 && run "$log" "$@")
 }
 
 git_ro() { # read-only git: no optional locks, no fsmonitor hook, no

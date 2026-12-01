@@ -181,7 +181,7 @@ export PATH="$WORK/tools/bin:$PATH"
 # shellcheck disable=SC1091
 . "$ENGINE_DIR/steps/provenance.sh"
 
-ensure_run_id
+bind_inputs
 
 case $CMD in
     all)
