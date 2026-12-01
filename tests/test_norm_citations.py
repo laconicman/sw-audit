@@ -57,6 +57,11 @@ def find_violations(text, table):
                 if not cl.startswith(section + "."):
                     violations.append(
                         f"clause {cl} does not start with {section}.")
+        # ", п." right after the match means a clause list was started
+        # but not consumed - it is malformed (", п. abc", bare "п.", or
+        # a repeated "п." inside the list)
+        if re.match(r"\s*,\s*п\.", text[m.end():]):
+            violations.append("malformed clause list")
     return violations
 
 
@@ -145,6 +150,15 @@ class CheckerTest(unittest.TestCase):
         text = ("ГОСТ Р МЭК 60880-2010, 99.9 «Whatever», п. 99.9.1\n")
         self.assertTrue(any("unknown section" in v
                             for v in find_violations(text, self.table)))
+
+    def test_malformed_clause_list_flagged(self):
+        for tail in ("п. abc", "п.", "п. 5.6.4, п. 5.6.5"):
+            text = ("ГОСТ Р МЭК 60880-2010, 5.6 «Управление конфигурацией», "
+                    + tail + "\n")
+            self.assertTrue(
+                any("malformed clause list" in v
+                    for v in find_violations(text, self.table)),
+                tail)
 
 
 class RepoScanTest(unittest.TestCase):

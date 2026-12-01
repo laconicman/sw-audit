@@ -9,29 +9,34 @@
 # <out>/logs/probe-summary.txt. A detector that stays silent makes the
 # step ERROR.
 
-# Expected detector hits: <probe>|<detector>|<regular expression>.
-# The "gcovr" detector for p_branch is checked separately via the
-# coverage summary.
+# Expected detector hits: <probe>|<detector>|<fixed string>. Patterns
+# are matched with grep -F against the tool output only (log_body: the
+# "$ cmd" head and "[exit N]" tail of each run log are excluded), so a
+# check name or flag that appears in the command line cannot fake a
+# hit; bracketed forms ([id], [-W...], [check.name]) are the tags the
+# tools actually print. The "gcovr" detector for p_branch is checked
+# separately via the coverage summary.
 PROBE_EXPECT=(
-    'p_oob.c|cppcheck|arrayIndexOutOfBounds'
+    'p_oob.c|cppcheck|[arrayIndexOutOfBounds]'
     'p_oob.c|asan|AddressSanitizer: global-buffer-overflow'
-    'p_shift.c|cppcheck|shiftTooManyBits'
+    'p_shift.c|cppcheck|[shiftTooManyBits]'
     'p_shift.c|ubsan|runtime error: shift exponent 40 is too large'
-    'p_leak.c|fanalyzer|-Wanalyzer-malloc-leak'
+    'p_leak.c|fanalyzer|[-Wanalyzer-malloc-leak]'
     'p_leak.c|lsan|LeakSanitizer: detected memory leaks'
-    'p_uaf.c|fanalyzer|-Wanalyzer-use-after-free'
+    'p_uaf.c|fanalyzer|[-Wanalyzer-use-after-free]'
     'p_uaf.c|asan|AddressSanitizer: heap-use-after-free'
-    'p_voidptr.c|gcc|-Wpointer-arith'
-    'p_unused.c|cppcheck|unusedFunction'
-    'p_unused.c|cppcheck|knownConditionTrueFalse'
-    'p_move.cpp|clang-tidy|bugprone-use-after-move'
+    'p_voidptr.c|gcc|[-Wpointer-arith]'
+    'p_unused.c|cppcheck|[unusedFunction]'
+    'p_unused.c|cppcheck|[knownConditionTrueFalse]'
+    'p_move.cpp|clang-tidy|[bugprone-use-after-move]'
 )
 
 step_probe() {
     need_tools probe gcc "$SAN_CC" cppcheck gcovr clang-tidy gcov \
         python3 timeout
     local PB=$WORK/probe
-    rm -rf "$PB"
+    # No stale evidence: a resumed --out must never supply an old hit.
+    rm -rf "$PB" "$OUT/logs/probe" "$OUT/logs/probe-summary.txt"
     mkdir -p "$PB" "$OUT/logs/probe"
     local f n
 
@@ -113,7 +118,6 @@ PY
     fi
 
     local summary=$OUT/logs/probe-summary.txt
-    : > "$summary"
     local -A pair_re
     local order=() e p2 r2 d2 re2 key
     for e in "${PROBE_EXPECT[@]}"; do
@@ -128,46 +132,49 @@ PY
     done
 
     local silent='' verdict sig found re_line base log
-    for key in "${order[@]}"; do
-        p2=${key%%|*}; d2=${key#*|}
-        base=${p2%.*}
-        case $d2 in
-            cppcheck) log=$OUT/logs/probe/cppcheck-$base.log ;;
-            asan | ubsan | lsan) log=$OUT/logs/probe/san-$base.log ;;
-            fanalyzer | gcc) log=$OUT/logs/probe/gcc-$base.log ;;
-            clang-tidy) log=$OUT/logs/probe/tidy-$base.log ;;
-            *) log=/dev/null ;;
-        esac
-        verdict=1; sig=''; found=''
-        while IFS= read -r re_line; do
-            [ -z "$re_line" ] && continue
-            found=$(grep -oE -- "$re_line" "$log" 2>/dev/null | head -1)
-            if [ -n "$found" ]; then
-                sig="$sig,$found"
+    {
+        for key in "${order[@]}"; do
+            p2=${key%%|*}; d2=${key#*|}
+            base=${p2%.*}
+            case $d2 in
+                cppcheck) log=$OUT/logs/probe/cppcheck-$base.log ;;
+                asan | ubsan | lsan) log=$OUT/logs/probe/san-$base.log ;;
+                fanalyzer | gcc) log=$OUT/logs/probe/gcc-$base.log ;;
+                clang-tidy) log=$OUT/logs/probe/tidy-$base.log ;;
+                *) log=/dev/null ;;
+            esac
+            verdict=1; sig=''; found=''
+            while IFS= read -r re_line; do
+                [ -z "$re_line" ] && continue
+                found=$(log_body "$log" | grep -oF -- "$re_line" | head -1)
+                if [ -n "$found" ]; then
+                    sig="$sig,$found"
+                else
+                    verdict=0
+                    sig="$sig,$re_line"
+                fi
+            done <<< "${pair_re[$key]}"
+            sig=${sig#,}
+            if [ "$verdict" = 1 ]; then
+                printf '%-11s %-10s fired %s\n' "$p2" "$d2" "$sig"
+            elif [ "$d2" = lsan ] && [ "$SAN_LEAKS" = 0 ]; then
+                printf '%-11s %-10s off %s\n' "$p2" "$d2" "$sig"
             else
-                verdict=0
-                sig="$sig,$re_line"
+                printf '%-11s %-10s SILENT %s\n' "$p2" "$d2" "$sig"
+                silent="$silent $p2/$d2"
             fi
-        done <<< "${pair_re[$key]}"
-        sig=${sig#,}
-        if [ "$verdict" = 1 ]; then
-            printf '%-11s %-10s fired %s\n' "$p2" "$d2" "$sig"
-        elif [ "$d2" = lsan ] && [ "$SAN_LEAKS" = 0 ]; then
-            printf '%-11s %-10s off %s\n' "$p2" "$d2" "$sig"
-        else
-            printf '%-11s %-10s SILENT %s\n' "$p2" "$d2" "$sig"
-            silent="$silent $p2/$d2"
-        fi
-    done >> "$summary"
+        done
 
-    if [ -n "$branch_ok" ]; then
-        printf '%-11s %-10s fired %s\n' 'p_branch.c' 'gcovr' "$branch_sig" \
-            >> "$summary"
-    else
-        printf '%-11s %-10s SILENT %s\n' 'p_branch.c' 'gcovr' "$branch_sig" \
-            >> "$summary"
-        silent="$silent p_branch.c/gcovr"
-    fi
+        if [ -n "$branch_ok" ]; then
+            printf '%-11s %-10s fired %s\n' 'p_branch.c' 'gcovr' "$branch_sig"
+        else
+            printf '%-11s %-10s SILENT %s\n' 'p_branch.c' 'gcovr' "$branch_sig"
+            silent="$silent p_branch.c/gcovr"
+        fi
+    } > "$summary" || {
+        set_status probe ERROR "cannot write $summary"
+        return
+    }
 
     if [ -n "$silent" ]; then
         set_status probe ERROR "silent detectors:$silent"

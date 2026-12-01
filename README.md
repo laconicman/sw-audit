@@ -16,11 +16,11 @@ The engine never derives one location from another:
 
 - **engine** - the directory of the `sw-audit` script. Read-only; the engine never writes there and does not `cd` there.
 - **`--tree`** - the code under verification. Must exist; never written.
-- **`--vav`** - the description folder holding `project.toml`. Must exist; never written.
+- **`--vav`** - the description folder holding `project.toml`, which must be a regular file (a symlink is rejected). Must exist; never written.
 - **`--out`** - evidence of this run: `status.txt`, `run-id`, `provenance.txt`, `logs/`. Created if absent.
 - **`--work`** - build products and caches. Default `$PWD/sw-audit-work`; created if absent. `<work>/tools/bin` is prepended to `PATH`, so user-installed tools land there.
 
-`--out`/`--work` must not equal or lie inside `--tree`, `--vav` or the engine directory, and `--out` must differ from `--work`. All paths are resolved to absolute form before use.
+`--out` and `--work` must be disjoint from `--tree`, `--vav` and the engine directory and from each other, in both directions - neither may equal, contain or lie inside the other (`--tree` and `--vav` are unconstrained relative to each other). All paths are resolved to absolute form before use.
 
 ## Verdicts and exit codes
 

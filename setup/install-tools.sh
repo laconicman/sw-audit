@@ -113,6 +113,9 @@ cmd_user() { # --work DIR: gcovr into a venv under DIR/tools
         esac
     done
     [ -n "$work" ] || { echo 'user: --work DIR is required' >&2; exit 2; }
+    # Absolute path: the gcovr symlink must not dangle when --work was
+    # given relative to the caller's directory.
+    work=$(realpath -m -- "$work")
     local venv=$work/tools/venv bindir=$work/tools/bin
     if ! python3 -m venv "$venv" >/dev/null 2>&1; then
         # Debian/Ubuntu without python3-venv: ensurepip is unavailable -

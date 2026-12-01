@@ -55,14 +55,19 @@ step_rc() { # <step> -> 0/1/2; FINDINGS exits 1 like FAIL
     esac
 }
 
-verdict_rc() { # ERROR -> 2, FAIL or any FINDINGS -> 1
-    case $(head -1 "$OUT/status.txt" 2>/dev/null) in
+verdict_rc() { # ERROR -> 2, FAIL or any FINDINGS -> 1; fails closed:
+    # 2 unless status.txt exists and every step has a status record
+    local s
+    [ -s "$OUT/status.txt" ] || return 2
+    for s in "${STATUS_STEPS[@]}"; do
+        [ -f "$OUT/.status/$s" ] || return 2
+    done
+    case $(head -1 "$OUT/status.txt") in
         ERROR) return 2 ;;
         FAIL) return 1 ;;
     esac
-    if [ -f "$OUT/status.txt" ] \
-        && awk 'NR > 1 && $2 == "FINDINGS" { f = 1 } END { exit !f }' \
-            "$OUT/status.txt"; then
+    if awk 'NR > 1 && $2 == "FINDINGS" { f = 1 } END { exit !f }' \
+        "$OUT/status.txt"; then
         return 1
     fi
     return 0
@@ -98,6 +103,11 @@ need_tools() { # <step> <tool>... - clang-tidy via tidy_bin; records ERROR
     fi
 }
 
+log_body() { # <log> - tool output only: drop the "$ cmd" head and
+    # the "[exit N]" tail of a run() log
+    sed '1d;$d' "$1" 2>/dev/null
+}
+
 ensure_run_id() { # create $OUT/run-id when absent; set RUN_ID
     RUN_ID=$(cat "$OUT/run-id" 2>/dev/null || true)
     if [ -z "$RUN_ID" ]; then
@@ -106,14 +116,21 @@ ensure_run_id() { # create $OUT/run-id when absent; set RUN_ID
     fi
 }
 
+git_ro() { # read-only git: no optional locks, no fsmonitor hook, no
+    # untracked cache - provenance must never mutate the checkout
+    GIT_OPTIONAL_LOCKS=0 git \
+        -c core.fsmonitor=false -c core.untrackedCache=false "$@"
+}
+
 git_id() { # <dir> -> "git <sha>[ +modified]", rc 1 when not a checkout
     local d=$1 sha st
     # The directory must contain files tracked by the enclosing checkout;
     # merely sitting inside one (e.g. an unpacked archive in an ignored
     # folder) does not make it a checkout of its own.
-    [ -n "$(git -C "$d" ls-files -- . 2>/dev/null | head -1)" ] || return 1
-    sha=$(git -C "$d" rev-parse --verify -q HEAD 2>/dev/null) || return 1
-    st=$(git -C "$d" status --porcelain -- . 2>/dev/null | head -1)
+    [ -n "$(git_ro -C "$d" ls-files -- . 2>/dev/null | head -1)" ] \
+        || return 1
+    sha=$(git_ro -C "$d" rev-parse --verify -q HEAD 2>/dev/null) || return 1
+    st=$(git_ro -C "$d" status --porcelain -- . 2>/dev/null | head -1)
     if [ -n "$st" ]; then
         printf 'git %s +modified\n' "$sha"
     else
@@ -130,15 +147,27 @@ engine_id() { # engine: git commit when a checkout, else VERSION content
     fi
 }
 
-dir_digest() { # <dir> -> sha256 over LC_ALL=C-sorted "sha256  relpath" lines
-    local d=$1 rel hex
+dir_digest() { # <dir> -> sha256 over LC_ALL=C-sorted entry lines
+    # ("<hex>  <relpath>" per file, "link  <relpath> -> <target>" per
+    # symlink); non-zero with no output on any traversal/hash error
+    local d=$1 entries f rel hex target lines
     (
-        cd "$d" || exit 1
-        find . -name .git -prune -o -type f -print | LC_ALL=C sort |
+        cd "$d" 2>/dev/null || exit 1
+        entries=$(find . -name .git -prune -o \
+            \( -type f -o -type l \) -print) || exit 1
+        lines=''
         while IFS= read -r f; do
+            [ -n "$f" ] || continue
             rel=${f#./}
-            hex=$("${SHA[@]}" "$f" | cut -d' ' -f1)
-            printf '%s  %s\n' "$hex" "$rel"
-        done | LC_ALL=C sort | "${SHA[@]}" | cut -d' ' -f1
+            if [ -L "$f" ]; then
+                target=$(readlink "$f") || exit 1
+                lines+="link  $rel -> $target"$'\n'
+            else
+                hex=$("${SHA[@]}" "$f" | cut -d' ' -f1)
+                [ -n "$hex" ] || exit 1
+                lines+="$hex  $rel"$'\n'
+            fi
+        done <<< "$entries"
+        printf '%s' "$lines" | LC_ALL=C sort | "${SHA[@]}" | cut -d' ' -f1
     )
 }

@@ -11,7 +11,7 @@
 step_versions() {
     need_tools versions gcc g++ gcov cmake make python3 nm readelf \
         cppcheck gcovr clang-tidy "$SAN_CC" "$SAN_CXX"
-    local ct t log=$OUT/logs/versions.txt
+    local ct t log=$OUT/logs/versions.txt bad='' ver
     ct=$(tidy_bin || true)
     mkdir -p "$OUT/logs"
     {
@@ -21,15 +21,19 @@ step_versions() {
             grep -E '^(PRETTY_NAME|VERSION_ID)=' /etc/os-release
         fi
         for t in gcc g++ gcov cmake make python3 nm readelf cppcheck gcovr; do
-            printf '%s\t%s\t%s\n' "$t" "$(command -v "$t")" \
-                "$("$t" --version 2>/dev/null | head -1)"
+            ver=$("$t" --version 2>/dev/null | head -1)
+            [ -n "$ver" ] || bad="$bad $t"
+            printf '%s\t%s\t%s\n' "$t" "$(command -v "$t")" "$ver"
         done
-        printf 'clang-tidy\t%s\t%s\n' "$(command -v "$ct")" \
-            "$("$ct" --version 2>/dev/null | head -1)"
-        printf 'SAN_CC\t%s\t%s\n' "$(command -v "$SAN_CC")" \
-            "$("$SAN_CC" --version 2>/dev/null | head -1)"
-        printf 'SAN_CXX\t%s\t%s\n' "$(command -v "$SAN_CXX")" \
-            "$("$SAN_CXX" --version 2>/dev/null | head -1)"
+        ver=$("$ct" --version 2>/dev/null | head -1)
+        [ -n "$ver" ] || bad="$bad clang-tidy"
+        printf 'clang-tidy\t%s\t%s\n' "$(command -v "$ct")" "$ver"
+        ver=$("$SAN_CC" --version 2>/dev/null | head -1)
+        [ -n "$ver" ] || bad="$bad SAN_CC"
+        printf 'SAN_CC\t%s\t%s\n' "$(command -v "$SAN_CC")" "$ver"
+        ver=$("$SAN_CXX" --version 2>/dev/null | head -1)
+        [ -n "$ver" ] || bad="$bad SAN_CXX"
+        printf 'SAN_CXX\t%s\t%s\n' "$(command -v "$SAN_CXX")" "$ver"
         echo 'project description:'
         python3 "$ENGINE_DIR/tools/project_config.py" "$PDESC" --show \
             | sed 's/^/  /'
@@ -40,8 +44,13 @@ step_versions() {
         printf '  SAN_LEAKS=%s\n' "$SAN_LEAKS"
         printf '  SAN_TIMEOUT=%s\n' "$SAN_TIMEOUT"
         printf '  CLANG_TIDY=%s\n' "${CLANG_TIDY:-$ct}"
-    } > "$log" 2>&1
-    if [ -s "$log" ]; then
+    } > "$log" 2>&1 || {
+        set_status versions ERROR "cannot write $log"
+        return
+    }
+    if [ -n "$bad" ]; then
+        set_status versions ERROR "no version from:${bad}"
+    elif [ -s "$log" ]; then
         set_status versions OK
     else
         set_status versions ERROR 'empty versions.txt'
