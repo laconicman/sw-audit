@@ -8,10 +8,15 @@
 # <out>/logs/build-warnings.txt
 
 step_build() {
-    fresh_evidence build "$OUT/logs/build-release-configure.log" \
-        "$OUT/logs/build-release.log" "$OUT/logs/build-warnings.txt" \
-        || return
+    fresh_evidence build || return
     need_tools build cmake make gcc g++ || return
+    work_subdir build/release >/dev/null || {
+        set_status build ERROR "$WORK/build/release leaves --work"
+        return
+    }
+    # a rebuild invalidates the test step's evidence and verdict
+    clear_status test
+    fresh_evidence test || true
     cmake_build release build-release-configure.log build-release.log \
         Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON || {
         local err
@@ -47,7 +52,8 @@ build_warnings() {
             "$TREE"/*) inside+="${line#"$TREE"/}"$'\n' ;;
             *) outside=$((outside + 1)) ;;
         esac
-    done < <(grep -hE '^[^:]+:[0-9]+(:[0-9]+)?: warning:' "$@" 2>/dev/null \
+    done < <(cat "$@" 2>/dev/null | strip_ansi \
+        | grep -E '^[^:]+:[0-9]+(:[0-9]+)?: warning:' \
         | LC_ALL=C sort -u)
     if [ -n "$inside" ]; then
         printf '%s' "$inside"

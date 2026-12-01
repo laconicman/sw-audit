@@ -85,7 +85,7 @@ analyse = ["src", "include"]         # required: dirs inside --tree for coverage
 cmake_args = ["-DFOO=ON"]            # optional: extra cmake arguments, literal strings
 ```
 
-`analyse` entries are plain relative directory paths (no absolute paths, no `.`/`..` components); each must exist inside `--tree`. `cmake_args` values are passed to every cmake configure verbatim - no expansion of any kind.
+`analyse` entries are plain relative directory paths (no absolute paths, no `.`/`..` components); each must exist inside `--tree`. `cmake_args` entries are project options only, `-D<name>[:<type>]=<value>` with `type` one of `BOOL`, `STRING`, `PATH`, `FILEPATH`, `INTERNAL`; names starting with `CMAKE_` are rejected as the engine's namespace (it owns build type, compilers and flags). Other cmake options (`-C`, `-P`, `-G`, `-U`, `--toolchain`) are rejected. Values are passed to every cmake configure verbatim - no expansion of any kind. The allow-list of option forms grows by need.
 
 ## The sample project
 

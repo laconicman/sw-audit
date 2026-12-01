@@ -42,7 +42,7 @@ pkg_for() { # Debian/Ubuntu package providing a tool
         gcc) echo gcc ;;
         g++) echo g++ ;;
         gcov) echo gcc ;;
-        cmake) echo cmake ;;
+        cmake | ctest) echo cmake ;;
         make) echo make ;;
         python3) echo python3 ;;
         nm | readelf) echo binutils ;;

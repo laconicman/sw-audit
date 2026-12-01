@@ -24,6 +24,13 @@ KEYS = ("name", "analyse", "cmake_args")
 # segments, no leading/trailing slash. The ".." component is rejected
 # separately below.
 _NAME_RE = re.compile(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*")
+# cmake_args entries are project options only: -D<name>[:<type>]=<value>
+# with the types CMake documents. Anything else (-C, -P, -G, -U,
+# --toolchain, bare words) could steer the configure away from the
+# engine's instrumentation, so it is rejected.
+_D_RE = re.compile(
+    r"-D([A-Za-z_][A-Za-z0-9_]*)(?::(BOOL|STRING|PATH|FILEPATH|INTERNAL))?="
+    r"(.*)")
 
 
 class ConfigError(Exception):
@@ -61,6 +68,13 @@ def _check_cmake_args(path, value):
             _err(path, f"cmake_args: '{item}' contains a newline")
         if "$" in item or "`" in item:
             _err(path, f"cmake_args: '{item}' contains expansion syntax")
+        m = _D_RE.fullmatch(item)
+        if not m:
+            _err(path, f"cmake_args: '{item}' is not "
+                       "-D<name>[:<type>]=<value>")
+        if m.group(1).startswith("CMAKE_"):
+            _err(path, f"cmake_args: '{m.group(1)}' is reserved "
+                       "for the engine")
         out.append(item)
     return out
 

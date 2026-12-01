@@ -145,17 +145,35 @@ class ConfigTest(unittest.TestCase):
     def test_cmake_args_rules(self):
         good = self.write_toml(
             'name = "x"\nanalyse = ["src"]\n'
-            'cmake_args = ["-DLOCKER_DEFECTS=ON", "-DCMAKE_FOO=a b"]\n')
+            'cmake_args = ["-DLOCKER_DEFECTS=ON:BOOL", '
+            '"-DGREETING=hello world", "-DNUM:STRING=42"]\n')
         r = self.run_cfg(good)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(
-            "CMAKE_ARGS=(-DLOCKER_DEFECTS=ON '-DCMAKE_FOO=a b')\n", r.stdout)
+            "CMAKE_ARGS=(-DLOCKER_DEFECTS=ON:BOOL '-DGREETING=hello world' "
+            "-DNUM:STRING=42)\n", r.stdout)
         bad = [
             'cmake_args = "-DX"',
             'cmake_args = [1]',
             'cmake_args = ["a\\nb"]',
             'cmake_args = ["a$b"]',
             'cmake_args = ["a`b`"]',
+            # not -D<name>[:<type>]=<value>
+            'cmake_args = ["-C"]',
+            'cmake_args = ["-Pfoo.cmake"]',
+            'cmake_args = ["-G Ninja"]',
+            'cmake_args = ["-UX"]',
+            'cmake_args = ["--toolchain=/tmp/t.cmake"]',
+            'cmake_args = ["justaword"]',
+            'cmake_args = ["-DX"]',
+            'cmake_args = ["-D=X"]',
+            'cmake_args = ["-D1BAD=x"]',
+            'cmake_args = ["-DBAD-NAME=x"]',
+            'cmake_args = ["-DNAME:NOSUCHTYPE=x"]',
+            'cmake_args = ["-DNAME"]',
+            # CMAKE_* is the engine's namespace
+            'cmake_args = ["-DCMAKE_BUILD_TYPE=Debug"]',
+            'cmake_args = ["-DCMAKE_C_FLAGS=-O0"]',
         ]
         for text in bad:
             with self.subTest(text=text):

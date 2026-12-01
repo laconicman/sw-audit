@@ -9,16 +9,28 @@
 # <out>/tests/san.xml
 
 step_san() {
-    fresh_evidence san "$OUT/logs/san-configure.log" \
-        "$OUT/logs/san-build.log" "$OUT/logs/san-test.log" \
-        "$OUT/logs/san-summary.txt" "$OUT/tests/san.xml" || return
+    fresh_evidence san || return
     need_tools san cmake make "$SAN_CC" "$SAN_CXX" ctest python3 || return
+    work_subdir build/san >/dev/null || {
+        set_status san ERROR "$WORK/build/san leaves --work"
+        return
+    }
     local bd=$WORK/build/san
     cmake_build san san-configure.log san-build.log Debug \
         -DCMAKE_C_COMPILER="$SAN_CC" -DCMAKE_CXX_COMPILER="$SAN_CXX" \
         -DCMAKE_C_FLAGS="$SAN_FLAGS" -DCMAKE_CXX_FLAGS="$SAN_FLAGS" \
         -DCMAKE_EXPORT_COMPILE_COMMANDS=ON || {
         set_status san ERROR "build failed: ${CMAKE_BUILD_BAD:-see logs}"
+        return
+    }
+    # the tree may override flags in its own CMakeLists - verify the
+    # sanitizer instrumentation actually reached every translation unit
+    local instr_msg
+    instr_msg=$(python3 "$ENGINE_DIR/tools/check_instrumented.py" \
+        "$bd/compile_commands.json" "$TREE" \
+        -fsanitize=address -fsanitize=undefined 2>&1) || {
+        printf '%s\n' "$instr_msg" >&2
+        set_status san ERROR "${instr_msg%%$'\n'*}"
         return
     }
     mkdir -p "$OUT/tests"
@@ -111,9 +123,26 @@ san_summary() {
                 next
             }
             kind != "" && $0 ~ /^[ \t]*#[0-9]+[ \t]+0x[0-9a-fA-F]+[ \t]+in[ \t]/ {
-                if (match($0, /[^ \t]+:[0-9]+(:[0-9]+)?[ \t]*$/)) {
+                # tree/work paths may contain spaces: take the location
+                # from the literal prefix to the :line[:col] at end of
+                # line; fall back to the last token for other paths
+                start = 0
+                t = index($0, tree)
+                r = index($0, root)
+                if (t > 0 && (start == 0 || t < start)) start = t
+                if (r > 0 && (start == 0 || r < start)) start = r
+                loc = ""
+                if (start > 0) {
+                    cand = substr($0, start)
+                    sub(/[ \t]+$/, "", cand)
+                    if (cand ~ /:[0-9]+(:[0-9]+)?$/) loc = cand
+                }
+                if (loc == "" \
+                    && match($0, /[^ \t]+:[0-9]+(:[0-9]+)?[ \t]*$/)) {
                     loc = substr($0, RSTART, RLENGTH)
                     sub(/[ \t]+$/, "", loc)
+                }
+                if (loc != "") {
                     if (loc ~ /:[0-9]+:[0-9]+$/) sub(/:[0-9]+$/, "", loc)
                     if (nlocs < 16) { nlocs++; locs[nlocs] = loc }
                 }
@@ -121,7 +150,7 @@ san_summary() {
             }
             kind != "" && nlocs > 0 { flush() }
             END { flush() }
-        ' "$OUT/logs/san-test.log" 2>/dev/null \
+        ' < <(strip_ansi < "$OUT/logs/san-test.log") 2>/dev/null \
             | sed -E "s|$tsed/||g; s|$rsed/||g"
     }
 }

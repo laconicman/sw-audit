@@ -20,10 +20,8 @@ run() {
     { printf '$ %s\n' "$*"; "$@" 2>&1; printf '[exit %d]\n' "$?"; } > "$log"
 }
 
-set_status() { # <step> <verdict> [detail]
-    local step=$1 verdict=$2 detail=${3:-}
+write_status() { # rebuild <out>/status.txt from the .status records
     mkdir -p "$OUT/.status"
-    printf '%s\t%s\t%s\n' "$step" "$verdict" "$detail" > "$OUT/.status/$step"
     local worst=OK v vs
     vs=$(
         for v in "${STATUS_STEPS[@]}"; do
@@ -43,6 +41,20 @@ set_status() { # <step> <verdict> [detail]
             printf '%-10s %s %s\n' "$st" "$vd" "$dt"
         done
     } > "$OUT/status.txt"
+}
+
+set_status() { # <step> <verdict> [detail]
+    local step=$1 verdict=$2 detail=${3:-}
+    mkdir -p "$OUT/.status"
+    printf '%s\t%s\t%s\n' "$step" "$verdict" "$detail" > "$OUT/.status/$step"
+    write_status
+}
+
+clear_status() { # <step> - drop its status record and rebuild
+    # status.txt, so evidence produced for an old build cannot keep a
+    # stale verdict
+    rm -f "$OUT/.status/$1"
+    write_status
 }
 
 step_rc() { # <step> -> 0/1/2; FINDINGS exits 1 like FAIL
@@ -106,8 +118,14 @@ need_tools() { # <step> <tool>... - clang-tidy via tidy_bin; records
 }
 
 log_body() { # <log> - tool output only: drop the "$ cmd" head and
-    # the "[exit N]" tail of a run() log
-    sed '1d;$d' "$1" 2>/dev/null
+    # the "[exit N]" tail of a run() log, terminal colour removed
+    sed '1d;$d' "$1" 2>/dev/null | strip_ansi
+}
+
+strip_ansi() { # stdin - remove terminal escape sequences (colours)
+    # so patterns and summaries see plain text
+    sed -e $'s/\033\[[0-9;?]*[A-Za-z]//g' \
+        -e $'s/\033\][^\007\033]*\(\007\|\033\\\\\)//g'
 }
 
 esc_re() { # escape a string for use inside an ERE (sed -E, grep -E,
@@ -115,18 +133,57 @@ esc_re() { # escape a string for use inside an ERE (sed -E, grep -E,
     printf '%s' "$1" | sed 's@[][\.*^$+?(){}|]@\\&@g'
 }
 
-fresh_evidence() { # <step> <path>... - remove every evidence path the
-    # step owns before it starts, so a rerun never reads a previous
+evidence_of() { # <step> - the evidence paths the step owns, one per
+    # line; the step's own fresh_evidence call and build's invalidation
+    # of test both read this list so they cannot drift
+    case $1 in
+        versions) printf '%s\n' "$OUT/logs/versions.txt" ;;
+        probe) printf '%s\n' "$WORK/probe" \
+            "$OUT/logs/probe" "$OUT/logs/probe-summary.txt" ;;
+        build) printf '%s\n' \
+            "$OUT/logs/build-release-configure.log" \
+            "$OUT/logs/build-release.log" \
+            "$OUT/logs/build-warnings.txt" ;;
+        test) printf '%s\n' "$OUT/logs/test.log" \
+            "$OUT/logs/test-summary.txt" "$OUT/tests/unit.xml" ;;
+        cov) printf '%s\n' "$OUT/logs/cov-configure.log" \
+            "$OUT/logs/cov-build.log" "$OUT/logs/cov-test.log" \
+            "$OUT/logs/cov-gcovr.log" "$OUT/coverage" ;;
+        san) printf '%s\n' "$OUT/logs/san-configure.log" \
+            "$OUT/logs/san-build.log" "$OUT/logs/san-test.log" \
+            "$OUT/logs/san-summary.txt" "$OUT/tests/san.xml" ;;
+        provenance) printf '%s\n' "$OUT/provenance.txt" ;;
+    esac
+}
+
+fresh_evidence() { # <step> - remove every path evidence_of lists for
+    # the step before it starts, so a rerun never reads a previous
     # invocation's files; a path that cannot be removed means stale
     # evidence would survive, so the step ERRORs instead of running
     local step=$1 p
-    shift
-    for p in "$@"; do
+    local -a paths=()
+    while IFS= read -r p; do paths+=("$p"); done \
+        < <(evidence_of "$step")
+    for p in "${paths[@]}"; do
         if ! rm -rf "$p" 2>/dev/null; then
             set_status "$step" ERROR "cannot clear stale evidence: $p"
             return 1
         fi
     done
+}
+
+work_subdir() { # <relative> - print <work>/<relative> resolved
+    # physically, but only when it stays inside the physical --work;
+    # returns 1 for a path that would escape (e.g. through a symlink)
+    # so a step can refuse instead of wiping somewhere else
+    local base p
+    base=${WORK_REAL:-$(realpath -m "$WORK")}
+    WORK_REAL=$base
+    p=$(realpath -m "$WORK/$1") || return 1
+    case $p in
+        "$base"/*) printf '%s\n' "$p" ;;
+        *) return 1 ;;
+    esac
 }
 
 cmake_build() { # <kind> <configure-log> <build-log> <build-type>
@@ -139,7 +196,10 @@ cmake_build() { # <kind> <configure-log> <build-log> <build-type>
     # CMAKE_BUILD_BAD names the stages.
     local kind=$1 cfglog=$2 buildlog=$3 btype=$4 bd bad=''
     shift 4
-    bd=$WORK/build/$kind
+    bd=$(work_subdir "build/$kind") || {
+        CMAKE_BUILD_BAD="work path escapes --work"
+        return 1
+    }
     rm -rf "$bd"
     mkdir -p "$bd" "$OUT/logs"
     run "$OUT/logs/$cfglog" cmake -S "$TREE" -B "$bd" \

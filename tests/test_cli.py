@@ -4,6 +4,7 @@ the provenance step and the probe step. Requires bash >= 4 (the engine
 uses bash-4 features); skipped cleanly elsewhere."""
 
 import hashlib
+import json
 import os
 import re
 import shlex
@@ -33,8 +34,9 @@ TIDY_CANDIDATES = ["clang-tidy"] + [f"clang-tidy-{v}" for v in
                                    range(21, 13, -1)]
 
 # Tool sets the steps need; clang-tidy accepts any versioned candidate.
-VERSIONS_TOOLS = ["gcc", "g++", "gcov", "cmake", "make", "python3",
-                  "nm", "readelf", "cppcheck", "gcovr", "clang-tidy"]
+VERSIONS_TOOLS = ["gcc", "g++", "gcov", "cmake", "ctest", "make",
+                  "python3", "nm", "readelf", "cppcheck", "gcovr",
+                  "clang-tidy"]
 PROBE_TOOLS = ["gcc", "cppcheck", "gcovr", "gcov", "python3", "timeout",
                "clang-tidy"]
 
@@ -1049,6 +1051,296 @@ class CliTest(unittest.TestCase):
             self.assertIn("release build belongs to another run", status)
 
 
+    def test_uninstrumented_tree_errors_cov_san(self):
+        """A tree that clears CMAKE_C_FLAGS after project() compiles
+        without the step markers: cov and san ERROR 'not
+        instrumented'."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "gcovr",
+                  "gcov", "python3"]
+        if not tools_on_path(needed):
+            self.skipTest("cov/san tools not all on PATH")
+        if not san_compilers_on_path():
+            self.skipTest("sanitizer compilers not on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            tree = make_tree(td, "tree", {
+                "CMakeLists.txt":
+                    "cmake_minimum_required(VERSION 3.16)\n"
+                    "project(t C)\n"
+                    "set(CMAKE_C_FLAGS \"\")\n"
+                    "add_executable(t src/hello.c)\n",
+                "src/hello.c": "int main(void) { return 0; }\n"})
+            vav = make_vav(td, "vav")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            for step in ("cov", "san"):
+                r = self.run_engine(step, *args)
+                self.assertEqual(r.returncode, 2, step + r.stderr)
+            verdicts = {}
+            for ln in read_status(out).splitlines()[1:]:
+                parts = ln.split(None, 2)
+                if len(parts) >= 2:
+                    verdicts[parts[0]] = (parts[1],
+                                          parts[2] if len(parts) > 2 else "")
+            for step in ("cov", "san"):
+                self.assertEqual(verdicts[step][0], "ERROR", step)
+                self.assertIn("not instrumented", verdicts[step][1])
+
+    def test_rebuild_clears_test_evidence(self):
+        """A second build wipes the test step's evidence and status:
+        unit.xml is gone and status.txt has no test line; a following
+        provenance run is unaffected."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3"]
+        if not tools_on_path(needed):
+            self.skipTest("build/test tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = self.fixture_args(out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            r = self.run_engine("test", *args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            xml = os.path.join(out, "tests", "unit.xml")
+            self.assertTrue(os.path.exists(xml))
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            self.assertFalse(os.path.exists(xml))
+            lines = {}
+            for ln in read_status(out).splitlines()[1:]:
+                parts = ln.split(None, 2)
+                if len(parts) >= 2:
+                    lines[parts[0]] = parts[1]
+            self.assertNotIn("test", lines)
+            r = self.run_engine("provenance", *args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue(
+                os.path.exists(os.path.join(out, "provenance.txt")))
+
+    def test_disabled_tests_error_dynamic_steps(self):
+        """A project whose only test is DISABLED: test, cov and san
+        must all ERROR - no tests actually ran."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "gcovr",
+                  "gcov", "python3"]
+        if not tools_on_path(needed):
+            self.skipTest("dynamic-step tools not all on PATH")
+        if not san_compilers_on_path():
+            self.skipTest("sanitizer compilers not on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            tree = make_tree(td, "tree", {
+                "CMakeLists.txt":
+                    "cmake_minimum_required(VERSION 3.16)\n"
+                    "project(t C)\n"
+                    "add_executable(t src/hello.c)\n"
+                    "enable_testing()\n"
+                    "add_test(NAME disabled COMMAND t)\n"
+                    "set_tests_properties(disabled PROPERTIES "
+                    "DISABLED TRUE)\n",
+                "src/hello.c": "int main(void) { return 0; }\n"})
+            vav = make_vav(td, "vav")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            r = self.run_engine(
+                "all", *io_args(tree, vav, out, work))
+            self.assertEqual(r.returncode, 2, r.stderr)
+            verdicts = {}
+            for ln in read_status(out).splitlines()[1:]:
+                parts = ln.split(None, 2)
+                if len(parts) >= 2:
+                    verdicts[parts[0]] = parts[1]
+            for step in ("test", "cov", "san"):
+                self.assertEqual(verdicts.get(step), "ERROR", step)
+
+    def test_work_build_symlink_escape_refused(self):
+        """work/build as a symlink out of --work: build refuses to wipe
+        through it and the target's files survive."""
+        needed = ["cmake", "make", "gcc", "g++"]
+        if not tools_on_path(needed):
+            self.skipTest("build tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            work = os.path.join(td, "work")
+            os.makedirs(work)
+            escaped = os.path.join(td, "escaped")
+            os.makedirs(escaped)
+            keep = os.path.join(escaped, "keep.txt")
+            write_file(keep, "x\n")
+            os.symlink(escaped, os.path.join(work, "build"))
+            out = os.path.join(td, "out")
+            r = self.run_engine("build", *self.fixture_args(out, work))
+            self.assertEqual(r.returncode, 2, r.stderr)
+            status = read_status(out)
+            self.assertIn("leaves --work", status)
+            self.assertTrue(os.path.exists(keep))
+
+    def test_colored_diagnostics_still_parse(self):
+        """-fdiagnostics-color=always wraps warnings in escapes; the
+        warnings summary must strip them and still report FINDINGS."""
+        needed = ["cmake", "make", "gcc", "g++"]
+        if not tools_on_path(needed):
+            self.skipTest("build tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            tree = os.path.join(td, "tree")
+            shutil.copytree(FIXTURE_TREE, tree)
+            write_file(os.path.join(tree, "CMakeLists.txt"),
+                       "cmake_minimum_required(VERSION 3.16)\n"
+                       "project(minimal C)\n"
+                       "enable_testing()\n"
+                       "add_compile_options(-Wall -Wextra "
+                       "-fdiagnostics-color=always)\n"
+                       "add_executable(hello src/hello.c)\n"
+                       "add_test(NAME hello COMMAND hello)\n")
+            write_file(os.path.join(tree, "src", "hello.c"),
+                       "int main(void) {\n"
+                       "    int unused;\n"
+                       "    return 0;\n"
+                       "}\n")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            r = self.run_engine(
+                "build", *io_args(tree, FIXTURE_VAV, out, work))
+            self.assertEqual(r.returncode, 1, r.stderr)
+            with open(os.path.join(out, "logs", "build-warnings.txt"),
+                      encoding="utf-8") as fh:
+                warnings = fh.read()
+            self.assertIn("unused variable", warnings)
+            self.assertNotIn("\x1b", warnings)
+
+    def test_cov_summary_tool_failure_errors(self):
+        """A gcovr that writes corrupt JSON makes cov ERROR 'summary
+        tool failed' - a broken summary is not evidence of OK."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "gcovr",
+                  "gcov", "python3"]
+        if not tools_on_path(needed):
+            self.skipTest("cov tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            shim = os.path.join(td, "shim")
+            os.makedirs(shim)
+            write_shim(shim, "gcovr", """#!/bin/sh
+for a in "$@"; do
+    case $a in --json=*) printf 'not json\\n' > "${a#--json=}";; esac
+done
+exit 0
+""")
+            env = dict(os.environ)
+            env["PATH"] = shim + os.pathsep + env["PATH"]
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            r = self.run_engine(
+                "cov", *self.fixture_args(out, work), env=env)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            status = read_status(out)
+            self.assertIn("summary tool failed: cov_summary.py",
+                          status)
+
+    def test_test_summary_tool_failure_errors(self):
+        """A ctest that writes corrupt JUnit makes test ERROR 'summary
+        tool failed' - a broken summary is not evidence of OK."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3"]
+        if not tools_on_path(needed):
+            self.skipTest("build/test tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = self.fixture_args(out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            shim = os.path.join(td, "shim")
+            os.makedirs(shim)
+            write_shim(shim, "ctest", """#!/bin/sh
+prev=
+for a in "$@"; do
+    if [ "$prev" = "--output-junit" ]; then printf '<x' > "$a"; fi
+    prev=$a
+done
+exit 0
+""")
+            env = dict(os.environ)
+            env["PATH"] = shim + os.pathsep + env["PATH"]
+            r = self.run_engine("test", *args, env=env)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            status = read_status(out)
+            self.assertIn("summary tool failed: junit_summary.py",
+                          status)
+
+
+class CheckInstrumentedTest(unittest.TestCase):
+    """tools/check_instrumented.py: every translation unit of the tree
+    must carry the step's marker flags in its compile command."""
+
+    TOOL = os.path.join(ROOT, "tools", "check_instrumented.py")
+
+    def run_tool(self, cc, tree, *markers):
+        return subprocess.run(
+            ["python3", self.TOOL, cc, tree, *markers],
+            capture_output=True, text=True, timeout=30)
+
+    def write_cc(self, td, entries):
+        path = os.path.join(td, "compile_commands.json")
+        write_file(path, json.dumps(entries))
+        return path
+
+    def entry(self, directory, src, args):
+        return {"directory": directory, "file": src,
+                "arguments": args}
+
+    def test_all_instrumented(self):
+        with tempfile.TemporaryDirectory() as td:
+            tree = os.path.join(td, "tree")
+            os.makedirs(tree)
+            cc = self.write_cc(td, [
+                self.entry(tree, os.path.join(tree, "a.c"),
+                           ["cc", "-c", "a.c", "--coverage"]),
+                # outside the tree: ignored even without markers
+                self.entry("/usr", "/usr/x/b.c", ["cc", "-c", "b.c"]),
+            ])
+            r = self.run_tool(cc, tree, "--coverage")
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_missing_marker_reported(self):
+        with tempfile.TemporaryDirectory() as td:
+            tree = os.path.join(td, "tree")
+            os.makedirs(tree)
+            cc = self.write_cc(td, [
+                self.entry(tree, os.path.join(tree, "a.c"),
+                           ["cc", "-c", "a.c", "--coverage"]),
+                self.entry(tree, os.path.join(tree, "b.c"),
+                           ["cc", "-c", "b.c"]),
+            ])
+            r = self.run_tool(cc, tree, "--coverage")
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("not instrumented: 1 of 2", r.stderr)
+            self.assertIn("b.c", r.stderr)
+
+    def test_sanitize_combined_token(self):
+        with tempfile.TemporaryDirectory() as td:
+            tree = os.path.join(td, "tree")
+            os.makedirs(tree)
+            cc = self.write_cc(td, [
+                self.entry(tree, os.path.join(tree, "a.c"),
+                           ["cc", "-c", "a.c",
+                            "-fsanitize=address,undefined"]),
+            ])
+            r = self.run_tool(cc, tree,
+                              "-fsanitize=address", "-fsanitize=undefined")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = self.run_tool(cc, tree, "-fsanitize=address")
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_unreadable_and_empty(self):
+        with tempfile.TemporaryDirectory() as td:
+            tree = os.path.join(td, "tree")
+            os.makedirs(tree)
+            r = self.run_tool(os.path.join(td, "none.json"), tree,
+                              "--coverage")
+            self.assertEqual(r.returncode, 1)
+            cc = self.write_cc(td, [
+                self.entry("/usr", "/usr/x/b.c", ["cc", "-c", "b.c"]),
+            ])
+            r = self.run_tool(cc, tree, "--coverage")
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("no translation units", r.stderr)
+
+
 class CovUnexecutedTest(unittest.TestCase):
     """tools/cov_unexecuted.py: file:line for zero-count gcovr lines."""
 
@@ -1154,6 +1446,30 @@ class JunitSummaryTest(unittest.TestCase):
                 ["python3", self.TOOL, "--totals", bad],
                 capture_output=True, text=True, timeout=30)
             self.assertEqual(r.returncode, 1)
+
+    def test_disabled_counts_as_skipped(self):
+        """ctest marks DISABLED tests status=\"disabled\" with no
+        skipped element; they did not run, so they count as skipped."""
+        with tempfile.TemporaryDirectory() as td:
+            xml = os.path.join(td, "unit.xml")
+            write_file(xml, """<?xml version="1.0" ?>
+<testsuite tests="2" failures="0" errors="0" skipped="0" disabled="1">
+  <testcase name="ran" time="0.1"/>
+  <testcase name="off" time="0" status="disabled">
+    <system-out>Disabled</system-out>
+  </testcase>
+</testsuite>
+""")
+            r = self.run_tool(xml)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            lines = r.stdout.splitlines()
+            self.assertEqual(
+                lines[0], "tests 2, failures 0, errors 0, skipped 1")
+            self.assertEqual(lines[1:], ["off skipped", "ran passed"])
+            r = subprocess.run(
+                ["python3", self.TOOL, "--totals", xml],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.stdout, "2 0 0 1\n")
 
     def test_invalid_xml_exit_1(self):
         with tempfile.TemporaryDirectory() as td:
@@ -1338,6 +1654,25 @@ class SampleCliTest(unittest.TestCase):
         # the snapshot in setUpClass predates every sample run
         self.run_sample("overlay", SAMPLE_TREE, SAMPLE_VAV)
         self.assertEqual(snapshot(SAMPLE_TREE), self.tree_before)
+
+    def test_space_in_tree_path_summaries_identical(self):
+        """A tree path containing spaces yields the same summaries as
+        the space-free run - sanitizer frame locations stay
+        tree-relative."""
+        tree = os.path.join(self.td.name, "dir with space", "tree")
+        os.makedirs(os.path.dirname(tree))
+        shutil.copytree(SAMPLE_TREE, tree)
+        r, out = self.run_sample("space", tree, SAMPLE_VAV)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        _, out0 = self.run_sample("overlay", SAMPLE_TREE, SAMPLE_VAV)
+        for rel in ("status.txt", "logs/build-warnings.txt",
+                    "logs/test-summary.txt", "coverage/summary.txt",
+                    "logs/san-summary.txt", "logs/probe-summary.txt"):
+            with open(os.path.join(out, rel), encoding="utf-8") as fh:
+                new = fh.read()
+            with open(os.path.join(out0, rel), encoding="utf-8") as fh:
+                old = fh.read()
+            self.assertEqual(new, old, rel)
 
     def test_overlay_off_clean(self):
         vav = os.path.join(self.td.name, "vav-off")

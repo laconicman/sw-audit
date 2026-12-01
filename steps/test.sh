@@ -8,8 +8,7 @@
 # <out>/tests/unit.xml
 
 step_test() {
-    fresh_evidence test "$OUT/logs/test.log" "$OUT/logs/test-summary.txt" \
-        "$OUT/tests/unit.xml" || return
+    fresh_evidence test || return
     need_tools test ctest python3 || return
     local bd=$WORK/build/release
     if ! build_stamp_ok release; then
@@ -21,17 +20,17 @@ step_test() {
     run_in "$bd" "$OUT/logs/test.log" ctest --test-dir "$bd" \
         --output-on-failure --timeout "$TEST_TIMEOUT" \
         --output-junit "$OUT/tests/unit.xml"
-    {
-        if [ -f "$OUT/tests/unit.xml" ]; then
-            python3 "$ENGINE_DIR/tools/junit_summary.py" \
-                "$OUT/tests/unit.xml" 2>&1 || true
-        else
-            echo 'no junit report'
+    if [ -f "$OUT/tests/unit.xml" ]; then
+        if ! python3 "$ENGINE_DIR/tools/junit_summary.py" \
+                "$OUT/tests/unit.xml" \
+                > "$OUT/logs/test-summary.txt" 2>&1; then
+            set_status test ERROR "summary tool failed: junit_summary.py"
+            return
         fi
-    } > "$OUT/logs/test-summary.txt" || {
+    elif ! echo 'no junit report' > "$OUT/logs/test-summary.txt"; then
         set_status test ERROR "cannot write $OUT/logs/test-summary.txt"
         return
-    }
+    fi
     if ! junit_totals "$OUT/tests/unit.xml"; then
         set_status test ERROR 'no junit report or unreadable'
         return

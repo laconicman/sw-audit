@@ -9,7 +9,7 @@
 # Evidence: <out>/logs/versions.txt
 
 step_versions() {
-    fresh_evidence versions "$OUT/logs/versions.txt" || return
+    fresh_evidence versions || return
     need_tools versions "${REQUIRED_TOOLS[@]}" clang-tidy \
         "$SAN_CC" "$SAN_CXX" || return
     local ct t log=$OUT/logs/versions.txt bad='' ver

@@ -39,6 +39,11 @@ def main():
             continue
         name = case.get("name") or "?"
         verdict = "passed"
+        # ctest marks DISABLED tests with status="disabled" and no
+        # skipped element - they did not run, so count them skipped
+        if case.get("status") == "disabled":
+            verdict = "skipped"
+            skipped += 1
         for child in case:
             kind = _local(child.tag)
             if kind == "failure":

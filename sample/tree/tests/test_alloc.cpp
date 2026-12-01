@@ -17,8 +17,17 @@ int main() {
     CHECK(alloc.allocate(LOCKER_SIZE_M) == 1);
     CHECK(alloc.allocate(LOCKER_SIZE_S) == -1);
     CHECK(alloc.release(2));
+    // only the Medium compartment is free: the Small parcel falls
+    // back to the smallest compartment that still fits
     CHECK(alloc.allocate(LOCKER_SIZE_S) == 1);
     CHECK(!alloc.release(99));
     CHECK(alloc.compartment(0).id == 1);
+    CHECK(alloc.release(2));
+    CHECK(alloc.release(3));
+    // Medium and Large are free now: a Medium parcel takes the exact
+    // Medium compartment rather than the larger Large one
+    CHECK(alloc.allocate(LOCKER_SIZE_M) == 1);
+    // only Large is left, so a Small parcel falls back to it
+    CHECK(alloc.allocate(LOCKER_SIZE_S) == 2);
     return 0;
 }

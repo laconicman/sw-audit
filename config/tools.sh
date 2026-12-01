@@ -8,7 +8,7 @@
 # in steps/versions.sh use this one list. clang-tidy is resolved
 # separately through CLANG_TIDY_CANDIDATES, the sanitizer compilers
 # through SAN_CC/SAN_CXX.
-REQUIRED_TOOLS=(gcc g++ gcov cmake make python3 nm readelf cppcheck gcovr)
+REQUIRED_TOOLS=(gcc g++ gcov cmake ctest make python3 nm readelf cppcheck gcovr)
 
 # cppcheck arguments: all checks including inconclusive ones, exhaustive
 # level, unix64 only; missing system includes are not reported.
