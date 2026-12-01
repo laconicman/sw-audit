@@ -6,6 +6,7 @@ uses bash-4 features); skipped cleanly elsewhere."""
 import hashlib
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -389,7 +390,7 @@ class CliTest(unittest.TestCase):
                 "    printf '%%s' \"$RIVAL\" > \"$1/inputs\"\n"
                 "    exit $rc ;;\n"
                 "esac\n"
-                "exec %s \"$@\"\n") % (real_find, real_find))
+                "exec %s \"$@\"\n") % ((shlex.quote(real_find),) * 2))
             env = dict(os.environ, RIVAL=foreign)
             env["PATH"] = shim + os.pathsep + env["PATH"]
             r = self.run_engine("provenance", *io_args(FIXTURE_TREE, FIXTURE_VAV, out, work), env=env)
