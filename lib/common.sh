@@ -167,6 +167,7 @@ dir_digest() { # <dir> -> sha256 over LC_ALL=C-sorted entry lines
                 target=$(readlink "$f") || exit 1
                 case $target in
                     "$root") target='<root>' ;;
+                    */../* | */..) ;; # may leave the directory: literal
                     "$root"/*) target="<root>/${target#"$root"/}" ;;
                 esac
                 lines+="link  $rel -> $target"$'\n'

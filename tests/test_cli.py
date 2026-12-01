@@ -504,6 +504,14 @@ class CliTest(unittest.TestCase):
             os.symlink(outside2, os.path.join(t1, "ext"))
             self.assertNotEqual(d1, tree_digest(t1))
 
+            # a target that climbs out with ".." is not normalized: it
+            # names different places for trees at different paths
+            for t in (t1, t2):
+                os.remove(os.path.join(t, "ext"))
+                os.symlink(os.path.join(t, "..", "elsewhere"),
+                           os.path.join(t, "up"))
+            self.assertNotEqual(tree_digest(t1), tree_digest(t2))
+
     def test_project_toml_symlink_rejected(self):
         """project.toml must be a regular file, not a symlink."""
         with tempfile.TemporaryDirectory() as td:
@@ -625,7 +633,7 @@ class CliTest(unittest.TestCase):
             with open(fake, "w", encoding="utf-8") as fh:
                 fh.write("#!/bin/sh\nexit 0\n")
             os.chmod(fake, 0o755)
-            env = dict(os.environ)
+            env = dict(os.environ, SAN_LEAKS="1")
             env["PATH"] = shim + os.pathsep + env["PATH"]
             out = os.path.join(td, "out")
             work = os.path.join(td, "work")
@@ -670,7 +678,7 @@ class CliTest(unittest.TestCase):
             with open(badcc, "w", encoding="utf-8") as fh:
                 fh.write("#!/bin/sh\nexit 1\n")
             os.chmod(badcc, 0o755)
-            env2 = dict(os.environ)
+            env2 = dict(os.environ, SAN_LEAKS="1")
             env2["SAN_CC"] = badcc
             r = self.run_engine("probe", *args, env=env2)
             self.assertEqual(r.returncode, 2, r.stderr)
