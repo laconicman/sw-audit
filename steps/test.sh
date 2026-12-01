@@ -28,7 +28,8 @@ step_test() {
             return
         fi
     elif ! echo 'no junit report' > "$OUT/logs/test-summary.txt"; then
-        set_status test ERROR "cannot write $OUT/logs/test-summary.txt"
+        set_status test ERROR \
+            "cannot write $(status_rel "$OUT/logs/test-summary.txt")"
         return
     fi
     if ! junit_totals "$OUT/tests/unit.xml"; then

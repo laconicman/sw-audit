@@ -40,7 +40,7 @@ step_provenance() {
         printf 'vav sha256 %s\n' "$ov"
         [ -z "$note" ] || printf '%s' "$note"
     } > "$pf" || {
-        set_status provenance ERROR "cannot write $pf"
+        set_status provenance ERROR "cannot write $(status_rel "$pf")"
         return
     }
     if [ -n "$which" ]; then

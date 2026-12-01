@@ -40,7 +40,7 @@ step_probe() {
     fresh_evidence probe || return
     local PB
     PB=$(work_subdir probe) || {
-        set_status probe ERROR "$WORK/probe leaves --work"
+        set_status probe ERROR "$(status_rel "$WORK/probe") leaves --work"
         return
     }
     mkdir -p "$PB" "$OUT/logs/probe"
@@ -161,7 +161,7 @@ step_probe() {
             silent="$silent p_branch.c/gcovr"
         fi
     } > "$summary" || {
-        set_status probe ERROR "cannot write $summary"
+        set_status probe ERROR "cannot write $(status_rel "$summary")"
         return
     }
 

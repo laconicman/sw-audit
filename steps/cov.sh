@@ -14,7 +14,8 @@ step_cov() {
     fresh_evidence cov || return
     need_tools cov cmake make gcc g++ ctest gcovr gcov python3 || return
     work_subdir build/cov >/dev/null || {
-        set_status cov ERROR "$WORK/build/cov leaves --work"
+        set_status cov ERROR \
+            "$(status_rel "$WORK/build/cov") leaves --work"
         return
     }
     local bd=$WORK/build/cov
@@ -33,6 +34,7 @@ step_cov() {
         set_status cov ERROR "${instr_msg%%$'\n'*}"
         return
     }
+    printf '%s\n' "$instr_msg" >&2
     mkdir -p "$OUT/coverage/html"
     run_in "$bd" "$OUT/logs/cov-test.log" ctest --test-dir "$bd" \
         --output-on-failure --output-junit "$OUT/coverage/tests.xml"

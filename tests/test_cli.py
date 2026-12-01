@@ -6,6 +6,7 @@ uses bash-4 features); skipped cleanly elsewhere."""
 import hashlib
 import json
 import os
+import platform
 import re
 import shlex
 import shutil
@@ -205,6 +206,42 @@ class CliTest(unittest.TestCase):
                 "all", "--tree", FIXTURE_TREE, "--vav", FIXTURE_VAV,
                 "--out", out, "--work", os.path.join(td, "work"))
             self.assertEqual(r.returncode, 2, r.stderr)
+
+    def test_control_char_in_location_rejected(self):
+        """A control character in any location path is refused with
+        exit 2 before anything is created or written."""
+        with tempfile.TemporaryDirectory() as td:
+            weird_tree = os.path.join(td, "tr\nee")
+            os.makedirs(weird_tree)
+            weird_vav = os.path.join(td, "va\nv")
+            os.makedirs(weird_vav)
+            write_file(os.path.join(weird_vav, "project.toml"),
+                       'name = "x"\nanalyse = ["src"]\n')
+            proj = os.path.join(td, "project")
+            os.makedirs(proj)
+            sentinel = os.path.join(proj, "keep.txt")
+            write_file(sentinel, "x\n")
+            weird_out = os.path.join(td, "project\naudit")
+            cases = [
+                ("tree", weird_tree, FIXTURE_VAV,
+                 os.path.join(td, "o1"), os.path.join(td, "w1")),
+                ("vav", FIXTURE_TREE, weird_vav,
+                 os.path.join(td, "o2"), os.path.join(td, "w2")),
+                ("out", FIXTURE_TREE, FIXTURE_VAV, weird_out,
+                 os.path.join(td, "w3")),
+                ("work", FIXTURE_TREE, FIXTURE_VAV,
+                 os.path.join(td, "o4"), os.path.join(td, "wo\nrk")),
+            ]
+            for flag, tree, vav, out, work in cases:
+                with self.subTest(flag=flag):
+                    r = self.run_engine(
+                        "versions", "--tree", tree, "--vav", vav,
+                        "--out", out, "--work", work)
+                    self.assertEqual(r.returncode, 2, r.stderr)
+                    self.assertIn("--%s path contains a control "
+                                  "character" % flag, r.stderr)
+            self.assertTrue(os.path.exists(sentinel))
+            self.assertFalse(os.path.exists(weird_out))
 
     def test_provenance_run_id_and_stable_digests(self):
         with tempfile.TemporaryDirectory() as td:
@@ -1086,6 +1123,122 @@ class CliTest(unittest.TestCase):
                 self.assertEqual(verdicts[step][0], "ERROR", step)
                 self.assertIn("not instrumented", verdicts[step][1])
 
+    def test_fno_sanitize_disables_marker(self):
+        """target_compile_options(-fno-sanitize=address) removes
+        address from the effective sanitizer set: san ERROR 'not
+        instrumented'."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3"]
+        if not tools_on_path(needed):
+            self.skipTest("san tools not all on PATH")
+        if not san_compilers_on_path():
+            self.skipTest("sanitizer compilers not on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            tree = make_tree(td, "tree", {
+                "CMakeLists.txt":
+                    "cmake_minimum_required(VERSION 3.16)\n"
+                    "project(t C)\n"
+                    "add_executable(t src/hello.c)\n"
+                    "target_compile_options(t PRIVATE "
+                    "-fno-sanitize=address)\n",
+                "src/hello.c": "int main(void) { return 0; }\n"})
+            vav = make_vav(td, "vav")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            r = self.run_engine(
+                "san", *io_args(tree, vav, out, work))
+            self.assertEqual(r.returncode, 2, r.stderr)
+            status = read_status(out)
+            self.assertIn("not instrumented", status)
+
+    def test_asm_source_skipped_by_instrumentation_check(self):
+        """A .S file is assembled, not instrumented: cov and san count
+        it as skipped and proceed instead of ERRORing."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "gcovr",
+                  "gcov", "python3"]
+        if not tools_on_path(needed):
+            self.skipTest("cov/san tools not all on PATH")
+        if not san_compilers_on_path():
+            self.skipTest("sanitizer compilers not on PATH")
+        if not (shutil.which("as")
+                and platform.machine() in ("x86_64", "AMD64")):
+            self.skipTest("x86_64 assembler not available")
+        with tempfile.TemporaryDirectory() as td:
+            tree = make_tree(td, "tree", {
+                "CMakeLists.txt":
+                    "cmake_minimum_required(VERSION 3.16)\n"
+                    "project(t C)\n"
+                    "enable_testing()\n"
+                    "enable_language(ASM)\n"
+                    "add_executable(t src/hello.c asm/tramp.S)\n"
+                    "add_test(NAME t COMMAND t)\n",
+                "src/hello.c":
+                    "int asm_helper(void);\n"
+                    "int main(void) { return asm_helper(); }\n",
+                "asm/tramp.S":
+                    "    .text\n"
+                    "    .globl asm_helper\n"
+                    "    .type asm_helper, @function\n"
+                    "asm_helper:\n"
+                    "    xorl %eax, %eax\n"
+                    "    ret\n"})
+            vav = make_vav(td, "vav")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            for step in ("cov", "san"):
+                r = self.run_engine(step, *args)
+                self.assertEqual(r.returncode, 0,
+                                 step + r.stderr + read_status(out))
+                self.assertIn("skipped: 1 non-C/C++", r.stderr)
+                verdicts = {}
+                for ln in read_status(out).splitlines()[1:]:
+                    parts = ln.split(None, 2)
+                    if len(parts) >= 2:
+                        verdicts[parts[0]] = parts[1]
+                self.assertEqual(verdicts.get(step), "OK", step)
+
+    def test_status_txt_has_no_absolute_paths(self):
+        """status.txt details use <out>/..., <work>/..., <tree>/...
+        labels - never the absolute paths of the run's locations."""
+        with tempfile.TemporaryDirectory() as td:
+            if tools_on_path(["cmake", "make", "gcc", "g++"]):
+                # failure 1: work/build is a symlink out of --work
+                work = os.path.join(td, "work")
+                os.makedirs(work)
+                escaped = os.path.join(td, "escaped")
+                os.makedirs(escaped)
+                os.symlink(escaped, os.path.join(work, "build"))
+                out1 = os.path.join(td, "out1")
+                r = self.run_engine(
+                    "build", "--tree", FIXTURE_TREE, "--vav",
+                    FIXTURE_VAV, "--out", out1, "--work", work)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                status = read_status(out1)
+                self.assertIn("<work>/build/release leaves --work",
+                              status)
+                for p in (out1, work, FIXTURE_TREE):
+                    self.assertNotIn(p, status)
+            if not (hasattr(os, "geteuid") and os.geteuid() == 0):
+                # failure 2: evidence that cannot be cleared
+                out2 = os.path.join(td, "out2")
+                work2 = os.path.join(td, "work2")
+                args = io_args(FIXTURE_TREE, FIXTURE_VAV, out2, work2)
+                r = self.run_engine("provenance", *args)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                pf = os.path.join(out2, "provenance.txt")
+                os.remove(pf)
+                os.mkdir(pf)
+                write_file(os.path.join(pf, "stuck"), "x\n")
+                os.chmod(pf, 0o555)
+                r = self.run_engine("provenance", *args)
+                os.chmod(pf, 0o755)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                status = read_status(out2)
+                self.assertIn("cannot clear stale evidence", status)
+                self.assertIn("<out>/provenance.txt", status)
+                for p in (out2, work2, FIXTURE_TREE):
+                    self.assertNotIn(p, status)
+
     def test_rebuild_clears_test_evidence(self):
         """A second build wipes the test step's evidence and status:
         unit.xml is gone and status.txt has no test line; a following
@@ -1339,6 +1492,80 @@ class CheckInstrumentedTest(unittest.TestCase):
             r = self.run_tool(cc, tree, "--coverage")
             self.assertEqual(r.returncode, 1)
             self.assertIn("no translation units", r.stderr)
+
+    def test_sanitize_set_evaluated_in_order(self):
+        """-fno-sanitize= removes names a -fsanitize= added, a later
+        -fsanitize= re-adds them, '-fno-sanitize=all' clears the whole
+        set and '-fsanitize=all' enables nothing."""
+        with tempfile.TemporaryDirectory() as td:
+            tree = os.path.join(td, "tree")
+            os.makedirs(tree)
+            cases = [
+                # (compile args, markers, expected rc)
+                (["cc", "-c", "a.c", "-fsanitize=address,undefined",
+                  "-fno-sanitize=address"],
+                 ["-fsanitize=address", "-fsanitize=undefined"], 1),
+                (["cc", "-c", "a.c", "-fsanitize=address,undefined",
+                  "-fno-sanitize=all"],
+                 ["-fsanitize=address"], 1),
+                (["cc", "-c", "a.c", "-fsanitize=all"],
+                 ["-fsanitize=address"], 1),
+                (["cc", "-c", "a.c", "-fno-sanitize=address",
+                  "-fsanitize=address,undefined"],
+                 ["-fsanitize=address", "-fsanitize=undefined"], 0),
+            ]
+            for i, (args, markers, rc) in enumerate(cases):
+                cc = self.write_cc(td, [self.entry(
+                    tree, os.path.join(tree, "a%d.c" % i), args)])
+                r = self.run_tool(cc, tree, *markers)
+                self.assertEqual(r.returncode, rc,
+                                 (args, markers, r.stderr))
+
+    def test_coverage_marker_alternatives(self):
+        """--coverage is satisfied by a --coverage token or by both
+        -fprofile-arcs and -ftest-coverage together; either alone is
+        not enough."""
+        with tempfile.TemporaryDirectory() as td:
+            tree = os.path.join(td, "tree")
+            os.makedirs(tree)
+            cases = [
+                (["cc", "-c", "a.c", "--coverage"], 0),
+                (["cc", "-c", "a.c", "-fprofile-arcs",
+                  "-ftest-coverage"], 0),
+                (["cc", "-c", "a.c", "-fprofile-arcs"], 1),
+                (["cc", "-c", "a.c", "-ftest-coverage"], 1),
+            ]
+            for i, (args, rc) in enumerate(cases):
+                cc = self.write_cc(td, [self.entry(
+                    tree, os.path.join(tree, "a%d.c" % i), args)])
+                r = self.run_tool(cc, tree, "--coverage")
+                self.assertEqual(r.returncode, rc, (args, r.stderr))
+
+    def test_non_c_cpp_sources_skipped(self):
+        """Assembly and other languages are built but not checked:
+        they count as 'skipped: N non-C/C++' on stdout, while a .C
+        file is still a checked C++ translation unit."""
+        with tempfile.TemporaryDirectory() as td:
+            tree = os.path.join(td, "tree")
+            os.makedirs(tree)
+            cc = self.write_cc(td, [
+                self.entry(tree, os.path.join(tree, "a.c"),
+                           ["cc", "-c", "a.c", "--coverage"]),
+                self.entry(tree, os.path.join(tree, "tramp.S"),
+                           ["cc", "-c", "tramp.S"]),
+                self.entry(tree, os.path.join(tree, "helper.s"),
+                           ["cc", "-c", "helper.s"]),
+            ])
+            r = self.run_tool(cc, tree, "--coverage")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("skipped: 2 non-C/C++", r.stdout)
+            cc = self.write_cc(td, [
+                self.entry(tree, os.path.join(tree, "a.C"),
+                           ["c++", "-c", "a.C"]),
+            ])
+            r = self.run_tool(cc, tree, "--coverage")
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("not instrumented: 1 of 1", r.stderr)
 
 
 class CovUnexecutedTest(unittest.TestCase):

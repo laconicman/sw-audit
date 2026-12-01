@@ -11,7 +11,8 @@ step_build() {
     fresh_evidence build || return
     need_tools build cmake make gcc g++ || return
     work_subdir build/release >/dev/null || {
-        set_status build ERROR "$WORK/build/release leaves --work"
+        set_status build ERROR \
+            "$(status_rel "$WORK/build/release") leaves --work"
         return
     }
     # a rebuild invalidates the test step's evidence and verdict
@@ -24,6 +25,10 @@ step_build() {
             "$OUT/logs/build-release-configure.log" \
             "$OUT/logs/build-release.log" 2>/dev/null || true)
         err=${err#"$TREE"/}
+        case $err in
+            "$WORK"/*) err="<work>/${err#"$WORK"/}" ;;
+            "$OUT"/*) err="<out>/${err#"$OUT"/}" ;;
+        esac
         set_status build ERROR "build failed${err:+: $err}"
         return
     }
@@ -31,7 +36,8 @@ step_build() {
         build_warnings "$OUT/logs/build-release-configure.log" \
             "$OUT/logs/build-release.log"
     } > "$OUT/logs/build-warnings.txt" || {
-        set_status build ERROR "cannot write $OUT/logs/build-warnings.txt"
+        set_status build ERROR \
+            "cannot write $(status_rel "$OUT/logs/build-warnings.txt")"
         return
     }
     if [ "$(head -1 "$OUT/logs/build-warnings.txt")" != 'no warnings' ]; then

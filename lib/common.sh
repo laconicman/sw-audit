@@ -133,26 +133,38 @@ esc_re() { # escape a string for use inside an ERE (sed -E, grep -E,
     printf '%s' "$1" | sed 's@[][\.*^$+?(){}|]@\\&@g'
 }
 
-evidence_of() { # <step> - the evidence paths the step owns, one per
-    # line; the step's own fresh_evidence call and build's invalidation
-    # of test both read this list so they cannot drift
+status_rel() { # <path> - a status-detail-safe label for a path under
+    # one of the run's locations: <out>/.., <work>/.., <tree>/..;
+    # anything else is printed unchanged (it is not a location path)
     case $1 in
-        versions) printf '%s\n' "$OUT/logs/versions.txt" ;;
-        probe) printf '%s\n' "$WORK/probe" \
-            "$OUT/logs/probe" "$OUT/logs/probe-summary.txt" ;;
-        build) printf '%s\n' \
-            "$OUT/logs/build-release-configure.log" \
+        "$OUT"/*) printf '<out>/%s\n' "${1#"$OUT"/}" ;;
+        "$WORK"/*) printf '<work>/%s\n' "${1#"$WORK"/}" ;;
+        "$TREE"/*) printf '<tree>/%s\n' "${1#"$TREE"/}" ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+
+evidence_of() { # <step> - fill EVIDENCE_PATHS with the evidence paths
+    # the step owns; the step's own fresh_evidence call and build's
+    # invalidation of test both read this list so they cannot drift.
+    # An array, not lines: a path is data, never split on whitespace
+    EVIDENCE_PATHS=()
+    case $1 in
+        versions) EVIDENCE_PATHS=("$OUT/logs/versions.txt") ;;
+        probe) EVIDENCE_PATHS=("$WORK/probe" "$OUT/logs/probe" \
+            "$OUT/logs/probe-summary.txt") ;;
+        build) EVIDENCE_PATHS=("$OUT/logs/build-release-configure.log" \
             "$OUT/logs/build-release.log" \
-            "$OUT/logs/build-warnings.txt" ;;
-        test) printf '%s\n' "$OUT/logs/test.log" \
-            "$OUT/logs/test-summary.txt" "$OUT/tests/unit.xml" ;;
-        cov) printf '%s\n' "$OUT/logs/cov-configure.log" \
+            "$OUT/logs/build-warnings.txt") ;;
+        test) EVIDENCE_PATHS=("$OUT/logs/test.log" \
+            "$OUT/logs/test-summary.txt" "$OUT/tests/unit.xml") ;;
+        cov) EVIDENCE_PATHS=("$OUT/logs/cov-configure.log" \
             "$OUT/logs/cov-build.log" "$OUT/logs/cov-test.log" \
-            "$OUT/logs/cov-gcovr.log" "$OUT/coverage" ;;
-        san) printf '%s\n' "$OUT/logs/san-configure.log" \
+            "$OUT/logs/cov-gcovr.log" "$OUT/coverage") ;;
+        san) EVIDENCE_PATHS=("$OUT/logs/san-configure.log" \
             "$OUT/logs/san-build.log" "$OUT/logs/san-test.log" \
-            "$OUT/logs/san-summary.txt" "$OUT/tests/san.xml" ;;
-        provenance) printf '%s\n' "$OUT/provenance.txt" ;;
+            "$OUT/logs/san-summary.txt" "$OUT/tests/san.xml") ;;
+        provenance) EVIDENCE_PATHS=("$OUT/provenance.txt") ;;
     esac
 }
 
@@ -161,12 +173,11 @@ fresh_evidence() { # <step> - remove every path evidence_of lists for
     # invocation's files; a path that cannot be removed means stale
     # evidence would survive, so the step ERRORs instead of running
     local step=$1 p
-    local -a paths=()
-    while IFS= read -r p; do paths+=("$p"); done \
-        < <(evidence_of "$step")
-    for p in "${paths[@]}"; do
+    evidence_of "$step"
+    for p in "${EVIDENCE_PATHS[@]}"; do
         if ! rm -rf "$p" 2>/dev/null; then
-            set_status "$step" ERROR "cannot clear stale evidence: $p"
+            set_status "$step" ERROR \
+                "cannot clear stale evidence: $(status_rel "$p")"
             return 1
         fi
     done

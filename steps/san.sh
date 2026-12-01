@@ -12,7 +12,8 @@ step_san() {
     fresh_evidence san || return
     need_tools san cmake make "$SAN_CC" "$SAN_CXX" ctest python3 || return
     work_subdir build/san >/dev/null || {
-        set_status san ERROR "$WORK/build/san leaves --work"
+        set_status san ERROR \
+            "$(status_rel "$WORK/build/san") leaves --work"
         return
     }
     local bd=$WORK/build/san
@@ -33,12 +34,14 @@ step_san() {
         set_status san ERROR "${instr_msg%%$'\n'*}"
         return
     }
+    printf '%s\n' "$instr_msg" >&2
     mkdir -p "$OUT/tests"
     run_in "$bd" "$OUT/logs/san-test.log" env "${SAN_ENV[@]}" \
         ctest --test-dir "$bd" --output-on-failure \
         --timeout "$SAN_TIMEOUT" --output-junit "$OUT/tests/san.xml"
     san_summary > "$OUT/logs/san-summary.txt" || {
-        set_status san ERROR "cannot write $OUT/logs/san-summary.txt"
+        set_status san ERROR \
+            "cannot write $(status_rel "$OUT/logs/san-summary.txt")"
         return
     }
     if ! junit_totals "$OUT/tests/san.xml"; then

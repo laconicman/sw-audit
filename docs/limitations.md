@@ -5,7 +5,7 @@
 
 1. The run id replaces `/` in the project name with `.`, so two names differing only in `.` vs `/` yield the same prefix - callers that store runs by name must refuse such a pair.
 2. The engine does not check that `name` matches the tree it is handed - that is the caller's check.
-3. Only C and C++ are analysed; other languages and generated code in the tree are not seen.
+3. Only C and C++ translation units are instrumented and analysed; assembly and other languages are built but not instrumented or analysed, and generated code in the tree is not seen.
 4. Results depend on the tool versions found on the machine, recorded in `logs/versions.txt`.
 5. Symlinks in `--tree` and `--vav` are recorded by their target text, with absolute targets inside the digested directory recorded relative to `<root>`; a target outside the tree is not itself digested, so trees differing only inside an external symlink target give the same digest.
 6. The provenance step reads git metadata of `--tree` and `--vav` with hooks and file monitors disabled, but later steps build and run the tree's own code; a tree from an untrusted source should be audited in a container or under an unprivileged account.

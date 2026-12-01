@@ -134,6 +134,15 @@ OUT=$(abs_path "$OUT")
 WORK=$(abs_path "$WORK")
 PDESC=$VAV/project.toml
 
+# a control character (newline, tab, ...) in a location would split
+# status lines and confuse every consumer of the run's paths
+for spec in "tree:$TREE" "vav:$VAV" "out:$OUT" "work:$WORK"; do
+    case ${spec#*:} in
+        *[[:cntrl:]]*)
+            die "--${spec%%:*} path contains a control character" ;;
+    esac
+done
+
 # --out and --work must be disjoint from --tree, --vav and the engine
 # directory and from each other, in both directions; --tree and --vav
 # stay unconstrained relative to each other.

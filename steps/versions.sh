@@ -49,7 +49,7 @@ step_versions() {
         printf '  TEST_TIMEOUT=%s\n' "$TEST_TIMEOUT"
         printf '  CLANG_TIDY=%s\n' "${CLANG_TIDY:-$ct}"
     } > "$log" 2>&1 || {
-        set_status versions ERROR "cannot write $log"
+        set_status versions ERROR "cannot write $(status_rel "$log")"
         return
     }
     if [ -n "$bad" ]; then
