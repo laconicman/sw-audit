@@ -207,6 +207,20 @@ class CliTest(unittest.TestCase):
                 "--out", out, "--work", os.path.join(td, "work"))
             self.assertEqual(r.returncode, 2, r.stderr)
 
+    def test_trailing_newline_in_location_rejected(self):
+        """A path that merely ends in a newline must not be taken for
+        the directory without it."""
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            r = self.run_engine(
+                "provenance",
+                *io_args(FIXTURE_TREE, FIXTURE_VAV, out + "\n", work))
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("--out path contains a control character",
+                          r.stderr)
+            self.assertFalse(os.path.exists(out))
+
     def test_control_char_in_location_rejected(self):
         """A control character in any location path is refused with
         exit 2 before anything is created or written."""

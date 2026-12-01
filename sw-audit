@@ -122,6 +122,17 @@ else
     WORK_DEFAULTED=1
 fi
 
+# a control character (newline, tab, ...) in a location would split
+# status lines and confuse every consumer of the run's paths; checked
+# on the values as given, because resolving a path through a command
+# substitution drops trailing newlines
+for spec in "tree:$TREE" "vav:$VAV" "out:$OUT" "work:$WORK"; do
+    case ${spec#*:} in
+        *[[:cntrl:]]*)
+            die "--${spec%%:*} path contains a control character" ;;
+    esac
+done
+
 [ -d "$TREE" ] || die "--tree is not a directory: $TREE"
 [ -d "$VAV" ] || die "--vav is not a directory: $VAV"
 PDESC=$VAV/project.toml
@@ -133,15 +144,6 @@ VAV=$(abs_path "$VAV")
 OUT=$(abs_path "$OUT")
 WORK=$(abs_path "$WORK")
 PDESC=$VAV/project.toml
-
-# a control character (newline, tab, ...) in a location would split
-# status lines and confuse every consumer of the run's paths
-for spec in "tree:$TREE" "vav:$VAV" "out:$OUT" "work:$WORK"; do
-    case ${spec#*:} in
-        *[[:cntrl:]]*)
-            die "--${spec%%:*} path contains a control character" ;;
-    esac
-done
 
 # --out and --work must be disjoint from --tree, --vav and the engine
 # directory and from each other, in both directions; --tree and --vav
