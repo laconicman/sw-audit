@@ -453,6 +453,57 @@ class CliTest(unittest.TestCase):
             d2 = tree_digest()
             self.assertNotEqual(d1, d2)
 
+    def test_symlink_target_normalized_to_root(self):
+        """An absolute link target inside the digested dir is recorded
+        as <root>/..., so identical trees at different paths digest
+        identically; absolute targets outside stay literal."""
+        with tempfile.TemporaryDirectory() as td:
+            def make_tree(sub):
+                tree = os.path.join(td, sub, "tree")
+                os.makedirs(tree)
+                with open(os.path.join(tree, "a.c"), "w",
+                          encoding="utf-8") as fh:
+                    fh.write("int a;\n")
+                # absolute target inside the digested dir itself
+                os.symlink(os.path.join(tree, "a.c"),
+                           os.path.join(tree, "self"))
+                return tree
+
+            def tree_digest(tree):
+                out = os.path.join(td, "out")
+                work = os.path.join(td, "work")
+                r = self.run_engine(
+                    "provenance", "--tree", tree, "--vav", FIXTURE_VAV,
+                    "--out", out, "--work", work)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                with open(os.path.join(out, "provenance.txt"),
+                          encoding="utf-8") as fh:
+                    for ln in fh:
+                        if ln.startswith("tree sha256 "):
+                            return ln.split()[2]
+                self.fail("no tree sha256 line")
+
+            t1 = make_tree("one")
+            t2 = make_tree("two")
+            # same content, different checkout locations: the absolute
+            # self-links must not leak their paths into the digest
+            self.assertEqual(tree_digest(t1), tree_digest(t2))
+
+            # outside absolute targets stay literal: same target on
+            # both trees keeps them equal, a different one differs
+            outside1 = os.path.join(td, "outside1")
+            outside2 = os.path.join(td, "outside2")
+            for p in (outside1, outside2):
+                with open(p, "w", encoding="utf-8") as fh:
+                    fh.write("x\n")
+            for t in (t1, t2):
+                os.symlink(outside1, os.path.join(t, "ext"))
+            d1 = tree_digest(t1)
+            self.assertEqual(d1, tree_digest(t2))
+            os.remove(os.path.join(t1, "ext"))
+            os.symlink(outside2, os.path.join(t1, "ext"))
+            self.assertNotEqual(d1, tree_digest(t1))
+
     def test_project_toml_symlink_rejected(self):
         """project.toml must be a regular file, not a symlink."""
         with tempfile.TemporaryDirectory() as td:
@@ -610,6 +661,36 @@ class CliTest(unittest.TestCase):
                 status = fh.read()
             self.assertIn("probe", status)
             self.assertIn("ERROR", status)
+            self.assertIn("silent detectors", status)
+
+            # a sanitizer compiler that cannot build leaves no runtime
+            # log at all: the san detectors must be SILENT, not fed by
+            # the previous run's logs
+            badcc = os.path.join(shim, "badcc")
+            with open(badcc, "w", encoding="utf-8") as fh:
+                fh.write("#!/bin/sh\nexit 1\n")
+            os.chmod(badcc, 0o755)
+            env2 = dict(os.environ)
+            env2["SAN_CC"] = badcc
+            r = self.run_engine("probe", *args, env=env2)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            with open(summary_path, encoding="utf-8") as fh:
+                lines = fh.read().splitlines()
+            saw_san = False
+            for ln in lines:
+                parts = ln.split()
+                if len(parts) < 3:
+                    continue
+                detector, verdict = parts[1], parts[2]
+                if detector in ("asan", "ubsan", "lsan"):
+                    saw_san = True
+                    self.assertEqual(verdict, "SILENT", ln)
+                else:
+                    self.assertEqual(verdict, "fired", ln)
+            self.assertTrue(saw_san)
+            with open(os.path.join(out, "status.txt"),
+                      encoding="utf-8") as fh:
+                status = fh.read()
             self.assertIn("silent detectors", status)
 
     def test_engine_dir_via_symlink(self):

@@ -149,10 +149,14 @@ engine_id() { # engine: git commit when a checkout, else VERSION content
 
 dir_digest() { # <dir> -> sha256 over LC_ALL=C-sorted entry lines
     # ("<hex>  <relpath>" per file, "link  <relpath> -> <target>" per
-    # symlink); non-zero with no output on any traversal/hash error
-    local d=$1 entries f rel hex target lines
+    # symlink; an absolute target equal to or inside the digested dir is
+    # recorded relative to "<root>" so the digest does not depend on
+    # where the checkout lives); non-zero with no output on any
+    # traversal/hash error
+    local d=$1 entries f rel hex target lines root
     (
         cd "$d" 2>/dev/null || exit 1
+        root=$(pwd -P)
         entries=$(find . -name .git -prune -o \
             \( -type f -o -type l \) -print) || exit 1
         lines=''
@@ -161,6 +165,10 @@ dir_digest() { # <dir> -> sha256 over LC_ALL=C-sorted entry lines
             rel=${f#./}
             if [ -L "$f" ]; then
                 target=$(readlink "$f") || exit 1
+                case $target in
+                    "$root") target='<root>' ;;
+                    "$root"/*) target="<root>/${target#"$root"/}" ;;
+                esac
                 lines+="link  $rel -> $target"$'\n'
             else
                 hex=$("${SHA[@]}" "$f" | cut -d' ' -f1)
