@@ -366,6 +366,39 @@ class CliTest(unittest.TestCase):
             self.assertIn("provenance", status)
             self.assertIn("OK", status)
 
+    def test_losing_the_binding_race_is_refused(self):
+        """Another command binds the empty --out between this command's
+        emptiness check and its own write: the write must not overwrite,
+        and the foreign binding must be compared and refused."""
+        real_find = shutil.which("find")
+        if not real_find:
+            self.skipTest("find not on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            foreign = "tree sha256 %s\nvav sha256 %s\n" % ("0" * 64, "1" * 64)
+            shim = os.path.join(td, "shim")
+            os.makedirs(shim)
+            # the emptiness check is the only find call with -mindepth:
+            # answer it truthfully (empty), then let the rival bind
+            write_shim(shim, "find", (
+                "#!/bin/sh\n"
+                "case \" $* \" in\n"
+                "*' -mindepth '*)\n"
+                "    %s \"$@\"; rc=$?\n"
+                "    printf '%%s' \"$RIVAL\" > \"$1/inputs\"\n"
+                "    exit $rc ;;\n"
+                "esac\n"
+                "exec %s \"$@\"\n") % (real_find, real_find))
+            env = dict(os.environ, RIVAL=foreign)
+            env["PATH"] = shim + os.pathsep + env["PATH"]
+            r = self.run_engine("provenance", *io_args(FIXTURE_TREE, FIXTURE_VAV, out, work), env=env)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("different inputs", r.stderr)
+            with open(os.path.join(out, "inputs"), encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), foreign)
+            self.assertEqual(os.listdir(out), ["inputs"])
+
     def test_out_evidence_without_inputs_rejected(self):
         """An --out holding evidence but no inputs binding is refused
         before anything is written to it."""
