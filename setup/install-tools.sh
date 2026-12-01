@@ -17,10 +17,24 @@
 set -uo pipefail
 
 # The tool list is the engine's own: REQUIRED_TOOLS plus clang-tidy,
-# resolved through CLANG_TIDY_CANDIDATES like the engine does.
-SCRIPT_DIR=$(CDPATH='' cd -P -- "$(dirname -- "$0")" 2>/dev/null && pwd)
+# resolved through CLANG_TIDY_CANDIDATES like the engine does. The
+# script path is resolved first so a symlinked invocation finds
+# config/tools.sh next to the real script, not next to the link.
+case $0 in
+    */*) SCRIPT_PATH=$0 ;;
+    *) SCRIPT_PATH=$(command -v -- "$0" 2>/dev/null || printf '%s' "$0") ;;
+esac
+SCRIPT_PATH=$(realpath -- "$SCRIPT_PATH" 2>/dev/null || printf '%s' "$SCRIPT_PATH")
+SCRIPT_DIR=$(CDPATH='' cd -P -- "$(dirname -- "$SCRIPT_PATH")" 2>/dev/null && pwd)
 # shellcheck disable=SC1091
-. "$SCRIPT_DIR/../config/tools.sh"
+. "$SCRIPT_DIR/../config/tools.sh" || {
+    echo "install-tools.sh: cannot source $SCRIPT_DIR/../config/tools.sh" >&2
+    exit 2
+}
+if [ -z "${REQUIRED_TOOLS[*]:-}" ]; then
+    echo "install-tools.sh: REQUIRED_TOOLS is empty in config/tools.sh" >&2
+    exit 2
+fi
 CHECK_TOOLS=("${REQUIRED_TOOLS[@]}" clang-tidy)
 
 pkg_for() { # Debian/Ubuntu package providing a tool

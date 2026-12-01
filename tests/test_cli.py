@@ -293,8 +293,9 @@ class CliTest(unittest.TestCase):
     def test_all_missing_tool_continues(self):
         """A missing tool fails its step, not the run: under 'all' the
         remaining steps still run and provenance stays OK."""
-        if not tools_on_path(VERSIONS_TOOLS + PROBE_TOOLS
-                             + ["timeout"]):
+        needed = [t for t in VERSIONS_TOOLS + PROBE_TOOLS
+                  if t != "cppcheck"]
+        if not tools_on_path(needed):
             self.skipTest("not all tools on PATH")
         if not san_compilers_on_path():
             self.skipTest("sanitizer compilers not on PATH")
@@ -365,12 +366,59 @@ class CliTest(unittest.TestCase):
             self.assertIn("provenance", status)
             self.assertIn("OK", status)
 
+    def test_out_evidence_without_inputs_rejected(self):
+        """An --out holding evidence but no inputs binding is refused
+        before anything is written to it."""
+        with tempfile.TemporaryDirectory() as td:
+            for variant in ("run-id", "logs"):
+                out = os.path.join(td, "out-" + variant)
+                if variant == "run-id":
+                    write_file(os.path.join(out, "run-id"),
+                               "minimal-20200101T000000Z\n")
+                else:
+                    write_file(os.path.join(out, "logs", "versions.txt"),
+                               "stale\n")
+                before = snapshot(out)
+                r = self.run_engine(
+                    "provenance", "--tree", FIXTURE_TREE,
+                    "--vav", FIXTURE_VAV, "--out", out,
+                    "--work", os.path.join(td, "work-" + variant))
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("no inputs binding", r.stderr)
+                self.assertEqual(before, snapshot(out))
+
+    def test_bound_out_rejects_undigestable_tree(self):
+        """On an --out that already has inputs, a tree that cannot be
+        digested dies read-only: exit 2, a stderr message, and the out
+        directory byte-for-byte unchanged."""
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("root can read unreadable files")
+        with tempfile.TemporaryDirectory() as td:
+            tree_a = make_tree(td, "tree_a")
+            vav = FIXTURE_VAV
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args_a = io_args(tree_a, vav, out, work)
+            r = self.run_engine("provenance", *args_a)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            before = snapshot(out)
+            tree_b = make_tree(td, "tree_b", {
+                "ok.c": "int ok;\n", "secret.c": "int secret;\n"})
+            os.chmod(os.path.join(tree_b, "secret.c"), 0)
+            r = self.run_engine(
+                "provenance", *io_args(tree_b, vav, out, work))
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("cannot digest", r.stderr)
+            self.assertEqual(before, snapshot(out))
+
     def test_provenance_detects_mid_run_change(self):
         """A tree that changes while 'all' runs is caught by the
         end-of-run digest: provenance ERROR 'changed during the run'."""
-        if not tools_on_path(VERSIONS_TOOLS + PROBE_TOOLS
-                             + ["timeout"]):
-            self.skipTest("not all tools on PATH")
+        # versions must reach its uname call for the shim to fire, so
+        # its tools are required; probe may ERROR - provenance still
+        # runs and detects the change either way
+        if not tools_on_path(VERSIONS_TOOLS):
+            self.skipTest("versions tools not all on PATH")
         if not san_compilers_on_path():
             self.skipTest("sanitizer compilers not on PATH")
         real_uname = shutil.which("uname")
@@ -525,14 +573,15 @@ class CliTest(unittest.TestCase):
             self.skipTest("root can write read-only files")
         with tempfile.TemporaryDirectory() as td:
             out = os.path.join(td, "out")
-            os.makedirs(out)
+            work = os.path.join(td, "work")
+            args = self.fixture_args(out, work)
+            # a first run creates the inputs binding; the second hits
+            # the unwritable evidence file
+            r = self.run_engine("provenance", *args)
+            self.assertEqual(r.returncode, 0, r.stderr)
             pf = os.path.join(out, "provenance.txt")
-            with open(pf, "w", encoding="utf-8") as fh:
-                fh.write("stale\n")
             os.chmod(pf, 0o444)
-            r = self.run_engine(
-                "provenance", "--tree", FIXTURE_TREE, "--vav", FIXTURE_VAV,
-                "--out", out, "--work", os.path.join(td, "work"))
+            r = self.run_engine("provenance", *args)
             self.assertEqual(r.returncode, 2, r.stderr)
             status = read_status(out)
             self.assertIn("provenance", status)
@@ -716,7 +765,8 @@ class CliTest(unittest.TestCase):
     def test_versions_broken_tool(self):
         """A tool that prints no version makes versions ERROR while the
         log is still written."""
-        if not tools_on_path(VERSIONS_TOOLS):
+        needed = [t for t in VERSIONS_TOOLS if t != "cppcheck"]
+        if not tools_on_path(needed):
             self.skipTest("versions tools not all on PATH")
         if not san_compilers_on_path():
             self.skipTest("sanitizer compilers not on PATH")
@@ -745,7 +795,8 @@ class CliTest(unittest.TestCase):
         """A cppcheck that prints nothing makes its lines SILENT and the
         step ERROR; rerunning into the same --out stays SILENT (no stale
         evidence)."""
-        if not tools_on_path(PROBE_TOOLS):
+        needed = [t for t in PROBE_TOOLS if t != "cppcheck"]
+        if not tools_on_path(needed):
             self.skipTest("probe tools not all on PATH")
         with tempfile.TemporaryDirectory() as td:
             shim = os.path.join(td, "shim")
@@ -855,6 +906,23 @@ class CliTest(unittest.TestCase):
             if len(parts) >= 2 and parts[0] in ("present", "missing"):
                 names.add(parts[1])
         self.assertEqual(names, expected)
+
+    def test_install_tools_via_symlink(self):
+        """install-tools.sh resolves its own path: invoked through a
+        symlink it lists the same tools as a direct call."""
+        with tempfile.TemporaryDirectory() as td:
+            bindir = os.path.join(td, "bin")
+            os.makedirs(bindir)
+            link = os.path.join(bindir, "install-tools.sh")
+            os.symlink(INSTALL_TOOLS, link)
+            direct = subprocess.run([INSTALL_TOOLS, "check"],
+                                    capture_output=True, text=True,
+                                    timeout=60)
+            via_link = subprocess.run([link, "check"],
+                                      capture_output=True, text=True,
+                                      timeout=60)
+            self.assertEqual(via_link.returncode, direct.returncode)
+            self.assertEqual(via_link.stdout, direct.stdout)
 
     def test_engine_dir_via_symlink(self):
         """Invoking sw-audit through a symlinked launcher resolves the
