@@ -28,10 +28,26 @@ jobs:
       - name: Engine run on the minimal fixture
         run: ./sw-audit all --tree tests/fixtures/minimal/tree --vav tests/fixtures/minimal/vav --out "$RUNNER_TEMP/out" --work "$RUNNER_TEMP/work"
 
+      - name: Engine run on the sample project
+        run: |
+          set +e
+          ./sw-audit all --tree sample/tree --vav sample/vav --out "$RUNNER_TEMP/sample-out" --work "$RUNNER_TEMP/sample-work"
+          rc=$?
+          set -e
+          test "$rc" -eq 1
+
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: sw-audit-out
           path: ${{ runner.temp }}/out
+          if-no-files-found: ignore
+
+      - name: Upload sample evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sw-audit-sample-out
+          path: ${{ runner.temp }}/sample-out
           if-no-files-found: ignore

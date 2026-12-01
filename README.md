@@ -8,7 +8,9 @@ A verification engine for C and C++ source trees. It is given a tree under verif
 sw-audit all --tree DIR --vav DIR --out DIR [--work DIR]
 ```
 
-`all` runs every step in order - `versions`, `probe`, `provenance` - then reports the overall verdict. A single step can also be run on its own (`sw-audit versions ...`, `sw-audit probe ...`, `sw-audit provenance ...`); it continues an existing `--out` so evidence of one run can be built up step by step. `all` requires `--out` to be absent or empty - evidence of two runs is never mixed.
+`all` runs every step in order - `versions`, `probe`, `build`, `test`, `cov`, `san`, `provenance` - then reports the overall verdict. A single step can also be run on its own (`sw-audit versions ...`, `sw-audit probe ...`, ...); it continues an existing `--out` so evidence of one run can be built up step by step. `all` requires `--out` to be absent or empty - evidence of two runs is never mixed.
+
+The dynamic steps expect a CMake/CTest project: `build` configures and compiles the tree in Release, `test` runs its CTest suite, `cov` repeats the build with coverage flags and collects a gcovr report for the `analyse` directories, `san` repeats it under the sanitizers. Each step removes its own build directory under `<work>/build/` first.
 
 ## The five paths
 
@@ -41,7 +43,9 @@ Every command a step runs is logged with the command as the first line and `[exi
 - `JOBS` - parallel jobs for builds.
 - `SAN_CC`, `SAN_CXX` - compilers for the sanitizer probes (default `gcc`, `g++`).
 - `SAN_LEAKS` - `0` disables LeakSanitizer for diagnostics.
-- `SAN_TIMEOUT` - per-probe time limit under sanitizers (default `60`).
+- `SAN_TIMEOUT` - per-probe or per-test time limit under sanitizers (default `60`).
+- `TEST_TIMEOUT` - per-test time limit in the plain unit-test run (default `300`).
+- `SAN_FLAGS`, `COV_FLAGS` - compiler flags of the sanitizer and coverage builds.
 - `CLANG_TIDY` - explicit clang-tidy binary; otherwise the first of `clang-tidy`, `clang-tidy-21` ... `clang-tidy-14` found on `PATH`.
 
 When a needed tool is missing the affected step records `ERROR` (the run exits 2; under `all` the remaining steps still run) and the engine suggests `setup/install-tools.sh` - a separate utility the engine never calls: `check` reports present/missing tools with their Debian/Ubuntu packages, `system` apt-installs them (prints the command when not root), `user --work DIR` installs gcovr into a venv under `<work>/tools` (needs network). The engine itself never touches the network.
@@ -53,11 +57,18 @@ sw-audit                 entry point (bash)
 lib/common.sh            shared helpers: logging, status, run id, digests
 steps/versions.sh        record the toolchain and environment
 steps/probe.sh           detector self-check: eight probes, expected hits
+steps/build.sh           Release configure+build, in-tree warning list
+steps/test.sh            CTest run of the release build, JUnit summary
+steps/cov.sh             coverage build, gcovr report and summary
+steps/san.sh             sanitizer build and test run, report summary
 steps/provenance.sh      run id, engine and tree/vav identities
 config/tools.sh          tool arguments and environment knobs
 probe/p_*.c, p_move.cpp  the eight probes
 tools/project_config.py  project.toml loader (Python >= 3.11, stdlib only)
+tools/junit_summary.py   JUnit totals and per-test verdicts
+tools/cov_summary.py     gcovr JSON -> coverage summary
 tools/cov_unexecuted.py  zero-count lines of a gcovr JSON report
+sample/                  parcel-locker sample project with a defect overlay
 setup/install-tools.sh   optional tool installer (not called by the engine)
 norms/gost-r-iec-60880-2010.tsv   clause table for norm citations
 tests/                   unittest suite and the minimal fixture
@@ -65,3 +76,24 @@ docs/limitations.md      known limitations
 ```
 
 Target runtime: Linux, bash 5, Python >= 3.11 (stdlib only). Tests use stdlib `unittest`.
+
+## project.toml
+
+```toml
+name = "my-project"                  # required
+analyse = ["src", "include"]         # required: dirs inside --tree for coverage/static scope
+cmake_args = ["-DFOO=ON"]            # optional: extra cmake arguments, literal strings
+```
+
+`analyse` entries are plain relative directory paths (no absolute paths, no `.`/`..` components); each must exist inside `--tree`. `cmake_args` values are passed to every cmake configure verbatim - no expansion of any kind.
+
+## The sample project
+
+`sample/` holds a small fabricated C/C++ project - a parcel-locker controller - plus `sample/vav/project.toml` which enables a defect overlay (`-DLOCKER_DEFECTS=ON`). `sample/DEFECTS.md` lists every seeded defect, where it is and which step should report it:
+
+```sh
+sw-audit all --tree sample/tree --vav sample/vav --out OUT --work WORK
+# exits 1: build FINDINGS (compiler warnings), san FAIL (sanitizer reports)
+```
+
+With the overlay off (`analyse = ["src", "include"]`, no `cmake_args`) the same tree is clean and `all` exits 0.

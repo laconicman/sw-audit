@@ -9,3 +9,6 @@
 4. Results depend on the tool versions found on the machine, recorded in `logs/versions.txt`.
 5. Symlinks in `--tree` and `--vav` are recorded by their target text, with absolute targets inside the digested directory recorded relative to `<root>`; a target outside the tree is not itself digested, so trees differing only inside an external symlink target give the same digest.
 6. The provenance step reads git metadata of `--tree` and `--vav` with hooks and file monitors disabled, but later steps build and run the tree's own code; a tree from an untrusted source should be audited in a container or under an unprivileged account.
+7. The dynamic steps cover CMake/CTest projects only: a tree without a working `CMakeLists.txt` gets `build ERROR` and the dependent steps cannot run. "Tests" means whatever the project registers with CTest - the engine does not judge their quality. JUnit output needs CMake 3.21 or newer (`ctest --output-junit`).
+8. Coverage is collected for the `analyse` directories only; code compiled from elsewhere in the tree is invisible to the report, and the `cov` step has no thresholds - `OK` means the report was produced, not that coverage is sufficient.
+9. The sanitizer step runs the same CTest suite under ASan/UBSan/LSan; defects that need a different harness (fuzzers, hardware, long-running scenarios) are out of scope.

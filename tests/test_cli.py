@@ -78,9 +78,11 @@ def write_file(path, text):
 
 
 def make_tree(td, sub="tree", files=None):
-    """A minimal digested tree under td; returns its path."""
+    """A minimal digested tree under td; returns its path. Always has
+    a src/ dir so the default analyse = ["src"] exists."""
     tree = os.path.join(td, sub)
     os.makedirs(tree, exist_ok=True)
+    os.makedirs(os.path.join(tree, "src"), exist_ok=True)
     for name, text in (files or {
             "hello.c": "int main(void) { return 0; }\n"}).items():
         write_file(os.path.join(tree, name), text)
@@ -92,7 +94,7 @@ def make_vav(td, sub="vav", project="minimal"):
     vav = os.path.join(td, sub)
     os.makedirs(vav, exist_ok=True)
     write_file(os.path.join(vav, "project.toml"),
-               'name = "%s"\n' % project)
+               'name = "%s"\nanalyse = ["src"]\n' % project)
     return vav
 
 
@@ -554,7 +556,8 @@ class CliTest(unittest.TestCase):
                 fh.write(overall)
             return out
 
-        steps = ("versions", "probe", "provenance")
+        steps = ("versions", "probe", "build", "test", "cov", "san",
+                 "provenance")
         ok_records = {s: "OK" for s in steps}
         with tempfile.TemporaryDirectory() as td:
             # no status.txt at all
@@ -601,26 +604,30 @@ class CliTest(unittest.TestCase):
                 capture_output=True, text=True, timeout=30)
             self.assertEqual(r.stdout, "")
 
-    def test_provenance_cannot_write(self):
-        """A read-only provenance.txt makes the step ERROR, not OK."""
+    def test_provenance_cannot_clear_evidence(self):
+        """Evidence that cannot be removed makes the step ERROR rather
+        than risk reading a previous run's file: provenance.txt held
+        in place by an undeletable directory entry."""
         if hasattr(os, "geteuid") and os.geteuid() == 0:
             self.skipTest("root can write read-only files")
         with tempfile.TemporaryDirectory() as td:
             out = os.path.join(td, "out")
             work = os.path.join(td, "work")
             args = self.fixture_args(out, work)
-            # a first run creates the inputs binding; the second hits
-            # the unwritable evidence file
             r = self.run_engine("provenance", *args)
             self.assertEqual(r.returncode, 0, r.stderr)
             pf = os.path.join(out, "provenance.txt")
-            os.chmod(pf, 0o444)
+            os.remove(pf)
+            os.mkdir(pf)
+            write_file(os.path.join(pf, "stuck"), "x\n")
+            os.chmod(pf, 0o555)
             r = self.run_engine("provenance", *args)
+            os.chmod(pf, 0o755)
             self.assertEqual(r.returncode, 2, r.stderr)
             status = read_status(out)
             self.assertIn("provenance", status)
             self.assertIn("ERROR", status)
-            self.assertIn("cannot write", status)
+            self.assertIn("cannot clear stale evidence", status)
 
     def test_dir_digest_fails_closed(self):
         """An unreadable file in --tree/--vav makes the run exit 2 with
@@ -712,6 +719,7 @@ class CliTest(unittest.TestCase):
             def tree_at(sub):
                 tree = os.path.join(td, sub, "tree")
                 os.makedirs(tree)
+                os.makedirs(os.path.join(tree, "src"))
                 write_file(os.path.join(tree, "a.c"), "int a;\n")
                 # absolute target inside the digested dir itself
                 os.symlink(os.path.join(tree, "a.c"),
@@ -985,6 +993,62 @@ class CliTest(unittest.TestCase):
                 os.path.exists(os.path.join(out, "provenance.txt")))
 
 
+    def test_rerun_never_reads_stale_evidence(self):
+        """A step removes its evidence before running: a rerun whose
+        ctest dies before writing JUnit must ERROR, not OK on the old
+        unit.xml - which is deleted too."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3"]
+        if not tools_on_path(needed):
+            self.skipTest("build/test tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = self.fixture_args(out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            r = self.run_engine("test", *args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            xml = os.path.join(out, "tests", "unit.xml")
+            self.assertTrue(os.path.exists(xml))
+            shim = os.path.join(td, "shim")
+            os.makedirs(shim)
+            write_shim(shim, "ctest", "#!/bin/sh\nexit 1\n")
+            env = dict(os.environ)
+            env["PATH"] = shim + os.pathsep + env["PATH"]
+            r = self.run_engine("test", *args, env=env)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            status = read_status(out)
+            self.assertIn("no junit report or unreadable", status)
+            self.assertFalse(os.path.exists(xml))
+
+    def test_release_build_bound_to_run(self):
+        """A build directory is stamped with its run: 'test' on a
+        different tree sharing --work refuses the foreign build."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3"]
+        if not tools_on_path(needed):
+            self.skipTest("build/test tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            tree_a = os.path.join(td, "tree_a")
+            shutil.copytree(FIXTURE_TREE, tree_a)
+            write_file(os.path.join(tree_a, "marker_a.txt"), "a\n")
+            tree_b = os.path.join(td, "tree_b")
+            shutil.copytree(FIXTURE_TREE, tree_b)
+            write_file(os.path.join(tree_b, "marker_b.txt"), "b\n")
+            work = os.path.join(td, "work")
+            out_a = os.path.join(td, "out_a")
+            r = self.run_engine(
+                "build", "--tree", tree_a, "--vav", FIXTURE_VAV,
+                "--out", out_a, "--work", work)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            out_b = os.path.join(td, "out_b")
+            r = self.run_engine(
+                "test", "--tree", tree_b, "--vav", FIXTURE_VAV,
+                "--out", out_b, "--work", work)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            status = read_status(out_b)
+            self.assertIn("release build belongs to another run", status)
+
+
 class CovUnexecutedTest(unittest.TestCase):
     """tools/cov_unexecuted.py: file:line for zero-count gcovr lines."""
 
@@ -1024,6 +1088,326 @@ class CovUnexecutedTest(unittest.TestCase):
             r = self.run_tool(os.path.join(td, "absent.json"))
             self.assertEqual(r.returncode, 1)
             self.assertTrue(r.stderr.strip())
+
+
+class JunitSummaryTest(unittest.TestCase):
+    """tools/junit_summary.py: totals line plus per-test verdicts."""
+
+    TOOL = os.path.join(ROOT, "tools", "junit_summary.py")
+
+    def run_tool(self, path):
+        return subprocess.run(["python3", self.TOOL, path],
+                              capture_output=True, text=True, timeout=30)
+
+    def test_totals_and_rows(self):
+        with tempfile.TemporaryDirectory() as td:
+            xml = os.path.join(td, "unit.xml")
+            write_file(xml, """<?xml version="1.0" ?>
+<testsuite tests="4" failures="1" errors="0" skipped="1">
+  <testcase name="b_test" time="0.1"/>
+  <testcase name="a_test" time="0.2"><failure message="x"/></testcase>
+  <testcase name="c_test" time="0.0"><skipped/></testcase>
+  <testcase name="d_test" time="0.0"/>
+</testsuite>
+""")
+            r = self.run_tool(xml)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            lines = r.stdout.splitlines()
+            self.assertEqual(
+                lines[0],
+                "tests 4, failures 1, errors 0, skipped 1")
+            self.assertEqual(
+                lines[1:],
+                ["a_test failed", "b_test passed",
+                 "c_test skipped", "d_test passed"])
+
+    def test_empty_suite(self):
+        with tempfile.TemporaryDirectory() as td:
+            xml = os.path.join(td, "unit.xml")
+            write_file(xml, '<testsuite tests="0"></testsuite>\n')
+            r = self.run_tool(xml)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(
+                r.stdout.splitlines()[0],
+                "tests 0, failures 0, errors 0, skipped 0")
+
+    def test_totals_flag(self):
+        """--totals prints exactly the four integers on one line."""
+        with tempfile.TemporaryDirectory() as td:
+            xml = os.path.join(td, "unit.xml")
+            write_file(xml, """<?xml version="1.0" ?>
+<testsuite tests="4" failures="1" errors="0" skipped="1">
+  <testcase name="a" time="0"><failure/></testcase>
+  <testcase name="b" time="0"/>
+  <testcase name="c" time="0"><skipped/></testcase>
+  <testcase name="d" time="0"/>
+</testsuite>
+""")
+            r = subprocess.run(
+                ["python3", self.TOOL, "--totals", xml],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "4 1 0 1\n")
+            bad = os.path.join(td, "bad.xml")
+            write_file(bad, "<testsuite>")
+            r = subprocess.run(
+                ["python3", self.TOOL, "--totals", bad],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 1)
+
+    def test_invalid_xml_exit_1(self):
+        with tempfile.TemporaryDirectory() as td:
+            xml = os.path.join(td, "unit.xml")
+            write_file(xml, "<testsuite>")
+            r = self.run_tool(xml)
+            self.assertEqual(r.returncode, 1)
+            self.assertTrue(r.stderr.strip())
+
+
+class CovSummaryTest(unittest.TestCase):
+    """tools/cov_summary.py: per-file and total coverage figures plus
+    the never-executed lists; no absolute paths or timestamps."""
+
+    TOOL = os.path.join(ROOT, "tools", "cov_summary.py")
+
+    def run_tool(self, json_path, *versions):
+        return subprocess.run(
+            ["python3", self.TOOL, json_path,
+             *(versions or ("gcovr 8.8", "gcov 13.2"))],
+            capture_output=True, text=True, timeout=30)
+
+    def test_summary_content(self):
+        import json
+        with tempfile.TemporaryDirectory() as td:
+            report = os.path.join(td, "unit.json")
+            with open(report, "w", encoding="utf-8") as fh:
+                json.dump({"files": [{
+                    "file": "src/a.c",
+                    "functions": [
+                        {"name": "used_fn", "lineno": 3,
+                         "execution_count": 2},
+                        {"name": "dead_fn", "lineno": 9,
+                         "execution_count": 0},
+                    ],
+                    "lines": [
+                        {"line_number": 3, "count": 2},
+                        {"line_number": 4, "count": 0,
+                         "branches": [{"count": 0, "throw": False},
+                                      {"count": 5, "throw": False}]},
+                        {"line_number": 9, "count": 0},
+                    ]}]}, fh)
+            r = self.run_tool(report)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            out = r.stdout
+            self.assertIn("gcovr 8.8, gcov 13.2", out)
+            self.assertIn("src/a.c", out)
+            self.assertIn("functions without calls:", out)
+            self.assertIn("src/a.c:9 dead_fn", out)
+            self.assertIn("lines without execution:", out)
+            self.assertIn("  src/a.c:4", out)
+            self.assertIn("  src/a.c:9", out)
+            self.assertIn("lines with untaken branches:", out)
+            self.assertIn("total", out)
+
+    def test_no_files(self):
+        import json
+        with tempfile.TemporaryDirectory() as td:
+            report = os.path.join(td, "unit.json")
+            with open(report, "w", encoding="utf-8") as fh:
+                json.dump({"files": []}, fh)
+            r = self.run_tool(report)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("functions without calls:", r.stdout)
+
+    def test_invalid_json_exit_1(self):
+        with tempfile.TemporaryDirectory() as td:
+            report = os.path.join(td, "unit.json")
+            write_file(report, "{not json")
+            r = self.run_tool(report)
+            self.assertEqual(r.returncode, 1)
+            self.assertTrue(r.stderr.strip())
+
+
+SAMPLE_TREE = os.path.join(ROOT, "sample", "tree")
+SAMPLE_VAV = os.path.join(ROOT, "sample", "vav")
+
+# everything 'all' on the sample needs: versions+probe tools, the
+# dynamic-step tools and the sanitizer compilers
+SAMPLE_TOOLS = sorted(set(VERSIONS_TOOLS + PROBE_TOOLS +
+                          ["ctest", "cmake", "make", "gcc", "g++",
+                           "gcov", "gcovr", "python3"]))
+
+
+def sample_vav_text(analyse, cmake_args=None):
+    lines = ['name = "sample-for-verification"',
+             "analyse = [%s]" % ", ".join(
+                 '"%s"' % a for a in analyse)]
+    if cmake_args:
+        lines.append("cmake_args = [%s]" % ", ".join(
+            '"%s"' % a for a in cmake_args))
+    return "\n".join(lines) + "\n"
+
+
+@unittest.skipUnless(bash_major() >= 4, "sw-audit needs bash >= 4")
+class SampleCliTest(unittest.TestCase):
+    """sw-audit all on sample/: overlay on -> exit 1 with the seeded
+    defects visible; overlay off -> exit 0; plus the failure modes."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not tools_on_path(SAMPLE_TOOLS):
+            raise unittest.SkipTest("sample tools not all on PATH")
+        if not san_compilers_on_path():
+            raise unittest.SkipTest("sanitizer compilers not on PATH")
+        cls.td = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.td.cleanup)
+        cls._cache = {}
+        cls.tree_before = snapshot(SAMPLE_TREE)
+
+    def run_sample(self, key, tree, vav):
+        """One engine run per scenario, shared by all assertions."""
+        if key in self._cache:
+            return self._cache[key]
+        base = os.path.join(self.td.name, key)
+        out = os.path.join(base, "out")
+        work = os.path.join(base, "work")
+        r = subprocess.run(
+            [ENGINE, "all", "--tree", tree, "--vav", vav,
+             "--out", out, "--work", work],
+            capture_output=True, text=True, timeout=600)
+        self._cache[key] = (r, out)
+        return self._cache[key]
+
+    def status_lines(self, out):
+        lines = {}
+        for ln in read_status(out).splitlines()[1:]:
+            parts = ln.split(None, 2)
+            if len(parts) >= 2:
+                lines[parts[0]] = parts[1]
+        return lines
+
+    def test_overlay_on_exit_1(self):
+        r, out = self.run_sample("overlay", SAMPLE_TREE, SAMPLE_VAV)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        lines = self.status_lines(out)
+        self.assertEqual(lines.get("build"), "FINDINGS")
+        self.assertEqual(lines.get("test"), "OK")
+        self.assertEqual(lines.get("cov"), "OK")
+        self.assertEqual(lines.get("san"), "FAIL")
+
+    def test_overlay_warnings_visible(self):
+        _, out = self.run_sample("overlay", SAMPLE_TREE, SAMPLE_VAV)
+        with open(os.path.join(out, "logs", "build-warnings.txt"),
+                  encoding="utf-8") as fh:
+            warnings = fh.read()
+        self.assertIn("unused", warnings)
+        self.assertIn("signedness", warnings)
+        self.assertIn("fall through", warnings)
+
+    def test_overlay_san_reports_visible(self):
+        _, out = self.run_sample("overlay", SAMPLE_TREE, SAMPLE_VAV)
+        with open(os.path.join(out, "logs", "san-summary.txt"),
+                  encoding="utf-8") as fh:
+            summary = fh.read()
+        for needle in ("heap-use-after-free", "detected memory leaks",
+                       "shift exponent", "signed integer overflow",
+                       "defects.c"):
+            self.assertIn(needle, summary)
+        # the OOB read is reported either as ASan heap-buffer-overflow
+        # or, when UBSan's object-size check fires first, as an
+        # 'insufficient space' runtime error - both are sanitizer hits
+        self.assertTrue(
+            "heap-buffer-overflow" in summary
+            or "insufficient space" in summary, summary)
+        # no absolute paths or addresses leak into the summary
+        self.assertNotIn(self.td.name, summary)
+        self.assertNotIn("0x", summary.replace("0xADDR", ""))
+
+    def test_overlay_coverage_gaps_visible(self):
+        _, out = self.run_sample("overlay", SAMPLE_TREE, SAMPLE_VAV)
+        with open(os.path.join(out, "coverage", "summary.txt"),
+                  encoding="utf-8") as fh:
+            summary = fh.read()
+        self.assertIn("def_cov_never_called", summary)
+        self.assertIn("defects.c", summary)
+        with open(os.path.join(out, "logs", "test-summary.txt"),
+                  encoding="utf-8") as fh:
+            self.assertIn("tests 8, failures 0", fh.read())
+
+    def test_overlay_tree_unchanged(self):
+        # the snapshot in setUpClass predates every sample run
+        self.run_sample("overlay", SAMPLE_TREE, SAMPLE_VAV)
+        self.assertEqual(snapshot(SAMPLE_TREE), self.tree_before)
+
+    def test_overlay_off_clean(self):
+        vav = os.path.join(self.td.name, "vav-off")
+        os.makedirs(vav)
+        write_file(os.path.join(vav, "project.toml"),
+                   sample_vav_text(["src", "include"]))
+        r, out = self.run_sample("off", SAMPLE_TREE, vav)
+        self.assertEqual(r.returncode, 0, r.stderr + read_status(out))
+        for verdict in self.status_lines(out).values():
+            self.assertEqual(verdict, "OK")
+
+    def test_build_failure_errors_later_steps(self):
+        tree = os.path.join(self.td.name, "tree-broken")
+        shutil.copytree(SAMPLE_TREE, tree)
+        locker = os.path.join(tree, "src", "locker.c")
+        with open(locker, "a", encoding="utf-8") as fh:
+            fh.write("\nthis is not valid c\n")
+        vav = os.path.join(self.td.name, "vav-broken")
+        os.makedirs(vav)
+        write_file(os.path.join(vav, "project.toml"),
+                   sample_vav_text(["src", "include"]))
+        r, out = self.run_sample("broken", tree, vav)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        lines = self.status_lines(out)
+        self.assertEqual(lines.get("build"), "ERROR")
+        for step in ("test", "cov", "san"):
+            self.assertNotEqual(lines.get(step), "OK", step)
+
+    def test_failing_test_fails_step(self):
+        tree = os.path.join(self.td.name, "tree-failtest")
+        shutil.copytree(SAMPLE_TREE, tree)
+        test_c = os.path.join(tree, "tests", "test_locker.c")
+        with open(test_c, encoding="utf-8") as fh:
+            content = fh.read()
+        with open(test_c, "w", encoding="utf-8") as fh:
+            fh.write(content.replace("    return 0;",
+                                     "    CHECK(0);\n    return 0;", 1))
+        vav = os.path.join(self.td.name, "vav-failtest")
+        os.makedirs(vav)
+        write_file(os.path.join(vav, "project.toml"),
+                   sample_vav_text(["src", "include", "defects"],
+                                   ["-DLOCKER_DEFECTS=ON"]))
+        # a failing test is a failed run, not a missing one: 'all'
+        # exits 1, test and cov both FAIL (coverage is still measured),
+        # and no step reports ERROR
+        r, out = self.run_sample("failtest", tree, vav)
+        self.assertEqual(r.returncode, 1, r.stderr + read_status(out))
+        lines = self.status_lines(out)
+        self.assertEqual(lines.get("test"), "FAIL")
+        self.assertEqual(lines.get("cov"), "FAIL")
+        for verdict in lines.values():
+            self.assertNotEqual(verdict, "ERROR")
+
+
+@unittest.skipUnless(bash_major() >= 4, "sw-audit needs bash >= 4")
+class AnalyseCheckTest(unittest.TestCase):
+    def test_analyse_dir_must_exist(self):
+        with tempfile.TemporaryDirectory() as td:
+            tree = make_tree(td, "tree")
+            vav = make_vav(td, "vav")
+            write_file(os.path.join(vav, "project.toml"),
+                       'name = "x"\nanalyse = ["nosuchdir"]\n')
+            r = subprocess.run(
+                [ENGINE, "versions", "--tree", tree, "--vav", vav,
+                 "--out", os.path.join(td, "out"),
+                 "--work", os.path.join(td, "work")],
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("analyse: no such directory in --tree: nosuchdir",
+                          r.stderr)
 
 
 if __name__ == "__main__":
