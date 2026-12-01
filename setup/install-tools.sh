@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# install-tools.sh - optional helper to get the tools sw-audit needs.
+# The engine never calls this script; it only suggests it when a tool
+# is missing. It uses the network (apt / pip) - the engine itself never
+# does.
+#
+# usage: install-tools.sh check
+#        install-tools.sh system
+#        install-tools.sh user --work DIR
+#
+#   check    report present/missing tools and the Debian/Ubuntu package
+#            that provides each missing one
+#   system   apt-get install the missing tools; when not root, print the
+#            exact command instead of running it
+#   user     install gcovr into a venv under <work>/tools (needs network);
+#            nothing else is installed this way
+set -uo pipefail
+
+TOOLS=(gcc g++ gcov cmake make python3 nm readelf cppcheck clang-tidy gcovr)
+
+pkg_for() { # Debian/Ubuntu package providing a tool
+    case $1 in
+        gcc) echo gcc ;;
+        g++) echo g++ ;;
+        gcov) echo gcc ;;
+        cmake) echo cmake ;;
+        make) echo make ;;
+        python3) echo python3 ;;
+        nm | readelf) echo binutils ;;
+        cppcheck) echo cppcheck ;;
+        clang-tidy) echo clang-tidy ;;
+        gcovr) echo gcovr ;;
+        *) echo '?' ;;
+    esac
+}
+
+tool_path() { # path of the tool; any clang-tidy* candidate counts
+    local t=$1 c
+    if [ "$t" = clang-tidy ]; then
+        for c in clang-tidy clang-tidy-21 clang-tidy-20 clang-tidy-19 \
+            clang-tidy-18 clang-tidy-17 clang-tidy-16 clang-tidy-15 \
+            clang-tidy-14; do
+            command -v "$c" >/dev/null 2>&1 && { command -v "$c"; return 0; }
+        done
+        return 1
+    fi
+    command -v "$t" 2>/dev/null
+}
+
+tool_present() { tool_path "$1" >/dev/null; }
+
+missing_tools() {
+    local t out=''
+    for t in "${TOOLS[@]}"; do
+        tool_present "$t" || out="$out $t"
+    done
+    printf '%s' "${out# }"
+}
+
+cmd_check() {
+    local t pkg missing=''
+    for t in "${TOOLS[@]}"; do
+        if tool_present "$t"; then
+            printf 'present %s (%s)\n' "$t" "$(tool_path "$t")"
+        else
+            pkg=$(pkg_for "$t")
+            printf 'missing %s (package: %s)\n' "$t" "$pkg"
+            missing="$missing $t"
+        fi
+    done
+    if [ -n "$missing" ]; then
+        echo "missing:${missing}"
+        return 1
+    fi
+    echo 'all tools present'
+    return 0
+}
+
+cmd_system() {
+    local t pkgs='' seen=' '
+    for t in $(missing_tools); do
+        local pkg
+        pkg=$(pkg_for "$t")
+        case $seen in
+            *" $pkg "*) ;;
+            *) pkgs="$pkgs $pkg"; seen="$seen$pkg " ;;
+        esac
+    done
+    if [ -z "$pkgs" ]; then
+        echo 'all tools present'
+        return 0
+    fi
+    # shellcheck disable=SC2086
+    local cmd="apt-get install -y${pkgs}"
+    if [ "$(id -u)" -eq 0 ]; then
+        echo "running: $cmd"
+        # shellcheck disable=SC2086
+        $cmd
+    else
+        echo "not root - run this command yourself:"
+        echo "  $cmd"
+    fi
+}
+
+cmd_user() { # --work DIR: gcovr into a venv under DIR/tools
+    local work=''
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --work) [ $# -ge 2 ] || { echo 'user: --work needs a value' >&2; exit 2; }
+                    work=$2; shift 2 ;;
+            --work=*) work=${1#--work=}; shift ;;
+            *) echo "user: unknown argument $1" >&2; exit 2 ;;
+        esac
+    done
+    [ -n "$work" ] || { echo 'user: --work DIR is required' >&2; exit 2; }
+    local venv=$work/tools/venv bindir=$work/tools/bin
+    if ! python3 -m venv "$venv" >/dev/null 2>&1; then
+        # Debian/Ubuntu without python3-venv: ensurepip is unavailable -
+        # create the venv without pip and fetch get-pip.py.
+        rm -rf "$venv"
+        echo 'python3 -m venv failed - trying venv without pip + get-pip.py'
+        python3 -m venv --without-pip "$venv" || exit 1
+        curl -fsSL https://bootstrap.pypa.io/get-pip.py -o "$venv/get-pip.py" \
+            || exit 1
+        "$venv/bin/python" "$venv/get-pip.py" --quiet || exit 1
+        rm -f "$venv/get-pip.py"
+    fi
+    "$venv/bin/pip" install --quiet --disable-pip-version-check gcovr || exit 1
+    mkdir -p "$bindir"
+    ln -sf "$venv/bin/gcovr" "$bindir/gcovr"
+    echo "installed: $bindir/gcovr"
+}
+
+case ${1:-} in
+    check) cmd_check ;;
+    system) cmd_system ;;
+    user) shift; cmd_user "$@" ;;
+    *)
+        echo 'usage: install-tools.sh check | system | user --work DIR' >&2
+        exit 2
+        ;;
+esac
