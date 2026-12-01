@@ -590,7 +590,8 @@ class CliTest(unittest.TestCase):
 
     def test_dir_digest_fails_closed(self):
         """An unreadable file in --tree/--vav makes the run exit 2 with
-        'cannot digest' in status.txt."""
+        'cannot digest' on stderr and leaves --out empty, so a corrected
+        retry can use the same --out."""
         if hasattr(os, "geteuid") and os.geteuid() == 0:
             self.skipTest("root can read unreadable files")
         with tempfile.TemporaryDirectory() as td:
@@ -603,7 +604,13 @@ class CliTest(unittest.TestCase):
                 "provenance", "--tree", tree, "--vav", FIXTURE_VAV,
                 "--out", out, "--work", work)
             self.assertEqual(r.returncode, 2, r.stderr)
-            self.assertIn("cannot digest tree", read_status(out))
+            self.assertIn("cannot digest tree", r.stderr)
+            self.assertEqual(os.listdir(out), [])
+            os.chmod(os.path.join(tree, "secret.c"), 0o644)
+            r = self.run_engine(
+                "provenance", "--tree", tree, "--vav", FIXTURE_VAV,
+                "--out", out, "--work", work)
+            self.assertEqual(r.returncode, 0, r.stderr)
 
             # same for --vav: valid project.toml plus an unreadable file
             vav = make_vav(td, "vav2", "digestfail")
@@ -616,7 +623,8 @@ class CliTest(unittest.TestCase):
                 "provenance", "--tree", FIXTURE_TREE, "--vav", vav,
                 "--out", out2, "--work", work)
             self.assertEqual(r.returncode, 2, r.stderr)
-            self.assertIn("cannot digest vav", read_status(out2))
+            self.assertIn("cannot digest vav", r.stderr)
+            self.assertEqual(os.listdir(out2), [])
 
     def test_symlink_recorded_in_digest(self):
         """A symlink is digested by target: retargeting changes the
@@ -795,8 +803,8 @@ class CliTest(unittest.TestCase):
         """A cppcheck that prints nothing makes its lines SILENT and the
         step ERROR; rerunning into the same --out stays SILENT (no stale
         evidence)."""
-        needed = [t for t in PROBE_TOOLS if t != "cppcheck"]
-        if not tools_on_path(needed):
+        # the first run must succeed with the real tools, cppcheck included
+        if not tools_on_path(PROBE_TOOLS):
             self.skipTest("probe tools not all on PATH")
         with tempfile.TemporaryDirectory() as td:
             shim = os.path.join(td, "shim")

@@ -123,40 +123,29 @@ bound_digest() { # <inputs-file> <tree|vav> -> stored digest or nothing
 }
 
 bind_inputs() { # an --out is bound to the tree+vav digests it was
-    # created for: <out>/inputs is written once, next to run-id, and a
-    # later command on the same --out with different inputs is refused.
-    # Digests are taken here, at the start of the run. A binding is
-    # created only in a completely fresh --out; on an --out that already
-    # has one, start-up validation is read-only - nothing may be written
-    # before the comparison succeeds.
-    local td tv inf=$OUT/inputs ot ov
-    if [ -f "$inf" ]; then
-        td=$(dir_digest "$TREE") || die "cannot digest tree"
-        tv=$(dir_digest "$VAV") || die "cannot digest vav"
-        ot=$(bound_digest "$inf" tree)
-        ov=$(bound_digest "$inf" vav)
-        if [ "$ot" != "$td" ] || [ "$ov" != "$tv" ]; then
-            die "--out belongs to a run on different inputs (tree/vav digest differs); use a new --out"
+    # created for: <out>/inputs is written once and a later command on
+    # the same --out with different inputs is refused. Digests are taken
+    # here, at the start of the run. Nothing is written to --out before
+    # the inputs are known to be digestible and to match: a binding is
+    # created only in an empty --out, without overwriting (two commands
+    # racing for one empty --out cannot both bind it).
+    local td tv inf=$OUT/inputs
+    td=$(dir_digest "$TREE") || die "cannot digest tree"
+    tv=$(dir_digest "$VAV") || die "cannot digest vav"
+    if [ ! -f "$inf" ]; then
+        if [ -n "$(find "$OUT" -mindepth 1 -print -quit 2>/dev/null)" ]; then
+            die "--out has evidence but no inputs binding; use a new --out"
         fi
-        ensure_run_id
-        return 0
+        (
+            set -o noclobber
+            printf 'tree sha256 %s\nvav sha256 %s\n' "$td" "$tv" > "$inf"
+        ) 2>/dev/null || [ -f "$inf" ] || die "cannot write $inf"
     fi
-    if [ -n "$(find "$OUT" -mindepth 1 -print -quit 2>/dev/null)" ]; then
-        die "--out has evidence but no inputs binding; use a new --out"
+    if [ "$(bound_digest "$inf" tree)" != "$td" ] \
+        || [ "$(bound_digest "$inf" vav)" != "$tv" ]; then
+        die "--out belongs to a run on different inputs (tree/vav digest differs); use a new --out"
     fi
     ensure_run_id
-    td=$(dir_digest "$TREE") || {
-        set_status provenance ERROR 'cannot digest tree'
-        exit 2
-    }
-    tv=$(dir_digest "$VAV") || {
-        set_status provenance ERROR 'cannot digest vav'
-        exit 2
-    }
-    {
-        printf 'tree sha256 %s\n' "$td"
-        printf 'vav sha256 %s\n' "$tv"
-    } > "$inf" || die "cannot write $inf"
 }
 
 run_in() { # <dir> <log> <cmd...> - run the command in <dir> with core
