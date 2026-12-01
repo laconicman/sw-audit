@@ -162,10 +162,12 @@ eval "$cfg"
 
 mkdir -p "$OUT" 2>/dev/null || die "cannot create --out: $OUT"
 mkdir -p "$WORK" 2>/dev/null || die "cannot create --work: $WORK"
-[ -d "$OUT" ] && [ -w "$OUT" ] \
-    || die "--out is not a writable directory: $OUT"
-[ -d "$WORK" ] && [ -w "$WORK" ] \
-    || die "--work is not a writable directory: $WORK"
+if [ ! -d "$OUT" ] || [ ! -w "$OUT" ]; then
+    die "--out is not a writable directory: $OUT"
+fi
+if [ ! -d "$WORK" ] || [ ! -w "$WORK" ]; then
+    die "--work is not a writable directory: $WORK"
+fi
 export PATH="$WORK/tools/bin:$PATH"
 
 # shellcheck disable=SC1091
