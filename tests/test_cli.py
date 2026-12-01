@@ -1,0 +1,1030 @@
+#!/usr/bin/env python3
+"""CLI tests for sw-audit - subprocess-level checks of the path contract,
+the provenance step and the probe step. Requires bash >= 4 (the engine
+uses bash-4 features); skipped cleanly elsewhere."""
+
+import hashlib
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+ENGINE = os.path.join(ROOT, "sw-audit")
+INSTALL_TOOLS = os.path.join(ROOT, "setup", "install-tools.sh")
+FIXTURE_TREE = os.path.join(HERE, "fixtures", "minimal", "tree")
+FIXTURE_VAV = os.path.join(HERE, "fixtures", "minimal", "vav")
+
+
+def bash_major():
+    try:
+        out = subprocess.run(["bash", "-c", "echo ${BASH_VERSINFO[0]}"],
+                             capture_output=True, text=True, timeout=10)
+        return int(out.stdout.strip() or 0)
+    except Exception:
+        return 0
+
+
+TIDY_CANDIDATES = ["clang-tidy"] + [f"clang-tidy-{v}" for v in
+                                   range(21, 13, -1)]
+
+# Tool sets the steps need; clang-tidy accepts any versioned candidate.
+VERSIONS_TOOLS = ["gcc", "g++", "gcov", "cmake", "make", "python3",
+                  "nm", "readelf", "cppcheck", "gcovr", "clang-tidy"]
+PROBE_TOOLS = ["gcc", "cppcheck", "gcovr", "gcov", "python3", "timeout",
+               "clang-tidy"]
+
+
+def tools_on_path(names):
+    """True when every name is found on PATH; 'clang-tidy' accepts any
+    versioned candidate like the engine does."""
+    for name in names:
+        if name == "clang-tidy":
+            if not any(shutil.which(c) for c in TIDY_CANDIDATES):
+                return False
+        elif not shutil.which(name):
+            return False
+    return True
+
+
+def san_compilers_on_path():
+    defaults = {"SAN_CC": "gcc", "SAN_CXX": "g++"}
+    return all(shutil.which(os.environ.get(var, defaults[var]))
+               for var in defaults)
+
+
+def snapshot(root):
+    """relpath -> sha256 for every regular file under root."""
+    files = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames
+                       if d not in (".git", "__pycache__")]
+        for fn in filenames:
+            path = os.path.join(dirpath, fn)
+            rel = os.path.relpath(path, root)
+            with open(path, "rb") as fh:
+                files[rel] = hashlib.sha256(fh.read()).hexdigest()
+    return files
+
+
+def write_file(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
+def make_tree(td, sub="tree", files=None):
+    """A minimal digested tree under td; returns its path."""
+    tree = os.path.join(td, sub)
+    os.makedirs(tree, exist_ok=True)
+    for name, text in (files or {
+            "hello.c": "int main(void) { return 0; }\n"}).items():
+        write_file(os.path.join(tree, name), text)
+    return tree
+
+
+def make_vav(td, sub="vav", project="minimal"):
+    """A minimal vav dir (project.toml only); returns its path."""
+    vav = os.path.join(td, sub)
+    os.makedirs(vav, exist_ok=True)
+    write_file(os.path.join(vav, "project.toml"),
+               'name = "%s"\n' % project)
+    return vav
+
+
+def io_args(tree, vav, out, work):
+    return ("--tree", tree, "--vav", vav,
+            "--out", out, "--work", work)
+
+
+def read_status(out):
+    with open(os.path.join(out, "status.txt"), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def read_provenance(out):
+    with open(os.path.join(out, "provenance.txt"), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def prov_digests(out):
+    """{'tree': hex, 'vav': hex} from provenance.txt."""
+    digests = {}
+    for ln in read_provenance(out).splitlines():
+        parts = ln.split()
+        if len(parts) == 3 and parts[1] == "sha256":
+            digests[parts[0]] = parts[2]
+    return digests
+
+
+def path_without(td, exclude):
+    """A shim dir holding symlinks to every PATH entry except the
+    excluded names; returns the dir to place alone on PATH."""
+    shim = os.path.join(td, "shim")
+    os.makedirs(shim, exist_ok=True)
+    seen = set()
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        if not os.path.isdir(d):
+            continue
+        for name in sorted(os.listdir(d)):
+            if name in exclude or name in seen:
+                continue
+            src = os.path.join(d, name)
+            if os.path.isdir(src):
+                continue
+            dst = os.path.join(shim, name)
+            if os.path.lexists(dst):
+                continue
+            os.symlink(src, dst)
+            seen.add(name)
+    return shim
+
+
+def write_shim(directory, name, body):
+    path = os.path.join(directory, name)
+    write_file(path, body)
+    os.chmod(path, 0o755)
+    return path
+
+
+@unittest.skipUnless(bash_major() >= 4, "sw-audit needs bash >= 4")
+class CliTest(unittest.TestCase):
+    def run_engine(self, *args, env=None, cwd=None):
+        return subprocess.run([ENGINE, *args], env=env, cwd=cwd,
+                              capture_output=True, text=True, timeout=300)
+
+    def fixture_args(self, out, work):
+        return io_args(FIXTURE_TREE, FIXTURE_VAV, out, work)
+
+    def test_missing_flags_exit_2(self):
+        for args in (["versions"],
+                     ["versions", "--tree", FIXTURE_TREE],
+                     ["versions", "--tree", FIXTURE_TREE, "--vav",
+                      FIXTURE_VAV],
+                     ["bogus", "--tree", FIXTURE_TREE, "--vav",
+                      FIXTURE_VAV, "--out", "/tmp/x"]):
+            with self.subTest(args=args):
+                r = self.run_engine(*args)
+                self.assertEqual(r.returncode, 2, (args, r.stderr))
+
+    def test_out_inside_tree_exit_2(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(FIXTURE_TREE, "out")
+            r = self.run_engine(
+                "versions", "--tree", FIXTURE_TREE, "--vav", FIXTURE_VAV,
+                "--out", out, "--work", os.path.join(td, "work"))
+            self.assertEqual(r.returncode, 2, r.stderr)
+            # --work inside --vav is rejected the same way
+            r = self.run_engine(
+                "versions", "--tree", FIXTURE_TREE, "--vav", FIXTURE_VAV,
+                "--out", os.path.join(td, "out"),
+                "--work", os.path.join(FIXTURE_VAV, "work"))
+            self.assertEqual(r.returncode, 2, r.stderr)
+            # --out equal to --work is rejected
+            same = os.path.join(td, "same")
+            r = self.run_engine(
+                "versions", "--tree", FIXTURE_TREE, "--vav", FIXTURE_VAV,
+                "--out", same, "--work", same)
+            self.assertEqual(r.returncode, 2, r.stderr)
+
+    def test_all_requires_empty_out(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out")
+            os.makedirs(out)
+            with open(os.path.join(out, "stale.txt"), "w") as fh:
+                fh.write("previous run\n")
+            r = self.run_engine(
+                "all", "--tree", FIXTURE_TREE, "--vav", FIXTURE_VAV,
+                "--out", out, "--work", os.path.join(td, "work"))
+            self.assertEqual(r.returncode, 2, r.stderr)
+
+    def test_provenance_run_id_and_stable_digests(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            before_tree = snapshot(FIXTURE_TREE)
+            before_vav = snapshot(FIXTURE_VAV)
+            before_engine = snapshot(ROOT)
+
+            r1 = self.run_engine("provenance", *self.fixture_args(out, work))
+            self.assertEqual(r1.returncode, 0, r1.stderr)
+
+            with open(os.path.join(out, "run-id"), encoding="utf-8") as fh:
+                run_id = fh.read().strip()
+            self.assertRegex(run_id, r"^minimal-\d{8}T\d{6}Z$")
+
+            prov1 = read_provenance(out)
+            self.assertIn("tree sha256 ", prov1)
+            self.assertIn("vav sha256 ", prov1)
+            digests1 = prov_digests(out)
+
+            # a second run on the same --out reuses the run id and the
+            # digests are stable
+            r2 = self.run_engine("provenance", *self.fixture_args(out, work))
+            self.assertEqual(r2.returncode, 0, r2.stderr)
+            with open(os.path.join(out, "run-id"), encoding="utf-8") as fh:
+                self.assertEqual(fh.read().strip(), run_id)
+            self.assertEqual(digests1, prov_digests(out))
+
+            # the engine wrote only into --out/--work: fixtures and the
+            # engine directory are unchanged
+            self.assertEqual(before_tree, snapshot(FIXTURE_TREE))
+            self.assertEqual(before_vav, snapshot(FIXTURE_VAV))
+            self.assertEqual(before_engine, snapshot(ROOT))
+
+    def test_provenance_git_detection(self):
+        """A dir reports 'git <sha>' only when it has tracked files in
+        the enclosing checkout; an untracked sibling is 'not a git
+        checkout'; a dirty tracked file adds ' +modified'."""
+        if not shutil.which("git"):
+            self.skipTest("git not available")
+        with tempfile.TemporaryDirectory() as td:
+            repo = os.path.join(td, "repo")
+            vav = make_vav(repo, "vav", "gitcheck")
+            tree = make_tree(repo, "tree")
+            subprocess.run(["git", "-C", repo, "init", "-q"], check=True)
+            subprocess.run(["git", "-C", repo, "add", "vav/project.toml"],
+                           check=True)
+            subprocess.run(
+                ["git", "-C", repo, "-c", "user.email=t@t.invalid",
+                 "-c", "user.name=t", "commit", "-qm", "init"], check=True)
+
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            r = self.run_engine("provenance", *args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            prov = read_provenance(out)
+            self.assertRegex(prov, r"(?m)^vav git [0-9a-f]{40}$")
+            self.assertIn("tree not a git checkout", prov)
+
+            # modifying the description changes the vav digest, so the
+            # next run needs a fresh --out (inputs binding)
+            with open(os.path.join(vav, "project.toml"), "a",
+                      encoding="utf-8") as fh:
+                fh.write("# touched\n")
+            out2 = os.path.join(td, "out2")
+            args2 = io_args(tree, vav, out2, work)
+            r = self.run_engine("provenance", *args2)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            prov = read_provenance(out2)
+            self.assertRegex(prov, r"(?m)^vav git [0-9a-f]{40} \+modified$")
+
+    def test_missing_tool_records_error_status(self):
+        """versions with cppcheck absent from PATH exits 2 and status.txt
+        records 'versions ERROR missing tools:'."""
+        with tempfile.TemporaryDirectory() as td:
+            shim = path_without(td, {"cppcheck"})
+            env = dict(os.environ, PATH=shim)
+            r = self.run_engine(
+                "versions", *self.fixture_args(os.path.join(td, "out"),
+                                               os.path.join(td, "work")),
+                env=env)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            status = read_status(os.path.join(td, "out"))
+            self.assertIn("versions", status)
+            self.assertIn("ERROR", status)
+            self.assertIn("missing tools:", status)
+            self.assertIn("cppcheck", status)
+
+    def test_all_missing_tool_continues(self):
+        """A missing tool fails its step, not the run: under 'all' the
+        remaining steps still run and provenance stays OK."""
+        needed = [t for t in VERSIONS_TOOLS + PROBE_TOOLS
+                  if t != "cppcheck"]
+        if not tools_on_path(needed):
+            self.skipTest("not all tools on PATH")
+        if not san_compilers_on_path():
+            self.skipTest("sanitizer compilers not on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            shim = path_without(td, {"cppcheck"})
+            env = dict(os.environ, PATH=shim)
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            r = self.run_engine(
+                "all", *self.fixture_args(out, work), env=env)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            verdicts = {}
+            for ln in read_status(out).splitlines()[1:]:
+                parts = ln.split()
+                if len(parts) >= 2:
+                    verdicts[parts[0]] = parts[1]
+            self.assertEqual(verdicts.get("versions"), "ERROR")
+            self.assertEqual(verdicts.get("probe"), "ERROR")
+            self.assertEqual(verdicts.get("provenance"), "OK")
+            self.assertTrue(
+                os.path.exists(os.path.join(out, "provenance.txt")))
+
+    def test_out_bound_to_inputs(self):
+        """An --out is bound to the tree+vav digests it was created for:
+        different inputs are refused, the same inputs resume."""
+        if not tools_on_path(VERSIONS_TOOLS):
+            self.skipTest("versions tools not all on PATH")
+        if not san_compilers_on_path():
+            self.skipTest("sanitizer compilers not on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            tree_a = make_tree(td, "tree_a")
+            tree_b = make_tree(td, "tree_b", {
+                "hello.c": "int main(void) { return 0; }\n",
+                "extra.c": "int extra;\n"})
+            vav = FIXTURE_VAV
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+
+            r1 = self.run_engine(
+                "versions", *io_args(tree_a, vav, out, work))
+            self.assertEqual(r1.returncode, 0, r1.stderr)
+            with open(os.path.join(out, "run-id"),
+                      encoding="utf-8") as fh:
+                run_id = fh.read().strip()
+            with open(os.path.join(out, "inputs"),
+                      encoding="utf-8") as fh:
+                inputs = fh.read()
+            self.assertRegex(inputs, r"(?m)^tree sha256 [0-9a-f]{64}$")
+            self.assertRegex(inputs, r"(?m)^vav sha256 [0-9a-f]{64}$")
+
+            # a different tree on the same --out is refused before the
+            # step runs: no provenance.txt is written
+            r2 = self.run_engine(
+                "provenance", *io_args(tree_b, vav, out, work))
+            self.assertEqual(r2.returncode, 2, r2.stderr)
+            self.assertIn("different inputs", r2.stderr)
+            self.assertFalse(
+                os.path.exists(os.path.join(out, "provenance.txt")))
+
+            # the bound inputs still resume fine, same run id
+            r3 = self.run_engine(
+                "provenance", *io_args(tree_a, vav, out, work))
+            self.assertEqual(r3.returncode, 0, r3.stderr)
+            with open(os.path.join(out, "run-id"),
+                      encoding="utf-8") as fh:
+                self.assertEqual(fh.read().strip(), run_id)
+            status = read_status(out)
+            self.assertIn("provenance", status)
+            self.assertIn("OK", status)
+
+    def test_losing_the_binding_race_is_refused(self):
+        """Another command binds the empty --out between this command's
+        emptiness check and its own write: the write must not overwrite,
+        and the foreign binding must be compared and refused."""
+        real_find = shutil.which("find")
+        if not real_find:
+            self.skipTest("find not on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            foreign = "tree sha256 %s\nvav sha256 %s\n" % ("0" * 64, "1" * 64)
+            shim = os.path.join(td, "shim")
+            os.makedirs(shim)
+            # the emptiness check is the only find call with -mindepth:
+            # answer it truthfully (empty), then let the rival bind
+            write_shim(shim, "find", (
+                "#!/bin/sh\n"
+                "case \" $* \" in\n"
+                "*' -mindepth '*)\n"
+                "    %s \"$@\"; rc=$?\n"
+                "    printf '%%s' \"$RIVAL\" > \"$1/inputs\"\n"
+                "    exit $rc ;;\n"
+                "esac\n"
+                "exec %s \"$@\"\n") % ((shlex.quote(real_find),) * 2))
+            env = dict(os.environ, RIVAL=foreign)
+            env["PATH"] = shim + os.pathsep + env["PATH"]
+            r = self.run_engine("provenance", *io_args(FIXTURE_TREE, FIXTURE_VAV, out, work), env=env)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("different inputs", r.stderr)
+            with open(os.path.join(out, "inputs"), encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), foreign)
+            self.assertEqual(os.listdir(out), ["inputs"])
+
+    def test_out_evidence_without_inputs_rejected(self):
+        """An --out holding evidence but no inputs binding is refused
+        before anything is written to it."""
+        with tempfile.TemporaryDirectory() as td:
+            for variant in ("run-id", "logs"):
+                out = os.path.join(td, "out-" + variant)
+                if variant == "run-id":
+                    write_file(os.path.join(out, "run-id"),
+                               "minimal-20200101T000000Z\n")
+                else:
+                    write_file(os.path.join(out, "logs", "versions.txt"),
+                               "stale\n")
+                before = snapshot(out)
+                r = self.run_engine(
+                    "provenance", "--tree", FIXTURE_TREE,
+                    "--vav", FIXTURE_VAV, "--out", out,
+                    "--work", os.path.join(td, "work-" + variant))
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("no inputs binding", r.stderr)
+                self.assertEqual(before, snapshot(out))
+
+    def test_bound_out_rejects_undigestable_tree(self):
+        """On an --out that already has inputs, a tree that cannot be
+        digested dies read-only: exit 2, a stderr message, and the out
+        directory byte-for-byte unchanged."""
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("root can read unreadable files")
+        with tempfile.TemporaryDirectory() as td:
+            tree_a = make_tree(td, "tree_a")
+            vav = FIXTURE_VAV
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args_a = io_args(tree_a, vav, out, work)
+            r = self.run_engine("provenance", *args_a)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            before = snapshot(out)
+            tree_b = make_tree(td, "tree_b", {
+                "ok.c": "int ok;\n", "secret.c": "int secret;\n"})
+            os.chmod(os.path.join(tree_b, "secret.c"), 0)
+            r = self.run_engine(
+                "provenance", *io_args(tree_b, vav, out, work))
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("cannot digest", r.stderr)
+            self.assertEqual(before, snapshot(out))
+
+    def test_provenance_detects_mid_run_change(self):
+        """A tree that changes while 'all' runs is caught by the
+        end-of-run digest: provenance ERROR 'changed during the run'."""
+        # versions must reach its uname call for the shim to fire, so
+        # its tools are required; probe may ERROR - provenance still
+        # runs and detects the change either way
+        if not tools_on_path(VERSIONS_TOOLS):
+            self.skipTest("versions tools not all on PATH")
+        if not san_compilers_on_path():
+            self.skipTest("sanitizer compilers not on PATH")
+        real_uname = shutil.which("uname")
+        if not real_uname:
+            self.skipTest("uname not on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            tree = make_tree(td, "tree")
+            target = os.path.join(tree, "hello.c")
+            shim = os.path.join(td, "shim")
+            os.makedirs(shim)
+            # a uname shim that appends to the tree, then execs the
+            # real tool: versions calls uname early in 'all', between
+            # the start-of-run digest and the end-of-run check
+            write_shim(shim, "uname",
+                       '#!/bin/sh\necho x >> "%s"\nexec %s "$@"\n'
+                       % (target, real_uname))
+            env = dict(os.environ)
+            env["PATH"] = shim + os.pathsep + env["PATH"]
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            r = self.run_engine(
+                "all", *io_args(tree, FIXTURE_VAV, out, work), env=env)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            status = read_status(out)
+            prov_line = next(
+                ln for ln in status.splitlines()
+                if ln.startswith("provenance"))
+            self.assertIn("ERROR", prov_line)
+            self.assertIn("changed during the run", prov_line)
+            prov = read_provenance(out)
+            self.assertIn("tree changed during the run: now sha256 ",
+                          prov)
+
+    def test_locations_pairwise_disjoint(self):
+        """--out/--work must be disjoint from --tree/--vav/engine and
+        each other in both directions; a defaulted --work says so."""
+        with tempfile.TemporaryDirectory() as td:
+            work = os.path.join(td, "work")
+            tree = os.path.join(work, "probe", "src")  # inside --work
+            os.makedirs(tree)
+            out = os.path.join(td, "out")
+            r = self.run_engine(
+                "versions", "--tree", tree, "--vav", FIXTURE_VAV,
+                "--out", out, "--work", work)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("--work", r.stderr)
+            # --out inside --work is rejected the same way
+            r = self.run_engine(
+                "versions", "--tree", FIXTURE_TREE, "--vav", FIXTURE_VAV,
+                "--out", os.path.join(work, "out"), "--work", work)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            # a defaulted --work that collides names itself and --work
+            with tempfile.TemporaryDirectory() as td2:
+                defwork = os.path.join(td2, "sw-audit-work")
+                dtree = os.path.join(defwork, "src")
+                os.makedirs(dtree)
+                dout = os.path.join(td2, "out")
+                r = self.run_engine(
+                    "versions", "--tree", dtree, "--vav", FIXTURE_VAV,
+                    "--out", dout, cwd=td2)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("defaulted", r.stderr)
+                self.assertIn("pass --work", r.stderr)
+
+    def test_out_regular_file_exit_2(self):
+        """--out naming a regular file fails closed at creation."""
+        with tempfile.TemporaryDirectory() as td:
+            outf = os.path.join(td, "out")
+            with open(outf, "w", encoding="utf-8") as fh:
+                fh.write("not a dir\n")
+            r = self.run_engine(
+                "versions", "--tree", FIXTURE_TREE, "--vav", FIXTURE_VAV,
+                "--out", outf, "--work", os.path.join(td, "work"))
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("cannot create --out", r.stderr)
+
+    def test_verdict_rc_fails_closed(self):
+        """verdict_rc returns 2 unless status.txt exists and every step
+        has a status record."""
+        lib = os.path.join(ROOT, "lib", "common.sh")
+
+        def rc(out):
+            r = subprocess.run(
+                ["bash", "-c", f'. "{lib}"; verdict_rc; echo "rc=$?"'],
+                env=dict(os.environ, OUT=out),
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return int(r.stdout.strip().rsplit("=", 1)[1])
+
+        def make_out(td, name, records, overall):
+            out = os.path.join(td, name)
+            os.makedirs(os.path.join(out, ".status"))
+            for step, verdict in records.items():
+                with open(os.path.join(out, ".status", step), "w",
+                          encoding="utf-8") as fh:
+                    fh.write(f"{step}\t{verdict}\t\n")
+            with open(os.path.join(out, "status.txt"), "w",
+                      encoding="utf-8") as fh:
+                fh.write(overall)
+            return out
+
+        steps = ("versions", "probe", "provenance")
+        ok_records = {s: "OK" for s in steps}
+        with tempfile.TemporaryDirectory() as td:
+            # no status.txt at all
+            out = os.path.join(td, "empty")
+            os.makedirs(out)
+            self.assertEqual(rc(out), 2)
+            # status.txt but a missing step record
+            partial = {s: "OK" for s in steps[:-1]}
+            out = make_out(td, "partial", partial, "OK\n")
+            self.assertEqual(rc(out), 2)
+            # complete records, clean verdict
+            out = make_out(
+                td, "ok", ok_records,
+                "OK\nversions   OK \nprobe      OK \nprovenance OK \n")
+            self.assertEqual(rc(out), 0)
+            # ERROR overall -> 2, FAIL overall -> 1
+            out = make_out(
+                td, "err", ok_records,
+                "ERROR\nversions   ERROR x\nprobe      OK \n"
+                "provenance OK \n")
+            self.assertEqual(rc(out), 2)
+            out = make_out(
+                td, "fail", ok_records,
+                "FAIL\nversions   FAIL x\nprobe      OK \n"
+                "provenance OK \n")
+            self.assertEqual(rc(out), 1)
+
+    def test_log_body_strips_run_lines(self):
+        """log_body drops the '$ cmd' head and '[exit N]' tail."""
+        lib = os.path.join(ROOT, "lib", "common.sh")
+        with tempfile.TemporaryDirectory() as td:
+            log = os.path.join(td, "run.log")
+            with open(log, "w", encoding="utf-8") as fh:
+                fh.write("$ tool --flag\nhit here\nnoise\n[exit 0]\n")
+            r = subprocess.run(
+                ["bash", "-c", f'. "{lib}"; log_body "$1"', "_", log],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "hit here\nnoise\n")
+            # a missing log yields empty output, not an error message
+            r = subprocess.run(
+                ["bash", "-c", f'. "{lib}"; log_body "$1"', "_",
+                 os.path.join(td, "absent.log")],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.stdout, "")
+
+    def test_provenance_cannot_write(self):
+        """A read-only provenance.txt makes the step ERROR, not OK."""
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("root can write read-only files")
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = self.fixture_args(out, work)
+            # a first run creates the inputs binding; the second hits
+            # the unwritable evidence file
+            r = self.run_engine("provenance", *args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            pf = os.path.join(out, "provenance.txt")
+            os.chmod(pf, 0o444)
+            r = self.run_engine("provenance", *args)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            status = read_status(out)
+            self.assertIn("provenance", status)
+            self.assertIn("ERROR", status)
+            self.assertIn("cannot write", status)
+
+    def test_dir_digest_fails_closed(self):
+        """An unreadable file in --tree/--vav makes the run exit 2 with
+        'cannot digest' on stderr and leaves --out empty, so a corrected
+        retry can use the same --out."""
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("root can read unreadable files")
+        with tempfile.TemporaryDirectory() as td:
+            tree = make_tree(td, "tree", {
+                "ok.c": "int ok;\n", "secret.c": "int secret;\n"})
+            os.chmod(os.path.join(tree, "secret.c"), 0)
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            r = self.run_engine(
+                "provenance", "--tree", tree, "--vav", FIXTURE_VAV,
+                "--out", out, "--work", work)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("cannot digest tree", r.stderr)
+            self.assertEqual(os.listdir(out), [])
+            os.chmod(os.path.join(tree, "secret.c"), 0o644)
+            r = self.run_engine(
+                "provenance", "--tree", tree, "--vav", FIXTURE_VAV,
+                "--out", out, "--work", work)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+            # same for --vav: valid project.toml plus an unreadable file
+            vav = make_vav(td, "vav2", "digestfail")
+            vsecret = os.path.join(vav, "secret.txt")
+            with open(vsecret, "w", encoding="utf-8") as fh:
+                fh.write("hidden\n")
+            os.chmod(vsecret, 0)
+            out2 = os.path.join(td, "out2")
+            r = self.run_engine(
+                "provenance", "--tree", FIXTURE_TREE, "--vav", vav,
+                "--out", out2, "--work", work)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("cannot digest vav", r.stderr)
+            self.assertEqual(os.listdir(out2), [])
+
+    def test_symlink_recorded_in_digest(self):
+        """A symlink is digested by target: retargeting changes the
+        tree digest; a broken symlink does not break the run."""
+        with tempfile.TemporaryDirectory() as td:
+            tree = make_tree(td, "tree", {"a.c": "int a;\n"})
+            t1 = os.path.join(td, "t1")
+            t2 = os.path.join(td, "t2")
+            for t in (t1, t2):
+                with open(t, "w", encoding="utf-8") as fh:
+                    fh.write("x\n")
+            link = os.path.join(tree, "link")
+            os.symlink(t1, link)
+            os.symlink(os.path.join(td, "absent"),
+                       os.path.join(tree, "broken"))
+            vav = FIXTURE_VAV
+            work = os.path.join(td, "work")
+            runs = []
+
+            def tree_digest():
+                # each run needs a fresh --out (inputs binding)
+                out = os.path.join(td, "out%d" % len(runs))
+                runs.append(out)
+                r = self.run_engine(
+                    "provenance", *io_args(tree, vav, out, work))
+                self.assertEqual(r.returncode, 0, r.stderr)
+                return prov_digests(out)["tree"]
+
+            d1 = tree_digest()
+            os.remove(link)
+            os.symlink(t2, link)
+            d2 = tree_digest()
+            self.assertNotEqual(d1, d2)
+
+    def test_symlink_target_normalized_to_root(self):
+        """An absolute link target inside the digested dir is recorded
+        as <root>/..., so identical trees at different paths digest
+        identically; absolute targets outside stay literal."""
+        with tempfile.TemporaryDirectory() as td:
+            work = os.path.join(td, "work")
+            runs = []
+
+            def tree_digest(tree):
+                out = os.path.join(td, "out%d" % len(runs))
+                runs.append(out)
+                r = self.run_engine(
+                    "provenance", *io_args(tree, FIXTURE_VAV, out, work))
+                self.assertEqual(r.returncode, 0, r.stderr)
+                return prov_digests(out)["tree"]
+
+            def tree_at(sub):
+                tree = os.path.join(td, sub, "tree")
+                os.makedirs(tree)
+                write_file(os.path.join(tree, "a.c"), "int a;\n")
+                # absolute target inside the digested dir itself
+                os.symlink(os.path.join(tree, "a.c"),
+                           os.path.join(tree, "self"))
+                return tree
+
+            t1 = tree_at("one")
+            t2 = tree_at("two")
+            # same content, different checkout locations: the absolute
+            # self-links must not leak their paths into the digest
+            self.assertEqual(tree_digest(t1), tree_digest(t2))
+
+            # outside absolute targets stay literal: same target on
+            # both trees keeps them equal, a different one differs
+            outside1 = os.path.join(td, "outside1")
+            outside2 = os.path.join(td, "outside2")
+            for p in (outside1, outside2):
+                write_file(p, "x\n")
+            for t in (t1, t2):
+                os.symlink(outside1, os.path.join(t, "ext"))
+            d1 = tree_digest(t1)
+            self.assertEqual(d1, tree_digest(t2))
+            os.remove(os.path.join(t1, "ext"))
+            os.symlink(outside2, os.path.join(t1, "ext"))
+            self.assertNotEqual(d1, tree_digest(t1))
+
+            # a target that climbs out with ".." is not normalized: it
+            # names different places for trees at different paths
+            for t in (t1, t2):
+                os.remove(os.path.join(t, "ext"))
+                os.symlink(os.path.join(t, "..", "elsewhere"),
+                           os.path.join(t, "up"))
+            self.assertNotEqual(tree_digest(t1), tree_digest(t2))
+
+    def test_project_toml_symlink_rejected(self):
+        """project.toml must be a regular file, not a symlink."""
+        with tempfile.TemporaryDirectory() as td:
+            real = os.path.join(td, "real.toml")
+            write_file(real, 'name = "sym"\n')
+            vav = os.path.join(td, "vav")
+            os.makedirs(vav)
+            os.symlink(real, os.path.join(vav, "project.toml"))
+            r = self.run_engine(
+                "provenance", "--tree", FIXTURE_TREE, "--vav", vav,
+                "--out", os.path.join(td, "out"),
+                "--work", os.path.join(td, "work"))
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("regular file", r.stderr)
+
+    def test_git_calls_are_read_only(self):
+        """provenance git calls must not touch .git/index or run the
+        fsmonitor hook."""
+        if not shutil.which("git"):
+            self.skipTest("git not available")
+        with tempfile.TemporaryDirectory() as td:
+            repo = os.path.join(td, "repo")
+            vav = make_vav(repo, "vav", "gitro")
+            tree = make_tree(repo, "tree")
+            src = os.path.join(tree, "hello.c")
+            subprocess.run(["git", "-C", repo, "init", "-q"], check=True)
+            subprocess.run(["git", "-C", repo, "add", "."], check=True)
+            subprocess.run(
+                ["git", "-C", repo, "-c", "user.email=t@t.invalid",
+                 "-c", "user.name=t", "commit", "-qm", "init"],
+                check=True)
+
+            index = os.path.join(repo, ".git", "index")
+            with open(index, "rb") as fh:
+                index_before = hashlib.sha256(fh.read()).hexdigest()
+            # touch the tracked file's mtime: stat info is stale, which
+            # is exactly what makes git status want to refresh the index
+            os.utime(src, (946684800, 946684800))
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            r = self.run_engine("provenance", *args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(index, "rb") as fh:
+                index_after = hashlib.sha256(fh.read()).hexdigest()
+            self.assertEqual(index_before, index_after)
+
+            # an fsmonitor hook must never run during provenance
+            marker = os.path.join(td, "fsmonitor-ran")
+            hook = os.path.join(td, "fsmonitor-hook.sh")
+            write_file(hook, '#!/bin/sh\ntouch "%s"\n' % marker)
+            os.chmod(hook, 0o755)
+            subprocess.run(["git", "-C", repo, "config", "core.fsmonitor",
+                            hook], check=True)
+            r = self.run_engine("provenance", *args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertFalse(os.path.exists(marker))
+
+    def test_versions_broken_tool(self):
+        """A tool that prints no version makes versions ERROR while the
+        log is still written."""
+        needed = [t for t in VERSIONS_TOOLS if t != "cppcheck"]
+        if not tools_on_path(needed):
+            self.skipTest("versions tools not all on PATH")
+        if not san_compilers_on_path():
+            self.skipTest("sanitizer compilers not on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            shim = os.path.join(td, "shim")
+            os.makedirs(shim)
+            write_shim(shim, "cppcheck", "#!/bin/sh\nexit 1\n")
+            env = dict(os.environ)
+            env["PATH"] = shim + os.pathsep + env["PATH"]
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            r = self.run_engine(
+                "versions", *self.fixture_args(out, work), env=env)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            status = read_status(out)
+            self.assertIn("versions", status)
+            self.assertIn("ERROR", status)
+            self.assertIn("no version from:", status)
+            self.assertIn("cppcheck", status)
+            log = os.path.join(out, "logs", "versions.txt")
+            self.assertTrue(os.path.exists(log))
+            with open(log, encoding="utf-8") as fh:
+                self.assertIn("cppcheck", fh.read())
+
+    def test_probe_silent_detectors(self):
+        """A cppcheck that prints nothing makes its lines SILENT and the
+        step ERROR; rerunning into the same --out stays SILENT (no stale
+        evidence)."""
+        # the first run must succeed with the real tools, cppcheck included
+        if not tools_on_path(PROBE_TOOLS):
+            self.skipTest("probe tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            shim = os.path.join(td, "shim")
+            os.makedirs(shim)
+            write_shim(shim, "cppcheck", "#!/bin/sh\nexit 0\n")
+            env = dict(os.environ, SAN_LEAKS="1")
+            env["PATH"] = shim + os.pathsep + env["PATH"]
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = self.fixture_args(out, work)
+            summary_path = os.path.join(out, "logs", "probe-summary.txt")
+
+            # a clean run first: the same --out must not let the next
+            # run inherit 'fired' verdicts from stale logs
+            r = self.run_engine("probe", *args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+            r = self.run_engine("probe", *args, env=env)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            with open(summary_path, encoding="utf-8") as fh:
+                lines = fh.read().splitlines()
+            saw_cppcheck = False
+            for ln in lines:
+                parts = ln.split()
+                if len(parts) < 3:
+                    continue
+                detector, verdict = parts[1], parts[2]
+                if detector == "cppcheck":
+                    saw_cppcheck = True
+                    self.assertEqual(verdict, "SILENT", ln)
+                elif detector == "lsan":
+                    self.assertIn(verdict, ("fired", "off"), ln)
+                else:
+                    self.assertEqual(verdict, "fired", ln)
+            self.assertTrue(saw_cppcheck)
+            status = read_status(out)
+            self.assertIn("probe", status)
+            self.assertIn("ERROR", status)
+            self.assertIn("silent detectors", status)
+
+            # a sanitizer compiler that cannot build leaves no runtime
+            # log at all: the san detectors must be SILENT, not fed by
+            # the previous run's logs
+            badcc = write_shim(shim, "badcc", "#!/bin/sh\nexit 1\n")
+            env2 = dict(os.environ, SAN_LEAKS="1")
+            env2["SAN_CC"] = badcc
+            r = self.run_engine("probe", *args, env=env2)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            with open(summary_path, encoding="utf-8") as fh:
+                lines = fh.read().splitlines()
+            saw_san = False
+            for ln in lines:
+                parts = ln.split()
+                if len(parts) < 3:
+                    continue
+                detector, verdict = parts[1], parts[2]
+                if detector in ("asan", "ubsan", "lsan"):
+                    saw_san = True
+                    self.assertEqual(verdict, "SILENT", ln)
+                else:
+                    self.assertEqual(verdict, "fired", ln)
+            self.assertTrue(saw_san)
+            self.assertIn("silent detectors", read_status(out))
+
+    def test_probe_runs_in_work_dir(self):
+        """Built probe binaries run inside --work with core dumps off:
+        the caller's directory (here a copy of the tree) stays clean."""
+        if not tools_on_path(PROBE_TOOLS):
+            self.skipTest("probe tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            tree = os.path.join(td, "tree")
+            shutil.copytree(FIXTURE_TREE, tree)
+            before = snapshot(tree)
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            r = self.run_engine(
+                "probe", *io_args(tree, FIXTURE_VAV, out, work),
+                cwd=tree)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            # nothing was written into the caller's directory
+            self.assertEqual(before, snapshot(tree))
+            for dirpath, _dirnames, filenames in os.walk(tree):
+                for fn in filenames:
+                    self.assertFalse(fn.startswith("core"),
+                                     os.path.join(dirpath, fn))
+            # coverage data landed under --work
+            gcda = [os.path.join(dp, fn)
+                    for dp, _dn, fns in os.walk(work)
+                    for fn in fns if fn.endswith(".gcda")]
+            self.assertTrue(gcda, "no .gcda under --work")
+
+    def test_install_tools_check_lists_required(self):
+        """install-tools.sh check covers exactly REQUIRED_TOOLS plus
+        clang-tidy, parsed from config/tools.sh."""
+        with open(os.path.join(ROOT, "config", "tools.sh"),
+                  encoding="utf-8") as fh:
+            cfg = fh.read()
+        m = re.search(r"REQUIRED_TOOLS=\(([^)]*)\)", cfg)
+        self.assertIsNotNone(m, "REQUIRED_TOOLS not found")
+        expected = set(m.group(1).split()) | {"clang-tidy"}
+        r = subprocess.run([INSTALL_TOOLS, "check"],
+                           capture_output=True, text=True, timeout=60)
+        self.assertIn(r.returncode, (0, 1), r.stderr)
+        names = set()
+        for ln in r.stdout.splitlines():
+            parts = ln.split()
+            if len(parts) >= 2 and parts[0] in ("present", "missing"):
+                names.add(parts[1])
+        self.assertEqual(names, expected)
+
+    def test_install_tools_via_symlink(self):
+        """install-tools.sh resolves its own path: invoked through a
+        symlink it lists the same tools as a direct call."""
+        with tempfile.TemporaryDirectory() as td:
+            bindir = os.path.join(td, "bin")
+            os.makedirs(bindir)
+            link = os.path.join(bindir, "install-tools.sh")
+            os.symlink(INSTALL_TOOLS, link)
+            direct = subprocess.run([INSTALL_TOOLS, "check"],
+                                    capture_output=True, text=True,
+                                    timeout=60)
+            via_link = subprocess.run([link, "check"],
+                                      capture_output=True, text=True,
+                                      timeout=60)
+            self.assertEqual(via_link.returncode, direct.returncode)
+            self.assertEqual(via_link.stdout, direct.stdout)
+
+    def test_engine_dir_via_symlink(self):
+        """Invoking sw-audit through a symlinked launcher resolves the
+        real engine directory."""
+        with tempfile.TemporaryDirectory() as td:
+            bindir = os.path.join(td, "bin")
+            os.makedirs(bindir)
+            link = os.path.join(bindir, "sw-audit")
+            os.symlink(ENGINE, link)
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            r = subprocess.run(
+                [link, "provenance", "--tree", FIXTURE_TREE,
+                 "--vav", FIXTURE_VAV, "--out", out, "--work", work],
+                capture_output=True, text=True, timeout=300)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue(
+                os.path.exists(os.path.join(out, "provenance.txt")))
+
+
+class CovUnexecutedTest(unittest.TestCase):
+    """tools/cov_unexecuted.py: file:line for zero-count gcovr lines."""
+
+    TOOL = os.path.join(ROOT, "tools", "cov_unexecuted.py")
+
+    def run_tool(self, path):
+        return subprocess.run(["python3", self.TOOL, path],
+                              capture_output=True, text=True, timeout=30)
+
+    def test_zero_count_lines(self):
+        with tempfile.TemporaryDirectory() as td:
+            report = os.path.join(td, "cov.json")
+            import json
+            with open(report, "w", encoding="utf-8") as fh:
+                json.dump({"files": [{
+                    "file": "p_branch.c",
+                    "lines": [
+                        {"line_number": 10, "count": 0},
+                        {"line_number": 11, "count": 3},
+                        {"line_number": 12, "count": 0},
+                    ]}]}, fh)
+            r = self.run_tool(report)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "p_branch.c:10\np_branch.c:12\n")
+
+    def test_invalid_json_exit_1(self):
+        with tempfile.TemporaryDirectory() as td:
+            report = os.path.join(td, "cov.json")
+            with open(report, "w", encoding="utf-8") as fh:
+                fh.write("{not json")
+            r = self.run_tool(report)
+            self.assertEqual(r.returncode, 1)
+            self.assertTrue(r.stderr.strip())
+
+    def test_missing_file_exit_1(self):
+        with tempfile.TemporaryDirectory() as td:
+            r = self.run_tool(os.path.join(td, "absent.json"))
+            self.assertEqual(r.returncode, 1)
+            self.assertTrue(r.stderr.strip())
+
+
+if __name__ == "__main__":
+    unittest.main()

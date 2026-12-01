@@ -1,7 +1,67 @@
 # sw-audit
 
-A verification engine for C and C++ source trees: it runs static analysis, tests, coverage and sanitizers over a tree it is handed, checks that its own detectors work, and writes the results as evidence of one run.
+A verification engine for C and C++ source trees. It is given a tree under verification, a description folder holding `project.toml`, and two output locations; it runs the configured checks, proves that its own detectors work, and writes everything a reviewer needs as evidence of one run. Work in progress; the first usable version is being assembled through pull requests. Licence: Apache-2.0.
 
-Work in progress; the first usable version is being assembled through pull requests.
+## Quick start
 
-Licence: Apache-2.0.
+```sh
+sw-audit all --tree DIR --vav DIR --out DIR [--work DIR]
+```
+
+`all` runs every step in order - `versions`, `probe`, `provenance` - then reports the overall verdict. A single step can also be run on its own (`sw-audit versions ...`, `sw-audit probe ...`, `sw-audit provenance ...`); it continues an existing `--out` so evidence of one run can be built up step by step. `all` requires `--out` to be absent or empty - evidence of two runs is never mixed.
+
+## The five paths
+
+The engine never derives one location from another:
+
+- **engine** - the directory of the `sw-audit` script. Read-only; the engine never writes there and does not `cd` there.
+- **`--tree`** - the code under verification. Must exist; never written.
+- **`--vav`** - the description folder holding `project.toml`, which must be a regular file (a symlink is rejected). Must exist; never written.
+- **`--out`** - evidence of this run: `status.txt`, `run-id`, `inputs`, `provenance.txt`, `logs/`. Created if absent.
+- **`--work`** - build products and caches. Default `$PWD/sw-audit-work`; created if absent. `<work>/tools/bin` is prepended to `PATH`, so user-installed tools land there.
+
+`--out` and `--work` must be disjoint from `--tree`, `--vav` and the engine directory and from each other, in both directions - neither may equal, contain or lie inside the other (`--tree` and `--vav` are unconstrained relative to each other). All paths are resolved to absolute form before use.
+
+An `--out` is bound to its inputs: on first use the engine digests `--tree` and `--vav` and records them in `<out>/inputs` next to `run-id`. A later command on the same `--out` with different inputs is refused (exit 2, "use a new --out"), so evidence of one run is never mixed with another's. The digest is taken at the start of every command and confirmed again at the end by the `provenance` step, which reports `ERROR` ("changed during the run") if the tree or description folder changed mid-run.
+
+## Verdicts and exit codes
+
+Each step ends with a verdict recorded in `<out>/status.txt`: `OK`, `FINDINGS`, `FAIL`, `ERROR` or `SKIP`. The first line of `status.txt` is the overall verdict (`ERROR` beats `FAIL` beats `OK`; `FINDINGS`/`SKIP` do not raise it). Exit codes:
+
+- `0` - clean;
+- `1` - `FAIL`, or any step reported `FINDINGS`;
+- `2` - `ERROR`: bad invocation, missing tools, or the run did not happen.
+
+Every command a step runs is logged with the command as the first line and `[exit N]` as the last, under `<out>/logs/`.
+
+## Environment knobs
+
+`config/tools.sh` holds the tool arguments and the knobs, all with defaults:
+
+- `JOBS` - parallel jobs for builds.
+- `SAN_CC`, `SAN_CXX` - compilers for the sanitizer probes (default `gcc`, `g++`).
+- `SAN_LEAKS` - `0` disables LeakSanitizer for diagnostics.
+- `SAN_TIMEOUT` - per-probe time limit under sanitizers (default `60`).
+- `CLANG_TIDY` - explicit clang-tidy binary; otherwise the first of `clang-tidy`, `clang-tidy-21` ... `clang-tidy-14` found on `PATH`.
+
+When a needed tool is missing the affected step records `ERROR` (the run exits 2; under `all` the remaining steps still run) and the engine suggests `setup/install-tools.sh` - a separate utility the engine never calls: `check` reports present/missing tools with their Debian/Ubuntu packages, `system` apt-installs them (prints the command when not root), `user --work DIR` installs gcovr into a venv under `<work>/tools` (needs network). The engine itself never touches the network.
+
+## Layout
+
+```
+sw-audit                 entry point (bash)
+lib/common.sh            shared helpers: logging, status, run id, digests
+steps/versions.sh        record the toolchain and environment
+steps/probe.sh           detector self-check: eight probes, expected hits
+steps/provenance.sh      run id, engine and tree/vav identities
+config/tools.sh          tool arguments and environment knobs
+probe/p_*.c, p_move.cpp  the eight probes
+tools/project_config.py  project.toml loader (Python >= 3.11, stdlib only)
+tools/cov_unexecuted.py  zero-count lines of a gcovr JSON report
+setup/install-tools.sh   optional tool installer (not called by the engine)
+norms/gost-r-iec-60880-2010.tsv   clause table for norm citations
+tests/                   unittest suite and the minimal fixture
+docs/limitations.md      known limitations
+```
+
+Target runtime: Linux, bash 5, Python >= 3.11 (stdlib only). Tests use stdlib `unittest`.
