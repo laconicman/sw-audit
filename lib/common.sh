@@ -1,0 +1,144 @@
+# shellcheck shell=bash disable=SC2034,SC2154
+# Shared helpers for sw-audit, sourced by the entry point after
+# ENGINE_DIR, TREE, VAV, PDESC, OUT and WORK are set. Step files are
+# sourced the same way and define step_<name>() functions.
+
+# The canonical step order, also the order of lines in status.txt.
+STATUS_STEPS=(versions probe provenance)
+
+if command -v sha256sum >/dev/null 2>&1; then
+    SHA=(sha256sum)
+else
+    SHA=(shasum -a 256)
+fi
+
+# run <log> <cmd...> - engine log convention: the command as the first
+# line, "[exit N]" as the last.
+run() {
+    local log=$1
+    shift
+    { printf '$ %s\n' "$*"; "$@" 2>&1; printf '[exit %d]\n' "$?"; } > "$log"
+}
+
+set_status() { # <step> <verdict> [detail]
+    local step=$1 verdict=$2 detail=${3:-}
+    mkdir -p "$OUT/.status"
+    printf '%s\t%s\t%s\n' "$step" "$verdict" "$detail" > "$OUT/.status/$step"
+    local worst=OK v vs
+    vs=$(
+        for v in "${STATUS_STEPS[@]}"; do
+            [ -f "$OUT/.status/$v" ] && cut -f2 "$OUT/.status/$v"
+        done | sort -u
+    )
+    if printf '%s\n' "$vs" | grep -qx 'ERROR'; then
+        worst=ERROR
+    elif printf '%s\n' "$vs" | grep -qx 'FAIL'; then
+        worst=FAIL
+    fi
+    {
+        echo "$worst"
+        for v in "${STATUS_STEPS[@]}"; do
+            [ -f "$OUT/.status/$v" ] || continue
+            IFS=$'\t' read -r st vd dt < "$OUT/.status/$v"
+            printf '%-10s %s %s\n' "$st" "$vd" "$dt"
+        done
+    } > "$OUT/status.txt"
+}
+
+step_rc() { # <step> -> 0/1/2; FINDINGS exits 1 like FAIL
+    local v
+    v=$(cut -f2 "$OUT/.status/$1" 2>/dev/null || echo ERROR)
+    case $v in
+        ERROR) return 2 ;;
+        FAIL | FINDINGS) return 1 ;;
+        *) return 0 ;;
+    esac
+}
+
+verdict_rc() { # ERROR -> 2, FAIL or any FINDINGS -> 1
+    case $(head -1 "$OUT/status.txt" 2>/dev/null) in
+        ERROR) return 2 ;;
+        FAIL) return 1 ;;
+    esac
+    if [ -f "$OUT/status.txt" ] \
+        && awk 'NR > 1 && $2 == "FINDINGS" { f = 1 } END { exit !f }' \
+            "$OUT/status.txt"; then
+        return 1
+    fi
+    return 0
+}
+
+tidy_bin() { # first clang-tidy candidate found on PATH
+    local c
+    for c in "${CLANG_TIDY_CANDIDATES[@]}"; do
+        if command -v "$c" >/dev/null 2>&1; then
+            echo "$c"
+            return 0
+        fi
+    done
+    return 1
+}
+
+need_tools() { # <step> <tool>... - clang-tidy via tidy_bin; records ERROR
+    local step=$1
+    shift
+    local missing='' t
+    for t in "$@"; do
+        if [ "$t" = clang-tidy ]; then
+            tidy_bin >/dev/null 2>&1 || missing="$missing clang-tidy"
+        else
+            command -v "$t" >/dev/null 2>&1 || missing="$missing $t"
+        fi
+    done
+    if [ -n "$missing" ]; then
+        set_status "$step" ERROR "missing tools:${missing}"
+        echo "missing tools:${missing}" >&2
+        echo "see setup/install-tools.sh for installation options" >&2
+        exit 2
+    fi
+}
+
+ensure_run_id() { # create $OUT/run-id when absent; set RUN_ID
+    RUN_ID=$(cat "$OUT/run-id" 2>/dev/null || true)
+    if [ -z "$RUN_ID" ]; then
+        RUN_ID="${PROJECT_NAME//\//.}-$(date -u '+%Y%m%dT%H%M%SZ')"
+        printf '%s\n' "$RUN_ID" > "$OUT/run-id"
+    fi
+}
+
+git_id() { # <dir> -> "git <sha>[ +modified]", rc 1 when not a checkout
+    local d=$1 sha st
+    # The directory must contain files tracked by the enclosing checkout;
+    # merely sitting inside one (e.g. an unpacked archive in an ignored
+    # folder) does not make it a checkout of its own.
+    [ -n "$(git -C "$d" ls-files -- . 2>/dev/null | head -1)" ] || return 1
+    sha=$(git -C "$d" rev-parse --verify -q HEAD 2>/dev/null) || return 1
+    st=$(git -C "$d" status --porcelain -- . 2>/dev/null | head -1)
+    if [ -n "$st" ]; then
+        printf 'git %s +modified\n' "$sha"
+    else
+        printf 'git %s\n' "$sha"
+    fi
+}
+
+engine_id() { # engine: git commit when a checkout, else VERSION content
+    local id
+    if id=$(git_id "$ENGINE_DIR"); then
+        printf '%s\n' "$id"
+    else
+        cat "$ENGINE_DIR/VERSION" 2>/dev/null || echo 'unknown'
+    fi
+}
+
+dir_digest() { # <dir> -> sha256 over LC_ALL=C-sorted "sha256  relpath" lines
+    local d=$1 rel hex
+    (
+        cd "$d" || exit 1
+        find . -name .git -prune -o -type f -print | LC_ALL=C sort |
+        while IFS= read -r f; do
+            rel=${f#./}
+            hex=$("${SHA[@]}" "$f" | cut -d' ' -f1)
+            printf '%s  %s\n' "$hex" "$rel"
+        done | LC_ALL=C sort | "${SHA[@]}" | cut -d' ' -f1
+    )
+}

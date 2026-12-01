@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# sw-audit - verification engine for C/C++ source trees.
+#
+# usage: sw-audit <command> --tree DIR --vav DIR --out DIR [--work DIR]
+#
+# Five independent locations, none derived from another:
+#   engine  this script's directory - read-only, never written
+#   --tree  code under verification - must exist, never written
+#   --vav   description folder holding project.toml - must exist, never written
+#   --out   evidence of this run - created if absent
+#   --work  build products and caches - default $PWD/sw-audit-work
+#
+# Commands: all (every step, then the overall verdict), versions, probe,
+# provenance. Exit codes: 0 clean, 1 findings/failure, 2 the run did not
+# happen (bad invocation, missing tools, step ERROR).
+set -uo pipefail
+
+export LC_ALL=C TERM=dumb
+
+# Engine directory: the directory of this script, resolved physically.
+case $0 in
+    */*) SCRIPT_PATH=$0 ;;
+    *) SCRIPT_PATH=$(command -v -- "$0" 2>/dev/null || printf '%s' "$0") ;;
+esac
+ENGINE_DIR=$(CDPATH='' cd -P -- "$(dirname -- "$SCRIPT_PATH")" 2>/dev/null && pwd -P) || {
+    echo "sw-audit: cannot resolve the engine directory" >&2
+    exit 2
+}
+
+usage() {
+    cat >&2 <<'EOF'
+usage: sw-audit <command> --tree DIR --vav DIR --out DIR [--work DIR]
+
+commands:
+  all           run every step, then report the overall verdict
+  versions      record the toolchain and environment
+  probe         check that the detectors themselves work
+  provenance    record run id, engine and tree/vav identities
+
+locations:
+  --tree DIR    code under verification (must exist, never written)
+  --vav DIR     description folder holding project.toml (must exist, never written)
+  --out DIR     evidence of this run (created if absent)
+  --work DIR    build products and caches (default: $PWD/sw-audit-work)
+EOF
+    exit 2
+}
+
+die() {
+    echo "sw-audit: $*" >&2
+    exit 2
+}
+
+abs_path() { # canonical absolute path, no existence requirement
+    realpath -m -- "$1"
+}
+
+path_inside() { # <path> <dir> -> 0 when path equals dir or lies inside it
+    local p=$1 d=$2
+    [ "$p" = "$d" ] && return 0
+    [ "$d" = "/" ] && return 0
+    case $p in
+        "$d"/*) return 0 ;;
+    esac
+    return 1
+}
+
+check_location() { # <flag-name> <path>
+    local flag=$1 p=$2
+    path_inside "$p" "$TREE" \
+        && die "--$flag must not be $TREE or lie inside --tree"
+    path_inside "$p" "$VAV" \
+        && die "--$flag must not be $VAV or lie inside --vav"
+    path_inside "$p" "$ENGINE_DIR" \
+        && die "--$flag must not be inside the engine directory ($ENGINE_DIR)"
+    return 0
+}
+
+# --- arguments ---------------------------------------------------------------
+
+CMD=${1:-}
+[ $# -gt 0 ] && shift
+case $CMD in
+    all | versions | probe | provenance) ;;
+    *) usage ;;
+esac
+
+TREE='' VAV='' OUT='' WORK=''
+while [ $# -gt 0 ]; do
+    case $1 in
+        --tree)   [ $# -ge 2 ] || die "--tree needs a value"; TREE=$2; shift 2 ;;
+        --tree=*) TREE=${1#--tree=}; shift ;;
+        --vav)    [ $# -ge 2 ] || die "--vav needs a value"; VAV=$2; shift 2 ;;
+        --vav=*)  VAV=${1#--vav=}; shift ;;
+        --out)    [ $# -ge 2 ] || die "--out needs a value"; OUT=$2; shift 2 ;;
+        --out=*)  OUT=${1#--out=}; shift ;;
+        --work)   [ $# -ge 2 ] || die "--work needs a value"; WORK=$2; shift 2 ;;
+        --work=*) WORK=${1#--work=}; shift ;;
+        *) usage ;;
+    esac
+done
+
+[ -n "$TREE" ] || die "missing required flag --tree"
+[ -n "$VAV" ] || die "missing required flag --vav"
+[ -n "$OUT" ] || die "missing required flag --out"
+[ -n "$WORK" ] || WORK=$PWD/sw-audit-work
+
+[ -d "$TREE" ] || die "--tree is not a directory: $TREE"
+[ -d "$VAV" ] || die "--vav is not a directory: $VAV"
+PDESC=$VAV/project.toml
+[ -f "$PDESC" ] || die "project description missing: $PDESC"
+
+TREE=$(abs_path "$TREE")
+VAV=$(abs_path "$VAV")
+OUT=$(abs_path "$OUT")
+WORK=$(abs_path "$WORK")
+PDESC=$VAV/project.toml
+
+check_location out "$OUT"
+check_location work "$WORK"
+[ "$OUT" = "$WORK" ] && die "--out and --work must be different directories"
+
+# 'all' writes evidence of one run only: refuse to mix it into a used --out.
+if [ "$CMD" = all ] && [ -d "$OUT" ] \
+    && [ -n "$(find "$OUT" -mindepth 1 -print -quit 2>/dev/null)" ]; then
+    die "--out must be absent or empty for 'all': $OUT"
+fi
+
+command -v python3 >/dev/null 2>&1 || die "python3 not found on PATH"
+cfg=$(python3 "$ENGINE_DIR/tools/project_config.py" "$PDESC") || exit 2
+eval "$cfg"
+[ -n "${PROJECT_NAME:-}" ] || die "project description gave no name"
+
+mkdir -p "$OUT" "$WORK"
+export PATH="$WORK/tools/bin:$PATH"
+
+# shellcheck disable=SC1091
+. "$ENGINE_DIR/config/tools.sh"
+# shellcheck disable=SC1091
+. "$ENGINE_DIR/lib/common.sh"
+# shellcheck disable=SC1091
+. "$ENGINE_DIR/steps/versions.sh"
+# shellcheck disable=SC1091
+. "$ENGINE_DIR/steps/probe.sh"
+# shellcheck disable=SC1091
+. "$ENGINE_DIR/steps/provenance.sh"
+
+ensure_run_id
+
+case $CMD in
+    all)
+        step_versions
+        step_probe
+        step_provenance
+        verdict_rc
+        ;;
+    versions)    step_versions; step_rc versions ;;
+    probe)       step_probe; step_rc probe ;;
+    provenance)  step_provenance; step_rc provenance ;;
+esac
