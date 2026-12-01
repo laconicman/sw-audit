@@ -1,1 +1,2 @@
 name = "minimal"
+analyse = ["src"]

@@ -4,7 +4,7 @@
 # sourced the same way and define step_<name>() functions.
 
 # The canonical step order, also the order of lines in status.txt.
-STATUS_STEPS=(versions probe provenance)
+STATUS_STEPS=(versions probe build test cov san provenance)
 
 if command -v sha256sum >/dev/null 2>&1; then
     SHA=(sha256sum)
@@ -108,6 +108,77 @@ need_tools() { # <step> <tool>... - clang-tidy via tidy_bin; records
 log_body() { # <log> - tool output only: drop the "$ cmd" head and
     # the "[exit N]" tail of a run() log
     sed '1d;$d' "$1" 2>/dev/null
+}
+
+esc_re() { # escape a string for use inside an ERE (sed -E, grep -E,
+    # gcovr --filter); '/' stays unescaped on purpose
+    printf '%s' "$1" | sed 's@[][\.*^$+?(){}|]@\\&@g'
+}
+
+fresh_evidence() { # <step> <path>... - remove every evidence path the
+    # step owns before it starts, so a rerun never reads a previous
+    # invocation's files; a path that cannot be removed means stale
+    # evidence would survive, so the step ERRORs instead of running
+    local step=$1 p
+    shift
+    for p in "$@"; do
+        if ! rm -rf "$p" 2>/dev/null; then
+            set_status "$step" ERROR "cannot clear stale evidence: $p"
+            return 1
+        fi
+    done
+}
+
+cmake_build() { # <kind> <configure-log> <build-log> <build-type>
+    # [extra cmake args...] - wipe <work>/build/<kind>, configure
+    # (-DCMAKE_BUILD_TYPE plus the extras, then the project's
+    # cmake_args) and build it; the logs are <out>/logs/<configure-log>
+    # and <out>/logs/<build-log>. On success the directory is stamped
+    # with this run's id and inputs so a later step can prove the build
+    # belongs to this run. Returns 1 when either stage failed;
+    # CMAKE_BUILD_BAD names the stages.
+    local kind=$1 cfglog=$2 buildlog=$3 btype=$4 bd bad=''
+    shift 4
+    bd=$WORK/build/$kind
+    rm -rf "$bd"
+    mkdir -p "$bd" "$OUT/logs"
+    run "$OUT/logs/$cfglog" cmake -S "$TREE" -B "$bd" \
+        -DCMAKE_BUILD_TYPE="$btype" "$@" "${CMAKE_ARGS[@]}"
+    run "$OUT/logs/$buildlog" cmake --build "$bd" --parallel "$JOBS"
+    [ "$(tail -1 "$OUT/logs/$cfglog")" = '[exit 0]' ] \
+        || bad="$bad configure"
+    [ "$(tail -1 "$OUT/logs/$buildlog")" = '[exit 0]' ] \
+        || bad="$bad build"
+    CMAKE_BUILD_BAD=${bad# }
+    [ -z "$CMAKE_BUILD_BAD" ] || return 1
+    {
+        printf '%s\n' "$RUN_ID"
+        cat "$OUT/inputs"
+    } > "$bd/.sw-audit-run" || return 1
+}
+
+build_stamp_ok() { # <kind> -> 0 when <work>/build/<kind>/.sw-audit-run
+    # holds this run's id followed by exactly this run's inputs
+    local f=$WORK/build/$1/.sw-audit-run
+    [ -f "$f" ] || return 1
+    [ "$(head -1 "$f")" = "$RUN_ID" ] || return 1
+    tail -n +2 "$f" | cmp -s - "$OUT/inputs"
+}
+
+junit_totals() { # <xml> - sets JUNIT_TESTS/JUNIT_FAILURES/JUNIT_ERRORS/
+    # JUNIT_SKIPPED from junit_summary.py --totals; returns 1 on a
+    # missing or malformed report, never defaulting to zero
+    local out n
+    local -a fields
+    out=$(python3 "$ENGINE_DIR/tools/junit_summary.py" --totals "$1" \
+        2>/dev/null) || return 1
+    read -ra fields <<< "$out"
+    [ "${#fields[@]}" -eq 4 ] || return 1
+    for n in "${fields[@]}"; do
+        case $n in '' | *[!0-9]*) return 1 ;; esac
+    done
+    JUNIT_TESTS=${fields[0]} JUNIT_FAILURES=${fields[1]}
+    JUNIT_ERRORS=${fields[2]} JUNIT_SKIPPED=${fields[3]}
 }
 
 ensure_run_id() { # create $OUT/run-id when absent; set RUN_ID

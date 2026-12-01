@@ -8,6 +8,7 @@
 # <out>/status.txt
 
 step_provenance() {
+    fresh_evidence provenance "$OUT/provenance.txt" || return
     local td tv pf=$OUT/provenance.txt inf=$OUT/inputs
     local ot ov note='' which=''
     td=$(dir_digest "$TREE") || {

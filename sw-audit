@@ -38,6 +38,10 @@ commands:
   all           run every step, then report the overall verdict
   versions      record the toolchain and environment
   probe         check that the detectors themselves work
+  build         configure and compile the tree (Release)
+  test          run the CTest suite of the release build
+  cov           build with coverage, run tests, collect gcovr report
+  san           build with sanitizers, run tests under them
   provenance    record run id, engine and tree/vav identities
 
 locations:
@@ -92,10 +96,6 @@ check_pair() { # <flag> <path> <other-desc> <other-path> - disjoint in
 
 CMD=${1:-}
 [ $# -gt 0 ] && shift
-case $CMD in
-    all | versions | probe | provenance) ;;
-    *) usage ;;
-esac
 
 TREE='' VAV='' OUT='' WORK='' WORK_DEFAULTED=0
 while [ $# -gt 0 ]; do
@@ -160,6 +160,32 @@ cfg=$(python3 "$ENGINE_DIR/tools/project_config.py" "$PDESC") || exit 2
 eval "$cfg"
 [ -n "${PROJECT_NAME:-}" ] || die "project description gave no name"
 
+# analyse dirs must exist inside the tree (the loader already rejected
+# absolute paths, '..' and '.' components)
+a_seen=0
+for a in "${ANALYSE[@]}"; do
+    [ -d "$TREE/$a" ] || die "analyse: no such directory in --tree: $a"
+    a_seen=1
+done
+[ "$a_seen" = 1 ] || die "analyse: empty list in project.toml"
+
+# shellcheck disable=SC1091
+. "$ENGINE_DIR/config/tools.sh"
+# shellcheck disable=SC1091
+. "$ENGINE_DIR/lib/common.sh"
+for s in "${STATUS_STEPS[@]}"; do
+    # shellcheck disable=SC1090
+    . "$ENGINE_DIR/steps/$s.sh"
+done
+
+# the command is 'all' or one of the steps in STATUS_STEPS
+if [ "$CMD" != all ]; then
+    case " ${STATUS_STEPS[*]} " in
+        *" $CMD "*) ;;
+        *) usage ;;
+    esac
+fi
+
 mkdir -p "$OUT" 2>/dev/null || die "cannot create --out: $OUT"
 mkdir -p "$WORK" 2>/dev/null || die "cannot create --work: $WORK"
 if [ ! -d "$OUT" ] || [ ! -w "$OUT" ]; then
@@ -170,27 +196,14 @@ if [ ! -d "$WORK" ] || [ ! -w "$WORK" ]; then
 fi
 export PATH="$WORK/tools/bin:$PATH"
 
-# shellcheck disable=SC1091
-. "$ENGINE_DIR/config/tools.sh"
-# shellcheck disable=SC1091
-. "$ENGINE_DIR/lib/common.sh"
-# shellcheck disable=SC1091
-. "$ENGINE_DIR/steps/versions.sh"
-# shellcheck disable=SC1091
-. "$ENGINE_DIR/steps/probe.sh"
-# shellcheck disable=SC1091
-. "$ENGINE_DIR/steps/provenance.sh"
-
 bind_inputs
 
-case $CMD in
-    all)
-        step_versions
-        step_probe
-        step_provenance
-        verdict_rc
-        ;;
-    versions)    step_versions; step_rc versions ;;
-    probe)       step_probe; step_rc probe ;;
-    provenance)  step_provenance; step_rc provenance ;;
-esac
+if [ "$CMD" = all ]; then
+    for s in "${STATUS_STEPS[@]}"; do
+        "step_$s"
+    done
+    verdict_rc
+else
+    "step_$CMD"
+    step_rc "$CMD"
+fi

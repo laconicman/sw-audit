@@ -18,6 +18,10 @@ CPPCHECK_ARGS=(--platform=unix64 --enable=all --inconclusive
 # Coverage build flags: no optimisation, with debug info.
 COV_FLAGS='-O0 -g --coverage -fprofile-update=atomic'
 
+# Sanitizer build flags for the project under test: optimisation kept
+# low but frame pointers on, address+undefined sanitizers, no recovery.
+SAN_FLAGS='-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all'
+
 # Sanitizer build flags for the probes: no optimisation, halt on error.
 PROBE_SAN_FLAGS='-O0 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all'
 # Probes built with the address sanitizer only: for p_oob both UBSan
@@ -38,6 +42,8 @@ SAN_ENV=("ASAN_OPTIONS=detect_leaks=$SAN_LEAKS:abort_on_error=1"
 # Time limit per probe or test under sanitizers: a hung binary must not
 # stall the run.
 SAN_TIMEOUT=${SAN_TIMEOUT:-60}
+# Time limit per unit test in the plain (non-sanitizer) run.
+TEST_TIMEOUT=${TEST_TIMEOUT:-300}
 # Parallel jobs for builds; recorded in versions.txt.
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)}
 

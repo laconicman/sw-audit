@@ -9,6 +9,7 @@
 # Evidence: <out>/logs/versions.txt
 
 step_versions() {
+    fresh_evidence versions "$OUT/logs/versions.txt" || return
     need_tools versions "${REQUIRED_TOOLS[@]}" clang-tidy \
         "$SAN_CC" "$SAN_CXX" || return
     local ct t log=$OUT/logs/versions.txt bad='' ver
@@ -43,6 +44,9 @@ step_versions() {
         printf '  SAN_CXX=%s\n' "$SAN_CXX"
         printf '  SAN_LEAKS=%s\n' "$SAN_LEAKS"
         printf '  SAN_TIMEOUT=%s\n' "$SAN_TIMEOUT"
+        printf '  SAN_FLAGS=%s\n' "$SAN_FLAGS"
+        printf '  COV_FLAGS=%s\n' "$COV_FLAGS"
+        printf '  TEST_TIMEOUT=%s\n' "$TEST_TIMEOUT"
         printf '  CLANG_TIDY=%s\n' "${CLANG_TIDY:-$ct}"
     } > "$log" 2>&1 || {
         set_status versions ERROR "cannot write $log"

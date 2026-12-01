@@ -1,0 +1,54 @@
+# shellcheck shell=bash disable=SC2154
+# step_test - run the CTest suite of the release build.
+#
+# ГОСТ Р МЭК 60880-2010, 8.2.3.1.3 «Отчет о тестированиях программного обеспечения», п. 8.2.3.1.3.1
+# (paraphrase: the test report presents the verification results that show whether the software works according to the project specification)
+#
+# Evidence: <out>/logs/test.log, <out>/logs/test-summary.txt,
+# <out>/tests/unit.xml
+
+step_test() {
+    fresh_evidence test "$OUT/logs/test.log" "$OUT/logs/test-summary.txt" \
+        "$OUT/tests/unit.xml" || return
+    need_tools test ctest python3 || return
+    local bd=$WORK/build/release
+    if ! build_stamp_ok release; then
+        set_status test ERROR \
+            'release build belongs to another run: run build first'
+        return
+    fi
+    mkdir -p "$OUT/logs" "$OUT/tests"
+    run_in "$bd" "$OUT/logs/test.log" ctest --test-dir "$bd" \
+        --output-on-failure --timeout "$TEST_TIMEOUT" \
+        --output-junit "$OUT/tests/unit.xml"
+    {
+        if [ -f "$OUT/tests/unit.xml" ]; then
+            python3 "$ENGINE_DIR/tools/junit_summary.py" \
+                "$OUT/tests/unit.xml" 2>&1 || true
+        else
+            echo 'no junit report'
+        fi
+    } > "$OUT/logs/test-summary.txt" || {
+        set_status test ERROR "cannot write $OUT/logs/test-summary.txt"
+        return
+    }
+    if ! junit_totals "$OUT/tests/unit.xml"; then
+        set_status test ERROR 'no junit report or unreadable'
+        return
+    fi
+    local crc
+    crc=$(tail -1 "$OUT/logs/test.log" \
+        | sed -n 's/^\[exit \([0-9][0-9]*\)\]$/\1/p')
+    if [ "$JUNIT_TESTS" -eq 0 ]; then
+        set_status test ERROR 'no tests'
+    elif [ "$((JUNIT_FAILURES + JUNIT_ERRORS))" -gt 0 ]; then
+        set_status test FAIL \
+            "test failures: $((JUNIT_FAILURES + JUNIT_ERRORS))"
+    elif [ "$JUNIT_SKIPPED" = "$JUNIT_TESTS" ]; then
+        set_status test ERROR 'tests did not run'
+    elif [ -n "$crc" ] && [ "$crc" != 0 ]; then
+        set_status test FAIL "ctest exited $crc"
+    else
+        set_status test OK
+    fi
+}

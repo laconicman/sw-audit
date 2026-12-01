@@ -1,0 +1,60 @@
+# shellcheck shell=bash disable=SC2154
+# step_build - configure and compile the tree in Release mode.
+#
+# ГОСТ Р МЭК 60880-2010, 8.2.3.1.1 «Верификация кода», п. 8.2.3.1.1.1
+# (paraphrase: code verification includes source-code analysis, which may be carried out with automated tools - this step is the compiler's own analysis of the tree)
+#
+# Evidence: <out>/logs/build-release-configure.log, <out>/logs/build-release.log,
+# <out>/logs/build-warnings.txt
+
+step_build() {
+    fresh_evidence build "$OUT/logs/build-release-configure.log" \
+        "$OUT/logs/build-release.log" "$OUT/logs/build-warnings.txt" \
+        || return
+    need_tools build cmake make gcc g++ || return
+    cmake_build release build-release-configure.log build-release.log \
+        Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON || {
+        local err
+        err=$(grep -hm1 -E 'error:' \
+            "$OUT/logs/build-release-configure.log" \
+            "$OUT/logs/build-release.log" 2>/dev/null || true)
+        err=${err#"$TREE"/}
+        set_status build ERROR "build failed${err:+: $err}"
+        return
+    }
+    {
+        build_warnings "$OUT/logs/build-release-configure.log" \
+            "$OUT/logs/build-release.log"
+    } > "$OUT/logs/build-warnings.txt" || {
+        set_status build ERROR "cannot write $OUT/logs/build-warnings.txt"
+        return
+    }
+    if [ "$(head -1 "$OUT/logs/build-warnings.txt")" != 'no warnings' ]; then
+        set_status build FINDINGS 'compiler warnings in tree'
+    else
+        set_status build OK
+    fi
+}
+
+# build_warnings <log>... - unique compiler warnings located inside the
+# tree (paths relative to the tree) followed by the count of warnings
+# outside it; 'no warnings' when the tree is clean
+build_warnings() {
+    local line path inside='' outside=0 n
+    while IFS= read -r line; do
+        path=${line%%:*}
+        case $path in
+            "$TREE"/*) inside+="${line#"$TREE"/}"$'\n' ;;
+            *) outside=$((outside + 1)) ;;
+        esac
+    done < <(grep -hE '^[^:]+:[0-9]+(:[0-9]+)?: warning:' "$@" 2>/dev/null \
+        | LC_ALL=C sort -u)
+    if [ -n "$inside" ]; then
+        printf '%s' "$inside"
+    else
+        printf 'no warnings\n'
+    fi
+    n=$(printf '%s' "$inside" | grep -c . || true)
+    printf 'warnings outside tree: %s (unique in-tree warnings: %s)\n' \
+        "$outside" "$n"
+}

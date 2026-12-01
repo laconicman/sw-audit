@@ -38,7 +38,8 @@ step_probe() {
         python3 timeout || return
     local PB=$WORK/probe
     # No stale evidence: a resumed --out must never supply an old hit.
-    rm -rf "$PB" "$OUT/logs/probe" "$OUT/logs/probe-summary.txt"
+    fresh_evidence probe "$PB" "$OUT/logs/probe" \
+        "$OUT/logs/probe-summary.txt" || return
     mkdir -p "$PB" "$OUT/logs/probe"
     local f n
 
