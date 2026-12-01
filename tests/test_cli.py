@@ -1567,6 +1567,31 @@ class CheckInstrumentedTest(unittest.TestCase):
             self.assertEqual(r.returncode, 1)
             self.assertIn("not instrumented: 1 of 1", r.stderr)
 
+    def test_less_common_cpp_suffixes_are_checked(self):
+        """.CPP and .cp are C++ translation units: instrumented ones
+        pass on their own, and a bare one is not hidden by a
+        well-instrumented neighbour."""
+        with tempfile.TemporaryDirectory() as td:
+            tree = os.path.join(td, "tree")
+            os.makedirs(tree)
+            for name in ("main.CPP", "main.cp"):
+                cc = self.write_cc(td, [
+                    self.entry(tree, os.path.join(tree, name),
+                               ["c++", "-c", name, "--coverage"]),
+                ])
+                r = self.run_tool(cc, tree, "--coverage")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("skipped: 0 non-C/C++", r.stdout)
+                cc = self.write_cc(td, [
+                    self.entry(tree, os.path.join(tree, name),
+                               ["c++", "-c", name]),
+                    self.entry(tree, os.path.join(tree, "helper.cpp"),
+                               ["c++", "-c", "helper.cpp", "--coverage"]),
+                ])
+                r = self.run_tool(cc, tree, "--coverage")
+                self.assertEqual(r.returncode, 1)
+                self.assertIn("not instrumented: 1 of 2", r.stderr)
+
 
 class CovUnexecutedTest(unittest.TestCase):
     """tools/cov_unexecuted.py: file:line for zero-count gcovr lines."""

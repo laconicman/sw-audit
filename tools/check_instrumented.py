@@ -26,7 +26,11 @@ import os
 import shlex
 import sys
 
-C_CPP_EXTS = {".c", ".cc", ".cpp", ".cxx", ".c++", ".C"}
+# Source suffixes CMake compiles as C or C++ (its C and CXX source file
+# extension lists, without the Objective-C ones). Anything else in the
+# compile database - assembly, for one - is counted as skipped.
+C_CPP_EXTS = {".c", ".C", ".c++", ".cc", ".cp", ".cpp", ".cxx", ".CPP",
+              ".ixx", ".cppm", ".ccm", ".cxxm", ".c++m"}
 
 
 def _tokens(entry):

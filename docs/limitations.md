@@ -13,3 +13,4 @@
 8. Coverage is collected for the `analyse` directories only; code compiled from elsewhere in the tree is invisible to the report, and the `cov` step has no thresholds - `OK` means the report was produced, not that coverage is sufficient.
 9. The sanitizer step runs the same CTest suite under ASan/UBSan/LSan; defects that need a different harness (fuzzers, hardware, long-running scenarios) are out of scope.
 10. `cmake_args` accepts project options only (`-D<name>[:<type>]=<value>`, no `CMAKE_` names); other cmake options are rejected, and the accepted forms grow by need as projects require them.
+11. A location path (`--tree`, `--vav`, `--out`, `--work`) that contains a control character, a tab or a newline included, is refused.
