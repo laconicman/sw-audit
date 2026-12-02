@@ -1,3 +1,5 @@
+/* Minimal CHECK macro shared by the sample's product tests - part of
+   the fabricated sample tree used to verify sw-audit. */
 #ifndef LOCKER_CHECK_H
 #define LOCKER_CHECK_H
 

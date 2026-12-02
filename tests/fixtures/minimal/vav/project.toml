@@ -1,2 +1,4 @@
+# Verification description for the minimal fixture tree used by the
+# sw-audit CLI tests.
 name = "minimal"
 analyse = ["src"]

@@ -31,7 +31,7 @@ jobs:
       - name: Engine run on the sample project
         run: |
           set +e
-          ./sw-audit all --tree sample/tree --vav sample/vav --out "$RUNNER_TEMP/sample-out" --work "$RUNNER_TEMP/sample-work"
+          ./sw-audit all --tree seeded-defects-sample/tree --vav seeded-defects-sample/vav --out "$RUNNER_TEMP/sample-out" --work "$RUNNER_TEMP/sample-work"
           rc=$?
           set -e
           test "$rc" -eq 1

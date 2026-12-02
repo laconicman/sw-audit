@@ -1,3 +1,6 @@
+/* Test that triggers deliberate defect D04 (heap out-of-bounds read)
+   under the sanitizers. Part of the fabricated sample; the defect is
+   intentional - see seeded-defects-sample/DEFECTS.md. */
 #include "defects.h"
 
 int main(void) {

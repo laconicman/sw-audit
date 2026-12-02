@@ -1,5 +1,8 @@
+// Parcel-locker compartment allocator - product code of the
+// fabricated sample tree used to verify sw-audit.
 #include "locker/alloc.hpp"
 
+#include <algorithm>
 #include <utility>
 
 namespace locker {
@@ -28,15 +31,15 @@ int CompartmentAllocator::allocate(locker_size_t size) {
 }
 
 bool CompartmentAllocator::release(int compartment_id) {
-    std::size_t i;
-
-    for (i = 0; i < compartments_.size(); i++) {
-        if (compartments_[i].id == compartment_id) {
-            compartments_[i].occupied = 0;
-            return true;
-        }
+    auto it = std::find_if(compartments_.begin(), compartments_.end(),
+        [compartment_id](const locker_compartment_t &c) {
+            return c.id == compartment_id;
+        });
+    if (it == compartments_.end()) {
+        return false;
     }
-    return false;
+    it->occupied = 0;
+    return true;
 }
 
 const locker_compartment_t &

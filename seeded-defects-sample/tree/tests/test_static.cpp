@@ -1,3 +1,7 @@
+// Calls the deliberate-defect carrier functions so static analysers
+// see the defect calls while the runs skip their bodies. Part of the
+// fabricated sample; the defects are intentional - see
+// seeded-defects-sample/DEFECTS.md.
 #include "check.h"
 #include "defects.h"
 #include "defects.hpp"

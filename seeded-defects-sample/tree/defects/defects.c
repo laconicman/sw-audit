@@ -1,3 +1,6 @@
+/* Deliberate-defect overlay (C): seeded defects D01-D10 and S01-S09.
+   Part of the fabricated sample used to verify sw-audit; the defects
+   are intentional and listed in seeded-defects-sample/DEFECTS.md. */
 #include "defects.h"
 
 #include <stdlib.h>

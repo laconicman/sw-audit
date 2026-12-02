@@ -1,3 +1,5 @@
+// Demo executable of the parcel-locker sample - product code of the
+// fabricated tree used to verify sw-audit.
 #include <cstdio>
 #include <vector>
 

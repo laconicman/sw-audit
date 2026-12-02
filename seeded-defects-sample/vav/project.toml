@@ -1,3 +1,6 @@
-name = "sample-for-verification"
+# Verification description ("vav") for the fabricated sample tree:
+# the overlay is on - defects/ is compiled and analysed. The seeded
+# defects are intentional - see seeded-defects-sample/DEFECTS.md.
+name = "seeded-defects-sample"
 analyse = ["src", "include", "defects"]
 cmake_args = ["-DLOCKER_DEFECTS=ON"]

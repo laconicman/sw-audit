@@ -1,3 +1,6 @@
+# Sample "parcel locker" tree for sw-audit verification - part of the
+# fabricated sample. The deliberate defects live in defects/ and are
+# listed in seeded-defects-sample/DEFECTS.md.
 cmake_minimum_required(VERSION 3.16)
 project(parcel-locker C CXX)
 

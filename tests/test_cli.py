@@ -156,6 +156,43 @@ def write_shim(directory, name, body):
     return path
 
 
+def write_cppcheck_shim(directory):
+    """A cppcheck shim that 'analyses' every TU of compile_commands:
+    it prints the 'Checking <file> ...' lines the step collects and
+    writes an XML report to --output-file. When $SHIM_ERROR_PATH names
+    a TU the report carries a noValidConfiguration error on it."""
+    return write_shim(directory, "cppcheck", """#!/usr/bin/env bash
+out="" proj=""
+for a in "$@"; do
+    case $a in
+        --output-file=*) out=${a#--output-file=} ;;
+        --project=*) proj=${a#--project=} ;;
+    esac
+done
+[ -n "$proj" ] || exit 0
+SHIM_OUT="$out" SHIM_PROJ="$proj" python3 - <<'PY'
+import json, os
+proj = os.environ["SHIM_PROJ"]
+out = os.environ["SHIM_OUT"]
+err = os.environ.get("SHIM_ERROR_PATH", "")
+cc = json.load(open(proj))
+with open(out, "w") as fh:
+    fh.write('<?xml version="1.0"?>\\n'
+             '<results version="2" cppcheck="2.19.0-shim">\\n')
+    for e in cc:
+        f = e.get("file")
+        if not f:
+            continue
+        print("Checking %s ..." % f)
+        if f == err:
+            fh.write('<error id="noValidConfiguration" severity="error"'
+                     ' msg="no valid configuration found">\\n'
+                     '<location file="%s" line="1"/>\\n</error>\\n' % f)
+    fh.write("</results>\\n")
+PY
+""")
+
+
 @unittest.skipUnless(bash_major() >= 4, "sw-audit needs bash >= 4")
 class CliTest(unittest.TestCase):
     def run_engine(self, *args, env=None, cwd=None):
@@ -609,8 +646,8 @@ class CliTest(unittest.TestCase):
                 fh.write(overall)
             return out
 
-        steps = ("versions", "probe", "build", "test", "cov", "san",
-                 "provenance")
+        steps = ("versions", "probe", "build", "cppcheck", "tidy",
+                 "test", "cov", "san", "symbols", "provenance")
         ok_records = {s: "OK" for s in steps}
         with tempfile.TemporaryDirectory() as td:
             # no status.txt at all
@@ -1254,35 +1291,186 @@ class CliTest(unittest.TestCase):
                     self.assertNotIn(p, status)
 
     def test_rebuild_clears_test_evidence(self):
-        """A second build wipes the test step's evidence and status:
-        unit.xml is gone and status.txt has no test line; a following
-        provenance run is unaffected."""
-        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3"]
+        """A second build wipes the evidence and status of every step
+        that consumes the release build (cppcheck, tidy, test,
+        symbols): their files are gone and status.txt keeps only the
+        build line; a following provenance run is unaffected."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3",
+                  "cppcheck", "nm", "readelf", "clang-tidy"]
         if not tools_on_path(needed):
-            self.skipTest("build/test tools not all on PATH")
+            self.skipTest("build/consumer tools not all on PATH")
+        evidence = {
+            "test": ["tests/unit.xml"],
+            "cppcheck": ["sast/cppcheck.xml",
+                         "sast/cppcheck-files.txt",
+                         "logs/cppcheck-summary.txt"],
+            "tidy": ["logs/tidy-summary.txt", "sast/tidy-files.txt"],
+            "symbols": ["logs/symbols-summary.txt",
+                        "logs/symbols"],
+        }
         with tempfile.TemporaryDirectory() as td:
             out = os.path.join(td, "out")
             work = os.path.join(td, "work")
             args = self.fixture_args(out, work)
             r = self.run_engine("build", *args)
             self.assertIn(r.returncode, (0, 1), r.stderr)
-            r = self.run_engine("test", *args)
-            self.assertEqual(r.returncode, 0, r.stderr)
-            xml = os.path.join(out, "tests", "unit.xml")
-            self.assertTrue(os.path.exists(xml))
-            r = self.run_engine("build", *args)
-            self.assertIn(r.returncode, (0, 1), r.stderr)
-            self.assertFalse(os.path.exists(xml))
+            for step in ("test", "cppcheck", "tidy", "symbols"):
+                r = self.run_engine(step, *args)
+                self.assertIn(r.returncode, (0, 1),
+                              step + r.stderr + read_status(out))
+                for rel in evidence[step]:
+                    self.assertTrue(
+                        os.path.exists(os.path.join(out, rel)),
+                        step + ": " + rel)
             lines = {}
             for ln in read_status(out).splitlines()[1:]:
                 parts = ln.split(None, 2)
                 if len(parts) >= 2:
                     lines[parts[0]] = parts[1]
-            self.assertNotIn("test", lines)
+            self.assertEqual(
+                sorted(lines), ["build", "cppcheck", "symbols", "test",
+                                "tidy"])
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            for step, rels in evidence.items():
+                for rel in rels:
+                    self.assertFalse(
+                        os.path.exists(os.path.join(out, rel)),
+                        step + ": " + rel)
+            lines = {}
+            for ln in read_status(out).splitlines()[1:]:
+                parts = ln.split(None, 2)
+                if len(parts) >= 2:
+                    lines[parts[0]] = parts[1]
+            self.assertEqual(list(lines), ["build"])
             r = self.run_engine("provenance", *args)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertTrue(
                 os.path.exists(os.path.join(out, "provenance.txt")))
+
+    def test_cppcheck_no_files_analysed_errors(self):
+        """A cppcheck that exits 0 without checking anything (shim)
+        leaves an empty file list: the step ERRORs 'no files
+        analysed' rather than passing silently."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3"]
+        if not tools_on_path(needed):
+            self.skipTest("build tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            shim = path_without(td, {"cppcheck"})
+            write_shim(shim, "cppcheck", "#!/usr/bin/env bash\nexit 0\n")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = self.fixture_args(out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            env = dict(os.environ, PATH=shim)
+            r = self.run_engine("cppcheck", *args, env=env)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("no files analysed", read_status(out))
+
+    def test_cppcheck_covers_nested_analyse_dirs(self):
+        """A source in a subdirectory of an analyse dir is analysed:
+        cppcheck reads every translation unit of the build, so
+        cppcheck-files.txt lists it."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3",
+                  "cppcheck"]
+        if not tools_on_path(needed):
+            self.skipTest("build/cppcheck tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            tree = make_tree(td, "tree", {
+                "CMakeLists.txt":
+                    "cmake_minimum_required(VERSION 3.16)\n"
+                    "project(t C)\n"
+                    "add_executable(t src/main.c src/sub/inner.c)\n",
+                "src/main.c":
+                    "int inner(void);\n"
+                    "int main(void) { return inner(); }\n",
+                "src/sub/inner.c": "int inner(void) { return 0; }\n"})
+            vav = make_vav(td, "vav")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            r = self.run_engine("cppcheck", *args)
+            self.assertIn(r.returncode, (0, 1),
+                          r.stderr + read_status(out))
+            with open(os.path.join(out, "sast", "cppcheck-files.txt"),
+                      encoding="utf-8") as fh:
+                files = fh.read().split()
+            self.assertIn("src/main.c", files)
+            self.assertIn("src/sub/inner.c", files)
+
+    def test_cppcheck_incomplete_in_scope_errors(self):
+        """The verdict comes from the tool's machine line: a
+        noValidConfiguration on an in-scope TU is an ERROR even
+        though cppcheck itself exited 0."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3"]
+        if not tools_on_path(needed):
+            self.skipTest("build tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            shim = path_without(td, {"cppcheck"})
+            write_cppcheck_shim(shim)
+            tree = make_tree(td, "tree", {
+                "CMakeLists.txt":
+                    "cmake_minimum_required(VERSION 3.16)\n"
+                    "project(t C)\n"
+                    "add_executable(t src/main.c)\n",
+                "src/main.c": "int main(void) { return 0; }\n"})
+            vav = make_vav(td, "vav")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            env = dict(os.environ, PATH=shim,
+                       SHIM_ERROR_PATH=os.path.join(
+                           tree, "src", "main.c"))
+            r = self.run_engine("cppcheck", *args, env=env)
+            self.assertEqual(r.returncode, 2,
+                             r.stderr + read_status(out))
+            self.assertIn("incomplete analysis: noValidConfiguration",
+                          read_status(out))
+
+    def test_cppcheck_incomplete_outside_scope_ok(self):
+        """The same id on a TU outside the analyse dirs is listed in
+        the summary under its own heading but does not ERROR."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3"]
+        if not tools_on_path(needed):
+            self.skipTest("build tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            shim = path_without(td, {"cppcheck"})
+            write_cppcheck_shim(shim)
+            tree = make_tree(td, "tree", {
+                "CMakeLists.txt":
+                    "cmake_minimum_required(VERSION 3.16)\n"
+                    "project(t C)\n"
+                    "add_executable(t src/main.c extra/helper.c)\n",
+                "src/main.c":
+                    "int helper(void);\n"
+                    "int main(void) { return helper(); }\n",
+                "extra/helper.c": "int helper(void) { return 0; }\n"})
+            vav = make_vav(td, "vav")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            env = dict(os.environ, PATH=shim,
+                       SHIM_ERROR_PATH=os.path.join(
+                           tree, "extra", "helper.c"))
+            r = self.run_engine("cppcheck", *args, env=env)
+            self.assertEqual(r.returncode, 0,
+                             r.stderr + read_status(out))
+            with open(os.path.join(out, "logs",
+                                   "cppcheck-summary.txt"),
+                      encoding="utf-8") as fh:
+                summary = fh.read()
+            self.assertIn(
+                "incomplete analysis outside scope: noValidConfiguration",
+                summary)
+            self.assertIn("extra/helper.c:1:0 noValidConfiguration",
+                          summary)
 
     def test_disabled_tests_error_dynamic_steps(self):
         """A project whose only test is DISABLED: test, cov and san
@@ -1810,8 +1998,8 @@ class CovSummaryTest(unittest.TestCase):
             self.assertTrue(r.stderr.strip())
 
 
-SAMPLE_TREE = os.path.join(ROOT, "sample", "tree")
-SAMPLE_VAV = os.path.join(ROOT, "sample", "vav")
+SAMPLE_TREE = os.path.join(ROOT, "seeded-defects-sample", "tree")
+SAMPLE_VAV = os.path.join(ROOT, "seeded-defects-sample", "vav")
 
 # everything 'all' on the sample needs: versions+probe tools, the
 # dynamic-step tools and the sanitizer compilers
@@ -1821,7 +2009,7 @@ SAMPLE_TOOLS = sorted(set(VERSIONS_TOOLS + PROBE_TOOLS +
 
 
 def sample_vav_text(analyse, cmake_args=None):
-    lines = ['name = "sample-for-verification"',
+    lines = ['name = "seeded-defects-sample"',
              "analyse = [%s]" % ", ".join(
                  '"%s"' % a for a in analyse)]
     if cmake_args:
@@ -1832,8 +2020,9 @@ def sample_vav_text(analyse, cmake_args=None):
 
 @unittest.skipUnless(bash_major() >= 4, "sw-audit needs bash >= 4")
 class SampleCliTest(unittest.TestCase):
-    """sw-audit all on sample/: overlay on -> exit 1 with the seeded
-    defects visible; overlay off -> exit 0; plus the failure modes."""
+    """sw-audit all on the seeded-defects sample: overlay on -> exit 1
+    with the seeded defects visible; overlay off -> cppcheck FINDINGS
+    only; plus the failure modes."""
 
     @classmethod
     def setUpClass(cls):
@@ -1873,9 +2062,38 @@ class SampleCliTest(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stderr)
         lines = self.status_lines(out)
         self.assertEqual(lines.get("build"), "FINDINGS")
+        self.assertEqual(lines.get("cppcheck"), "FINDINGS")
+        self.assertEqual(lines.get("tidy"), "FINDINGS")
         self.assertEqual(lines.get("test"), "OK")
         self.assertEqual(lines.get("cov"), "OK")
         self.assertEqual(lines.get("san"), "FAIL")
+        self.assertEqual(lines.get("symbols"), "OK")
+
+    def test_overlay_static_defects_visible(self):
+        """The seeded static defects (S01-S10, see
+        seeded-defects-sample/DEFECTS.md)
+        show up in the cppcheck and tidy summaries."""
+        _, out = self.run_sample("overlay", SAMPLE_TREE, SAMPLE_VAV)
+        with open(os.path.join(out, "logs", "cppcheck-summary.txt"),
+                  encoding="utf-8") as fh:
+            cpp = fh.read()
+        with open(os.path.join(out, "logs", "tidy-summary.txt"),
+                  encoding="utf-8") as fh:
+            tidy = fh.read()
+        for needle in ("zerodiv", "arrayIndexOutOfBounds",
+                       "doubleFree", "nullPointer", "memleak",
+                       "unusedFunction", "bufferAccessOutOfBounds",
+                       "arrayIndexOutOfBoundsCond"):
+            self.assertIn(needle, cpp, needle)
+        for needle in ("bugprone-use-after-move",
+                       "clang-analyzer-core.DivideZero",
+                       "clang-analyzer-security.ArrayBound",
+                       "clang-analyzer-core.NullDereference",
+                       "clang-analyzer-unix.Malloc",
+                       "clang-analyzer-security.insecureAPI"
+                       ".DeprecatedOrUnsafeBufferHandling",
+                       "modernize-use-nullptr"):
+            self.assertIn(needle, tidy, needle)
 
     def test_overlay_warnings_visible(self):
         _, out = self.run_sample("overlay", SAMPLE_TREE, SAMPLE_VAV)
@@ -1933,7 +2151,11 @@ class SampleCliTest(unittest.TestCase):
         _, out0 = self.run_sample("overlay", SAMPLE_TREE, SAMPLE_VAV)
         for rel in ("status.txt", "logs/build-warnings.txt",
                     "logs/test-summary.txt", "coverage/summary.txt",
-                    "logs/san-summary.txt", "logs/probe-summary.txt"):
+                    "logs/san-summary.txt", "logs/probe-summary.txt",
+                    "logs/cppcheck-summary.txt",
+                    "logs/tidy-summary.txt",
+                    "logs/symbols-summary.txt",
+                    "sast/cppcheck-files.txt", "sast/tidy-files.txt"):
             with open(os.path.join(out, rel), encoding="utf-8") as fh:
                 new = fh.read()
             with open(os.path.join(out0, rel), encoding="utf-8") as fh:
@@ -1941,6 +2163,9 @@ class SampleCliTest(unittest.TestCase):
             self.assertEqual(new, old, rel)
 
     def test_overlay_off_clean(self):
+        """Overlay off: cppcheck reads every translation unit of the
+        build, so the library API's callers in tests/ and app/ are
+        seen and the tree is finding-free - every step OK, exit 0."""
         vav = os.path.join(self.td.name, "vav-off")
         os.makedirs(vav)
         write_file(os.path.join(vav, "project.toml"),
@@ -1991,6 +2216,219 @@ class SampleCliTest(unittest.TestCase):
         self.assertEqual(lines.get("cov"), "FAIL")
         for verdict in lines.values():
             self.assertNotEqual(verdict, "ERROR")
+
+
+class CompileTusTest(unittest.TestCase):
+    """tools/compile_tus.py: the C/C++ translation units of a tree
+    from compile_commands.json, tree-relative, sorted, deduplicated."""
+
+    TOOL = os.path.join(ROOT, "tools", "compile_tus.py")
+
+    def run_tool(self, cc, tree, *prefixes):
+        return subprocess.run(
+            ["python3", self.TOOL, cc, tree, *prefixes],
+            capture_output=True, text=True, timeout=30)
+
+    def write_cc(self, td, entries):
+        path = os.path.join(td, "compile_commands.json")
+        write_file(path, json.dumps(entries))
+        return path
+
+    def entry(self, directory, src, args):
+        return {"directory": directory, "file": src,
+                "arguments": args}
+
+    def test_lists_only_tree_cpp_sources(self):
+        with tempfile.TemporaryDirectory() as td:
+            tree = os.path.join(td, "tree")
+            os.makedirs(os.path.join(tree, "src", "sub"))
+            cc = self.write_cc(td, [
+                self.entry(tree, os.path.join(tree, "src", "b.cpp"),
+                           ["c++", "-c", "b.cpp"]),
+                self.entry(tree, os.path.join(tree, "src", "a.c"),
+                           ["cc", "-c", "a.c"]),
+                self.entry(tree, os.path.join(tree, "src", "sub",
+                                              "deep.c"),
+                           ["cc", "-c", "deep.c"]),
+                # non-C/C++ and outside-tree entries are skipped
+                self.entry(tree, os.path.join(tree, "src", "tramp.S"),
+                           ["cc", "-c", "tramp.S"]),
+                self.entry("/usr", "/usr/x/lib.c", ["cc", "-c", "lib.c"]),
+            ])
+            r = self.run_tool(cc, tree)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(
+                r.stdout.split(),
+                ["src/a.c", "src/b.cpp", "src/sub/deep.c"])
+
+    def test_dir_prefixes_filter(self):
+        with tempfile.TemporaryDirectory() as td:
+            tree = os.path.join(td, "tree")
+            os.makedirs(os.path.join(tree, "src"))
+            os.makedirs(os.path.join(tree, "other"))
+            cc = self.write_cc(td, [
+                self.entry(tree, os.path.join(tree, "src", "a.c"),
+                           ["cc", "-c", "a.c"]),
+                self.entry(tree, os.path.join(tree, "other", "b.c"),
+                           ["cc", "-c", "b.c"]),
+            ])
+            r = self.run_tool(cc, tree, "src")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.split(), ["src/a.c"])
+
+    def test_unreadable_is_exit_1(self):
+        with tempfile.TemporaryDirectory() as td:
+            tree = os.path.join(td, "tree")
+            os.makedirs(tree)
+            r = self.run_tool(os.path.join(td, "none.json"), tree)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("cannot read none.json", r.stderr)
+            self.assertNotIn(td, r.stderr)
+
+
+class CppcheckSummaryTest(unittest.TestCase):
+    """tools/cppcheck_summary.py: scope split, per-id grouping and the
+    incomplete-analysis ids the step turns into an ERROR."""
+
+    TOOL = os.path.join(ROOT, "tools", "cppcheck_summary.py")
+
+    XML = """<?xml version="1.0"?>
+<results version="2" cppcheck="2.19.0">
+<error id="zerodiv" severity="error" msg="division by zero">
+<location file="{tree}/src/a.c" line="5"/>
+</error>
+<error id="syntaxError" severity="error" msg="syntax error">
+<location file="{tree}/src/bad.c" line="3"/>
+</error>
+<error id="noValidConfiguration" severity="error" msg="no config">
+<location file="{tree}/src/bad.c" line="1"/>
+</error>
+<error id="unusedFunction" severity="style" msg="unused">
+<location file="{tree}/src/ok.c" line="9"/>
+</error>
+<error id="nullPointer" severity="error" msg="null deref">
+<location file="/elsewhere/x.c" line="4"/>
+</error>
+<error id="checkersReport" severity="information"
+ msg="Active checkers: 5/975"/>
+</results>
+"""
+
+    def run_tool(self, xml, tree, files, *prefixes, verdict=False):
+        args = ["python3", self.TOOL]
+        if verdict:
+            args.append("--verdict")
+        args += [xml, tree, files, *prefixes]
+        return subprocess.run(args, capture_output=True, text=True,
+                              timeout=30)
+
+    def test_scope_split_and_incomplete_ids(self):
+        with tempfile.TemporaryDirectory() as td:
+            tree = os.path.join(td, "tree")
+            os.makedirs(tree)
+            scope = os.path.join(tree, "src")
+            xml = os.path.join(td, "r.xml")
+            write_file(xml, self.XML.format(tree=tree))
+            files = os.path.join(td, "files.txt")
+            write_file(files, "src/a.c\nsrc/bad.c\n")
+            r = self.run_tool(xml, tree, files, scope + "/")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            out = r.stdout
+            self.assertIn("files analysed: 2", out)
+            self.assertIn("findings in scope: 2, outside scope: 1",
+                          out)
+            # the in-scope analysis gaps the step turns into ERROR
+            self.assertIn(
+                "incomplete analysis: noValidConfiguration syntaxError",
+                out)
+            self.assertIn("incomplete analysis outside scope: none",
+                          out)
+            self.assertIn("zerodiv (error): 1", out)
+            self.assertIn("src/bad.c:3:0 syntaxError", out)
+            self.assertIn("src/ok.c:9:0 style unusedFunction", out)
+            # --verdict: findings count + comma-separated in-scope
+            # incomplete ids, sorted
+            r = self.run_tool(xml, tree, files, scope + "/",
+                              verdict=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(
+                r.stdout.strip(),
+                "2 noValidConfiguration,syntaxError")
+
+    def test_incomplete_outside_scope_listed_not_error(self):
+        """An incomplete-analysis id on a file outside the analyse
+        scope is listed under its own heading and stays out of the
+        --verdict error input."""
+        with tempfile.TemporaryDirectory() as td:
+            tree = os.path.join(td, "tree")
+            os.makedirs(tree)
+            xml = os.path.join(td, "r.xml")
+            write_file(xml, """<?xml version="1.0"?>
+<results version="2" cppcheck="2.19.0">
+<error id="syntaxError" severity="error" msg="syntax error">
+<location file="%s/tests/x.c" line="7"/>
+</error>
+<error id="zerodiv" severity="error" msg="division by zero">
+<location file="%s/src/a.c" line="2"/>
+</error>
+</results>
+""" % (tree, tree))
+            files = os.path.join(td, "files.txt")
+            write_file(files, "src/a.c\ntests/x.c\n")
+            scope = os.path.join(tree, "src") + "/"
+            r = self.run_tool(xml, tree, files, scope)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("incomplete analysis: none", r.stdout)
+            self.assertIn(
+                "incomplete analysis outside scope: syntaxError",
+                r.stdout)
+            self.assertIn("tests/x.c:7:0 syntaxError", r.stdout)
+            # analysis gaps are not findings: only the zerodiv counts
+            self.assertIn("findings in scope: 1, outside scope: 0",
+                          r.stdout)
+            r = self.run_tool(xml, tree, files, scope, verdict=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.strip(), "1 -")
+
+    def test_no_gaps_says_none(self):
+        with tempfile.TemporaryDirectory() as td:
+            tree = os.path.join(td, "tree")
+            os.makedirs(tree)
+            xml = os.path.join(td, "r.xml")
+            write_file(xml, """<?xml version="1.0"?>
+<results version="2" cppcheck="2.19.0">
+<error id="zerodiv" severity="error" msg="division by zero">
+<location file="%s/src/a.c" line="2"/>
+</error>
+</results>
+""" % tree)
+            files = os.path.join(td, "files.txt")
+            write_file(files, "src/a.c\n")
+            r = self.run_tool(xml, tree, files,
+                              os.path.join(tree, "src") + "/")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("incomplete analysis: none", r.stdout)
+            self.assertIn("incomplete analysis outside scope: none",
+                          r.stdout)
+            self.assertIn("findings in scope: 1, outside scope: 0",
+                          r.stdout)
+            r = self.run_tool(xml, tree, files,
+                              os.path.join(tree, "src") + "/",
+                              verdict=True)
+            self.assertEqual(r.stdout.strip(), "1 -")
+
+    def test_unreadable_xml_exit_1(self):
+        with tempfile.TemporaryDirectory() as td:
+            tree = os.path.join(td, "tree")
+            os.makedirs(tree)
+            xml = os.path.join(td, "r.xml")
+            write_file(xml, "not xml at all")
+            files = os.path.join(td, "files.txt")
+            write_file(files, "src/a.c\n")
+            r = self.run_tool(xml, tree, files,
+                              os.path.join(tree, "src") + "/")
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("cannot read r.xml", r.stderr)
 
 
 @unittest.skipUnless(bash_major() >= 4, "sw-audit needs bash >= 4")

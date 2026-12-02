@@ -1,3 +1,6 @@
+/* Test that triggers deliberate defect D07 (shift exponent >= width)
+   under UBSan. Part of the fabricated sample; the defect is
+   intentional - see seeded-defects-sample/DEFECTS.md. */
 #include "defects.h"
 
 int main(void) {

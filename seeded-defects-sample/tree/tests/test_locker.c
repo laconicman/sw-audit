@@ -1,3 +1,5 @@
+/* Product test of the locker C API - part of the fabricated sample
+   tree used to verify sw-audit. */
 #include "check.h"
 #include "locker/locker.h"
 
@@ -39,9 +41,9 @@ int main(void) {
     idx = locker_find_free(comps, 4, LOCKER_SIZE_L);
     CHECK(idx == -1);
 
-    CHECK(locker_set_occupied(comps, 4, 2, 1) == 0);
+    CHECK(locker_set_occupied(comps, 4, 1, 2) == 0);
     CHECK(comps[1].occupied == 1);
-    CHECK(locker_set_occupied(comps, 4, 99, 1) != 0);
+    CHECK(locker_set_occupied(comps, 4, 1, 99) != 0);
     idx = locker_find_free(comps, 4, LOCKER_SIZE_M);
     CHECK(idx == 3);
 

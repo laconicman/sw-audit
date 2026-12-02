@@ -1,0 +1,4 @@
+# The sample tree's own clang-tidy configuration, used by the tidy
+# step's project run. Part of the fabricated sample for sw-audit
+# verification.
+Checks: '-*,modernize-use-nullptr,readability-braces-around-statements'

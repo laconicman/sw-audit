@@ -8,9 +8,9 @@ A verification engine for C and C++ source trees. It is given a tree under verif
 sw-audit all --tree DIR --vav DIR --out DIR [--work DIR]
 ```
 
-`all` runs every step in order - `versions`, `probe`, `build`, `test`, `cov`, `san`, `provenance` - then reports the overall verdict. A single step can also be run on its own (`sw-audit versions ...`, `sw-audit probe ...`, ...); it continues an existing `--out` so evidence of one run can be built up step by step. `all` requires `--out` to be absent or empty - evidence of two runs is never mixed.
+`all` runs every step in order - `versions`, `probe`, `build`, `cppcheck`, `tidy`, `test`, `cov`, `san`, `symbols`, `provenance` - then reports the overall verdict. A single step can also be run on its own (`sw-audit versions ...`, `sw-audit probe ...`, ...); it continues an existing `--out` so evidence of one run can be built up step by step. `all` requires `--out` to be absent or empty - evidence of two runs is never mixed.
 
-The dynamic steps expect a CMake/CTest project: `build` configures and compiles the tree in Release, `test` runs its CTest suite, `cov` repeats the build with coverage flags and collects a gcovr report for the `analyse` directories, `san` repeats it under the sanitizers. Each step removes its own build directory under `<work>/build/` first.
+The dynamic steps expect a CMake/CTest project: `build` configures and compiles the tree in Release, `test` runs its CTest suite, `cov` repeats the build with coverage flags and collects a gcovr report for the `analyse` directories, `san` repeats it under the sanitizers. The static steps read the release build's `compile_commands.json`: `cppcheck` analyses every translation unit of the build - whole-program checks need the callers - and reports the findings located in the `analyse` directories, `tidy` runs clang-tidy over the tree's translation units - with the tree's own `.clang-tidy` when it has one, plus an audit run over the `analyse` directories with the engine's check set - and `symbols` lists the defined code symbols and hardening facts of every ELF executable the build produced. `cppcheck`, `tidy`, `test` and `symbols` all verify that the release build belongs to the current run before reading it, and `build` invalidates their evidence and verdicts. Each step removes its own build directory under `<work>/build/` first.
 
 ## The five paths
 
@@ -19,7 +19,7 @@ The engine never derives one location from another:
 - **engine** - the directory of the `sw-audit` script. Read-only; the engine never writes there and does not `cd` there.
 - **`--tree`** - the code under verification. Must exist; never written.
 - **`--vav`** - the description folder holding `project.toml`, which must be a regular file (a symlink is rejected). Must exist; never written.
-- **`--out`** - evidence of this run: `status.txt`, `run-id`, `inputs`, `provenance.txt`, `logs/`. Created if absent.
+- **`--out`** - evidence of this run: `status.txt`, `run-id`, `inputs`, `provenance.txt`, `logs/`, `sast/` (static-analysis reports), `coverage/`, `tests/`. Created if absent.
 - **`--work`** - build products and caches. Default `$PWD/sw-audit-work`; created if absent. `<work>/tools/bin` is prepended to `PATH`, so user-installed tools land there.
 
 `--out` and `--work` must be disjoint from `--tree`, `--vav` and the engine directory and from each other, in both directions - neither may equal, contain or lie inside the other (`--tree` and `--vav` are unconstrained relative to each other). All paths are resolved to absolute form before use.
@@ -58,9 +58,12 @@ lib/common.sh            shared helpers: logging, status, run id, digests
 steps/versions.sh        record the toolchain and environment
 steps/probe.sh           detector self-check: eight probes, expected hits
 steps/build.sh           Release configure+build, in-tree warning list
+steps/cppcheck.sh        cppcheck over every translation unit of the build
+steps/tidy.sh            clang-tidy project + audit runs
 steps/test.sh            CTest run of the release build, JUnit summary
 steps/cov.sh             coverage build, gcovr report and summary
 steps/san.sh             sanitizer build and test run, report summary
+steps/symbols.sh         ELF executables: code symbols, hardening facts
 steps/provenance.sh      run id, engine and tree/vav identities
 config/tools.sh          tool arguments and environment knobs
 probe/p_*.c, p_move.cpp  the eight probes
@@ -68,7 +71,12 @@ tools/project_config.py  project.toml loader (Python >= 3.11, stdlib only)
 tools/junit_summary.py   JUnit totals and per-test verdicts
 tools/cov_summary.py     gcovr JSON -> coverage summary
 tools/cov_unexecuted.py  zero-count lines of a gcovr JSON report
-sample/                  parcel-locker sample project with a defect overlay
+tools/check_instrumented.py  compile_commands marker-flag check
+tools/compile_tus.py     C/C++ translation units of a tree
+                         (shared definition for the tools)
+tools/cppcheck_summary.py  cppcheck XML -> scoped findings summary
+tools/hardening.sh       ELF hardening facts via readelf
+seeded-defects-sample/  parcel-locker sample project with a defect overlay
 setup/install-tools.sh   optional tool installer (not called by the engine)
 norms/gost-r-iec-60880-2010.tsv   clause table for norm citations
 tests/                   unittest suite and the minimal fixture
@@ -87,13 +95,14 @@ cmake_args = ["-DFOO=ON"]            # optional: extra cmake arguments, literal 
 
 `analyse` entries are plain relative directory paths (no absolute paths, no `.`/`..` components); each must exist inside `--tree`. `cmake_args` entries are project options only, `-D<name>[:<type>]=<value>` with `type` one of `BOOL`, `STRING`, `PATH`, `FILEPATH`, `INTERNAL`; names starting with `CMAKE_` are rejected as the engine's namespace (it owns build type, compilers and flags). Other cmake options (`-C`, `-P`, `-G`, `-U`, `--toolchain`) are rejected. Values are passed to every cmake configure verbatim - no expansion of any kind. The allow-list of option forms grows by need.
 
-## The sample project
+## The seeded-defects sample
 
-`sample/` holds a small fabricated C/C++ project - a parcel-locker controller - plus `sample/vav/project.toml` which enables a defect overlay (`-DLOCKER_DEFECTS=ON`). `sample/DEFECTS.md` lists every seeded defect, where it is and which step should report it:
+`seeded-defects-sample/` holds a small fabricated C/C++ project - a parcel-locker controller - plus `seeded-defects-sample/vav/project.toml` which enables a defect overlay (`-DLOCKER_DEFECTS=ON`). `seeded-defects-sample/DEFECTS.md` lists every seeded defect, where it is and which step should report it:
 
 ```sh
-sw-audit all --tree sample/tree --vav sample/vav --out OUT --work WORK
-# exits 1: build FINDINGS (compiler warnings), san FAIL (sanitizer reports)
+sw-audit all --tree seeded-defects-sample/tree --vav seeded-defects-sample/vav --out OUT --work WORK
+# exits 1: build FINDINGS (compiler warnings), cppcheck/tidy FINDINGS
+# (static defects), san FAIL (sanitizer reports)
 ```
 
-With the overlay off (`analyse = ["src", "include"]`, no `cmake_args`) the same tree is clean and `all` exits 0.
+With the overlay off (`analyse = ["src", "include"]`, no `cmake_args`) every step is OK and `all` exits 0: cppcheck reads every translation unit of the build, so the library API's callers in `tests/` and `app/` are seen and nothing is reported unused.

@@ -1,3 +1,5 @@
+// Public C++ allocator API of the parcel-locker library - product
+// code of the fabricated sample tree used to verify sw-audit.
 #ifndef LOCKER_ALLOC_HPP
 #define LOCKER_ALLOC_HPP
 

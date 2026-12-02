@@ -1,3 +1,5 @@
+// Product test of the C++ compartment allocator - part of the
+// fabricated sample tree used to verify sw-audit.
 #include "check.h"
 #include "locker/alloc.hpp"
 

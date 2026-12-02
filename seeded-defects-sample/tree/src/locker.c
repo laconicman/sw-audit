@@ -1,22 +1,53 @@
+/* Parcel-locker compartment logic - product code of the fabricated
+   sample tree used to verify sw-audit. */
 #include "locker/locker.h"
 
 #include <ctype.h>
-#include <stdio.h>
+#include <limits.h>
+#include <stdlib.h>
 #include <string.h>
 
+/* strtol-based "%d" for the spec parser: skips leading whitespace,
+   fails when no digits follow, range-checked to int. */
+static int next_int(const char **cur, int *out) {
+    char *end = NULL;
+    long v = strtol(*cur, &end, 10);
+    if (end == *cur || v < INT_MIN || v > INT_MAX) {
+        return -1;
+    }
+    *out = (int)v;
+    *cur = end;
+    return 0;
+}
+
 int locker_parse_spec(const char *spec, locker_compartment_t *out) {
-    int id, rows, cols, used = 0;
+    int id = 0, rows = 0, cols = 0;
     char size_ch = 0;
     locker_size_t size;
+    const char *cur;
 
     if (spec == NULL || out == NULL) {
         return -1;
     }
-    if (sscanf(spec, "%d:%c:%d:%d%n", &id, &size_ch, &rows, &cols,
-               &used) != 4) {
+    cur = spec;
+    if (next_int(&cur, &id) != 0 || *cur != ':') {
         return -1;
     }
-    if (spec[used] != '\0') {
+    cur++;
+    /* the size letter is exactly one char, like sscanf's %c */
+    if (*cur == '\0') {
+        return -1;
+    }
+    size_ch = *cur++;
+    if (*cur != ':') {
+        return -1;
+    }
+    cur++;
+    if (next_int(&cur, &rows) != 0 || *cur != ':') {
+        return -1;
+    }
+    cur++;
+    if (next_int(&cur, &cols) != 0 || *cur != '\0') {
         return -1;
     }
     switch (size_ch) {
@@ -84,8 +115,8 @@ int locker_find_free(const locker_compartment_t *comps, int n,
     return best;
 }
 
-int locker_set_occupied(locker_compartment_t *comps, int n, int id,
-                        int occupied) {
+int locker_set_occupied(locker_compartment_t *comps, int n,
+                        bool occupied, int id) {
     int i;
 
     if (comps == NULL || n <= 0) {
@@ -102,6 +133,8 @@ int locker_set_occupied(locker_compartment_t *comps, int n, int id,
 
 int locker_register_pickup(locker_pickup_t *p, const char *code,
                            int compartment_id, locker_size_t size) {
+    size_t i, len;
+
     if (p == NULL || locker_validate_code(code) != 0) {
         return -1;
     }
@@ -109,7 +142,13 @@ int locker_register_pickup(locker_pickup_t *p, const char *code,
         || size < 0 || size >= LOCKER_SIZE_CLASSES) {
         return -1;
     }
-    snprintf(p->code, sizeof(p->code), "%s", code);
+    len = strlen(code);
+    if (len >= sizeof(p->code)) {
+        return -1;
+    }
+    for (i = 0; i <= len; i++) {
+        p->code[i] = code[i];
+    }
     p->compartment_id = compartment_id;
     p->size = size;
     return 0;

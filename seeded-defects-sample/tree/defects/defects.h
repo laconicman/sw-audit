@@ -1,3 +1,5 @@
+/* Declarations of the C deliberate-defect overlay - part of the
+   fabricated sample used to verify sw-audit; see seeded-defects-sample/DEFECTS.md. */
 #ifndef LOCKER_DEFECTS_H
 #define LOCKER_DEFECTS_H
 

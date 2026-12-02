@@ -1,5 +1,9 @@
+/* Public C API of the parcel-locker library - product code of the
+   fabricated sample tree used to verify sw-audit. */
 #ifndef LOCKER_LOCKER_H
 #define LOCKER_LOCKER_H
+
+#include <stdbool.h>
 
 #define LOCKER_MAX_ID 999
 #define LOCKER_CODE_LEN 8
@@ -40,8 +44,8 @@ int locker_find_free(const locker_compartment_t *comps, int n,
                      locker_size_t size);
 
 /* Set the occupied flag of the compartment with the given id. */
-int locker_set_occupied(locker_compartment_t *comps, int n, int id,
-                        int occupied);
+int locker_set_occupied(locker_compartment_t *comps, int n,
+                        bool occupied, int id);
 
 /* Fill a pickup record; returns 0 on success, -1 on bad input. */
 int locker_register_pickup(locker_pickup_t *p, const char *code,
