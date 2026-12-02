@@ -79,10 +79,13 @@ step_tidy() {
             re="${re:+$re|}$esc.*"
         done
         # JSON is valid YAML: json.dumps quotes the values safely for
-        # paths with apostrophes or other YAML-special characters
+        # paths with apostrophes or other YAML-special characters; the
+        # text stays UTF-8 (no \u escapes, which older clang-tidy
+        # decodes wrongly outside the basic plane)
         cfg=$(python3 -c 'import json, sys
 print(json.dumps({"Checks": sys.argv[1],
-                  "HeaderFilterRegex": sys.argv[2]}))' \
+                  "HeaderFilterRegex": sys.argv[2]},
+                 ensure_ascii=False))' \
             "$TIDY_AUDIT_CHECKS" "$re") || {
             set_status tidy ERROR 'cannot build clang-tidy config'
             return
@@ -100,9 +103,10 @@ print(json.dumps({"Checks": sys.argv[1],
         return
     }
     # Verdict: a clang-diagnostic-error means the analyser did not see
-    # the code. A non-zero exit is a tool failure unless located
-    # checker diagnostics explain it - WarningsAsErrors promotes
-    # warnings to errors and clang-tidy then exits non-zero.
+    # the code. A non-zero exit is a tool failure unless clang-tidy
+    # itself says why: with WarningsAsErrors it finishes the analysis,
+    # marks the promoted diagnostics and reports how many warnings were
+    # treated as errors. An ordinary warning does not explain an exit.
     local lg crc
     for lg in "$OUT/logs/tidy-project.log" "$OUT/logs/tidy-audit.log"; do
         [ -f "$lg" ] || continue
@@ -114,7 +118,7 @@ print(json.dumps({"Checks": sys.argv[1],
         crc=$(tail -1 "$lg" \
             | sed -n 's/^\[exit \([0-9][0-9]*\)\]$/\1/p')
         if [ -n "$crc" ] && [ "$crc" != 0 ] \
-            && [ -z "$(tidy_located_diags "$lg")" ]; then
+            && ! tidy_promoted_only "$lg"; then
             set_status tidy ERROR \
                 "clang-tidy exited $crc: $(basename "$lg")"
             return
@@ -136,6 +140,23 @@ print(json.dumps({"Checks": sys.argv[1],
     else
         set_status tidy OK
     fi
+}
+
+# tidy_promoted_only <log> - 0 when a non-zero clang-tidy exit is the
+# one a completed run gives for promoted warnings: located diagnostics
+# tagged -warnings-as-errors and the closing "treated as error" count.
+tidy_promoted_only() {
+    local body
+    body=$(log_body "$1")
+    case $body in
+        *'-warnings-as-errors]'*) ;;
+        *) return 1 ;;
+    esac
+    case $body in
+        *'warnings treated as errors'* | *'warning treated as error'*)
+            return 0 ;;
+    esac
+    return 1
 }
 
 # tidy_diag_lines <log> - every diagnostic line of a tidy run log

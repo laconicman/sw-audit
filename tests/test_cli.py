@@ -1632,6 +1632,37 @@ class CliTest(unittest.TestCase):
                       encoding="utf-8") as fh:
                 self.assertIn("modernize-use-nullptr", fh.read())
 
+    def test_tidy_failure_with_plain_warning_is_error(self):
+        """A clang-tidy that prints an ordinary located warning and
+        then fails has not finished the analysis: ERROR, not FINDINGS."""
+        needed = ["cmake", "make", "gcc", "g++", "python3"]
+        if not tools_on_path(needed):
+            self.skipTest("build tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            tree = make_tree(td, "tree", {
+                "CMakeLists.txt":
+                    "cmake_minimum_required(VERSION 3.16)\n"
+                    "project(t CXX)\n"
+                    "add_executable(t src/main.cpp)\n",
+                "src/main.cpp": "int main() { return 0; }\n"})
+            vav = make_vav(td, "vav")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            r = self.run_engine("build", *args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            shim = os.path.join(td, "shim")
+            os.makedirs(shim)
+            fake = write_shim(shim, "fake-tidy", (
+                "#!/bin/sh\n"
+                "echo \"%s/src/main.cpp:1:5: warning: something"
+                " [modernize-use-nullptr]\"\n"
+                "exit 2\n") % tree)
+            env = dict(os.environ, CLANG_TIDY=fake)
+            r = self.run_engine("tidy", *args, env=env)
+            self.assertEqual(r.returncode, 2, r.stderr + read_status(out))
+            self.assertIn("clang-tidy exited 2", read_status(out))
+
     def test_tidy_config_path_with_apostrophe(self):
         """The audit --config is JSON-serialised: a tree path and an
         analyse dir containing apostrophes still give tidy OK with the
