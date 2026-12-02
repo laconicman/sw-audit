@@ -1,0 +1,221 @@
+"""Shared helpers for the sw-audit CLI tests: path constants,
+filesystem and subprocess helpers, and the EngineTestCase base.
+Not a test module - unittest discovery ignores it.
+"""
+
+import hashlib
+import os
+import shutil
+import subprocess
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+ENGINE = os.path.join(ROOT, "sw-audit")
+INSTALL_TOOLS = os.path.join(ROOT, "setup", "install-tools.sh")
+FIXTURE_TREE = os.path.join(HERE, "fixtures", "minimal", "tree")
+FIXTURE_VAV = os.path.join(HERE, "fixtures", "minimal", "vav")
+
+
+def bash_major():
+    try:
+        out = subprocess.run(["bash", "-c", "echo ${BASH_VERSINFO[0]}"],
+                             capture_output=True, text=True, timeout=10)
+        return int(out.stdout.strip() or 0)
+    except Exception:
+        return 0
+
+
+TIDY_CANDIDATES = ["clang-tidy"] + [f"clang-tidy-{v}" for v in
+                                   range(21, 13, -1)]
+
+# Tool sets the steps need; clang-tidy accepts any versioned candidate.
+VERSIONS_TOOLS = ["gcc", "g++", "gcov", "cmake", "ctest", "make",
+                  "python3", "nm", "readelf", "cppcheck", "gcovr",
+                  "clang-tidy"]
+PROBE_TOOLS = ["gcc", "cppcheck", "gcovr", "gcov", "python3", "timeout",
+               "clang-tidy"]
+
+
+def tools_on_path(names):
+    """True when every name is found on PATH; 'clang-tidy' accepts any
+    versioned candidate like the engine does."""
+    for name in names:
+        if name == "clang-tidy":
+            if not any(shutil.which(c) for c in TIDY_CANDIDATES):
+                return False
+        elif not shutil.which(name):
+            return False
+    return True
+
+
+def san_compilers_on_path():
+    defaults = {"SAN_CC": "gcc", "SAN_CXX": "g++"}
+    return all(shutil.which(os.environ.get(var, defaults[var]))
+               for var in defaults)
+
+
+def snapshot(root):
+    """relpath -> sha256 for every regular file under root."""
+    files = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d != ".git"]
+        for fn in filenames:
+            path = os.path.join(dirpath, fn)
+            rel = os.path.relpath(path, root)
+            with open(path, "rb") as fh:
+                files[rel] = hashlib.sha256(fh.read()).hexdigest()
+    return files
+
+
+def write_file(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
+def make_tree(td, sub="tree", files=None):
+    """A minimal digested tree under td; returns its path. Always has
+    a src/ dir so the default analyse = ["src"] exists."""
+    tree = os.path.join(td, sub)
+    os.makedirs(tree, exist_ok=True)
+    os.makedirs(os.path.join(tree, "src"), exist_ok=True)
+    for name, text in (files or {
+            "hello.c": "int main(void) { return 0; }\n"}).items():
+        write_file(os.path.join(tree, name), text)
+    return tree
+
+
+def make_vav(td, sub="vav", project="minimal"):
+    """A minimal vav dir (project.toml only); returns its path."""
+    vav = os.path.join(td, sub)
+    os.makedirs(vav, exist_ok=True)
+    write_file(os.path.join(vav, "project.toml"),
+               'name = "%s"\nanalyse = ["src"]\n' % project)
+    return vav
+
+
+def io_args(tree, vav, out, work):
+    return ("--tree", tree, "--vav", vav,
+            "--out", out, "--work", work)
+
+
+def read_status(out):
+    with open(os.path.join(out, "status.txt"), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def read_provenance(out):
+    with open(os.path.join(out, "provenance.txt"), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def prov_digests(out):
+    """{'tree': hex, 'vav': hex} from provenance.txt."""
+    digests = {}
+    for ln in read_provenance(out).splitlines():
+        parts = ln.split()
+        if len(parts) == 3 and parts[1] == "sha256":
+            digests[parts[0]] = parts[2]
+    return digests
+
+
+def path_without(td, exclude):
+    """A shim dir holding symlinks to every PATH entry except the
+    excluded names; returns the dir to place alone on PATH."""
+    shim = os.path.join(td, "shim")
+    os.makedirs(shim, exist_ok=True)
+    seen = set()
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        if not os.path.isdir(d):
+            continue
+        for name in sorted(os.listdir(d)):
+            if name in exclude or name in seen:
+                continue
+            src = os.path.join(d, name)
+            if os.path.isdir(src):
+                continue
+            dst = os.path.join(shim, name)
+            if os.path.lexists(dst):
+                continue
+            os.symlink(src, dst)
+            seen.add(name)
+    return shim
+
+
+def write_shim(directory, name, body):
+    path = os.path.join(directory, name)
+    write_file(path, body)
+    os.chmod(path, 0o755)
+    return path
+
+
+def write_cppcheck_shim(directory):
+    """A cppcheck shim that 'analyses' every TU of compile_commands:
+    it prints the 'Checking <file> ...' lines the step collects and
+    writes an XML report to --output-file. When $SHIM_ERROR_PATH names
+    a TU the report carries a noValidConfiguration error on it."""
+    return write_shim(directory, "cppcheck", """#!/usr/bin/env bash
+out="" proj=""
+for a in "$@"; do
+    case $a in
+        --output-file=*) out=${a#--output-file=} ;;
+        --project=*) proj=${a#--project=} ;;
+    esac
+done
+[ -n "$proj" ] || exit 0
+SHIM_OUT="$out" SHIM_PROJ="$proj" python3 - <<'PY'
+import json, os
+proj = os.environ["SHIM_PROJ"]
+out = os.environ["SHIM_OUT"]
+err = os.environ.get("SHIM_ERROR_PATH", "")
+cc = json.load(open(proj))
+with open(out, "w") as fh:
+    fh.write('<?xml version="1.0"?>\\n'
+             '<results version="2" cppcheck="2.19.0-shim">\\n')
+    for e in cc:
+        f = e.get("file")
+        if not f:
+            continue
+        print("Checking %s ..." % f)
+        if f == err:
+            fh.write('<error id="noValidConfiguration" severity="error"'
+                     ' msg="no valid configuration found">\\n'
+                     '<location file="%s" line="1"/>\\n</error>\\n' % f)
+    fh.write("</results>\\n")
+PY
+""")
+
+
+
+SAMPLE_TREE = os.path.join(ROOT, "seeded-defects-sample", "tree")
+SAMPLE_VAV = os.path.join(ROOT, "seeded-defects-sample", "vav")
+
+# everything 'all' on the sample needs: versions+probe tools, the
+# dynamic-step tools and the sanitizer compilers
+SAMPLE_TOOLS = sorted(set(VERSIONS_TOOLS + PROBE_TOOLS +
+                          ["ctest", "cmake", "make", "gcc", "g++",
+                           "gcov", "gcovr", "python3"]))
+
+
+def sample_vav_text(analyse, cmake_args=None):
+    lines = ['name = "seeded-defects-sample"',
+             "analyse = [%s]" % ", ".join(
+                 '"%s"' % a for a in analyse)]
+    if cmake_args:
+        lines.append("cmake_args = [%s]" % ", ".join(
+            '"%s"' % a for a in cmake_args))
+    return "\n".join(lines) + "\n"
+
+
+class EngineTestCase(unittest.TestCase):
+    """Base for the CLI tests: engine invocation and the
+    fixture arguments every step test shares."""
+
+    def run_engine(self, *args, env=None, cwd=None, engine=None):
+        return subprocess.run([engine or ENGINE, *args], env=env,
+                              cwd=cwd, capture_output=True, text=True,
+                              timeout=300)
+
+    def fixture_args(self, out, work):
+        return io_args(FIXTURE_TREE, FIXTURE_VAV, out, work)

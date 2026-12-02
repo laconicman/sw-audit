@@ -1,0 +1,344 @@
+"""cppcheck, tidy and symbols step CLI tests."""
+
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from helpers import (
+    EngineTestCase, FIXTURE_TREE, bash_major, io_args, make_tree,
+    make_vav, path_without, read_status, tools_on_path,
+    write_cppcheck_shim, write_file, write_shim)
+
+
+@unittest.skipUnless(bash_major() >= 4,
+    "sw-audit needs bash >= 4")
+class StaticStepsTest(EngineTestCase):
+    """cppcheck, tidy and symbols steps."""
+    def test_cppcheck_no_files_analysed_errors(self):
+        """A cppcheck that exits 0 without checking anything (shim)
+        leaves an empty file list: the step ERRORs 'no files
+        analysed' rather than passing silently."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3"]
+        if not tools_on_path(needed):
+            self.skipTest("build tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            shim = path_without(td, {"cppcheck"})
+            write_shim(shim, "cppcheck", "#!/usr/bin/env bash\nexit 0\n")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = self.fixture_args(out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            env = dict(os.environ, PATH=shim)
+            r = self.run_engine("cppcheck", *args, env=env)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("no files analysed", read_status(out))
+
+    def test_cppcheck_covers_nested_analyse_dirs(self):
+        """A source in a subdirectory of an analyse dir is analysed:
+        cppcheck reads every translation unit of the build, so
+        cppcheck-files.txt lists it."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3",
+                  "cppcheck"]
+        if not tools_on_path(needed):
+            self.skipTest("build/cppcheck tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            tree = make_tree(td, "tree", {
+                "CMakeLists.txt":
+                    "cmake_minimum_required(VERSION 3.16)\n"
+                    "project(t C)\n"
+                    "add_executable(t src/main.c src/sub/inner.c)\n",
+                "src/main.c":
+                    "int inner(void);\n"
+                    "int main(void) { return inner(); }\n",
+                "src/sub/inner.c": "int inner(void) { return 0; }\n"})
+            vav = make_vav(td, "vav")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            r = self.run_engine("cppcheck", *args)
+            self.assertIn(r.returncode, (0, 1),
+                          r.stderr + read_status(out))
+            with open(os.path.join(out, "sast", "cppcheck-files.txt"),
+                      encoding="utf-8") as fh:
+                files = fh.read().split()
+            self.assertIn("src/main.c", files)
+            self.assertIn("src/sub/inner.c", files)
+
+    def test_cppcheck_incomplete_in_scope_errors(self):
+        """The verdict comes from the tool's machine line: a
+        noValidConfiguration on an in-scope TU is an ERROR even
+        though cppcheck itself exited 0."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3"]
+        if not tools_on_path(needed):
+            self.skipTest("build tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            shim = path_without(td, {"cppcheck"})
+            write_cppcheck_shim(shim)
+            tree = make_tree(td, "tree", {
+                "CMakeLists.txt":
+                    "cmake_minimum_required(VERSION 3.16)\n"
+                    "project(t C)\n"
+                    "add_executable(t src/main.c)\n",
+                "src/main.c": "int main(void) { return 0; }\n"})
+            vav = make_vav(td, "vav")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            env = dict(os.environ, PATH=shim,
+                       SHIM_ERROR_PATH=os.path.join(
+                           tree, "src", "main.c"))
+            r = self.run_engine("cppcheck", *args, env=env)
+            self.assertEqual(r.returncode, 2,
+                             r.stderr + read_status(out))
+            self.assertIn("incomplete analysis: noValidConfiguration",
+                          read_status(out))
+
+    def test_cppcheck_incomplete_outside_scope_ok(self):
+        """The same id on a TU outside the analyse dirs is listed in
+        the summary under its own heading but does not ERROR."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3"]
+        if not tools_on_path(needed):
+            self.skipTest("build tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            shim = path_without(td, {"cppcheck"})
+            write_cppcheck_shim(shim)
+            tree = make_tree(td, "tree", {
+                "CMakeLists.txt":
+                    "cmake_minimum_required(VERSION 3.16)\n"
+                    "project(t C)\n"
+                    "add_executable(t src/main.c extra/helper.c)\n",
+                "src/main.c":
+                    "int helper(void);\n"
+                    "int main(void) { return helper(); }\n",
+                "extra/helper.c": "int helper(void) { return 0; }\n"})
+            vav = make_vav(td, "vav")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            env = dict(os.environ, PATH=shim,
+                       SHIM_ERROR_PATH=os.path.join(
+                           tree, "extra", "helper.c"))
+            r = self.run_engine("cppcheck", *args, env=env)
+            self.assertEqual(r.returncode, 0,
+                             r.stderr + read_status(out))
+            with open(os.path.join(out, "logs",
+                                   "cppcheck-summary.txt"),
+                      encoding="utf-8") as fh:
+                summary = fh.read()
+            self.assertIn(
+                "incomplete analysis outside scope: noValidConfiguration",
+                summary)
+            self.assertIn("extra/helper.c:1:0 noValidConfiguration",
+                          summary)
+
+    def test_symbols_evidence_dir_per_executable(self):
+        """Build-relative paths differing only by '/' vs '_'
+        (module/app vs module_app) must not collide: each executable
+        gets logs/symbols/<path>/{nm,hardening}.log, and the non-PIE
+        one is a FINDING naming its own path."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3",
+                  "nm", "readelf"]
+        if not tools_on_path(needed):
+            self.skipTest("build/symbols tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            tree = make_tree(td, "tree", {
+                "CMakeLists.txt":
+                    "cmake_minimum_required(VERSION 3.16)\n"
+                    "project(t C)\n"
+                    "add_executable(app module/app.c)\n"
+                    "set_target_properties(app PROPERTIES "
+                    "RUNTIME_OUTPUT_DIRECTORY "
+                    "${CMAKE_BINARY_DIR}/module)\n"
+                    "target_link_options(app PRIVATE -no-pie)\n"
+                    "add_executable(module_app module_app.c)\n",
+                "module/app.c": "int main(void) { return 0; }\n",
+                "module_app.c": "int main(void) { return 0; }\n"})
+            vav = make_vav(td, "vav")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            r = self.run_engine("symbols", *args)
+            self.assertEqual(r.returncode, 1,
+                             r.stderr + read_status(out))
+            self.assertIn("module/app", read_status(out))
+            with open(os.path.join(out, "logs", "symbols-summary.txt"),
+                      encoding="utf-8") as fh:
+                summary = fh.read()
+            self.assertIn("== module/app", summary)
+            self.assertIn("== module_app", summary)
+            for rel in ("module/app", "module_app"):
+                for name in ("nm.log", "hardening.log"):
+                    self.assertTrue(
+                        os.path.exists(os.path.join(
+                            out, "logs", "symbols", rel, name)),
+                        rel + "/" + name)
+
+    def test_symbols_static_pie_is_executable(self):
+        """A static-PIE executable (ET_DYN, PIE flag in FLAGS_1, no
+        interpreter) is an executable with pie: yes; a shared library
+        beside it is not listed."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3",
+                  "nm", "readelf"]
+        if not tools_on_path(needed):
+            self.skipTest("build/symbols tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            # static PIE needs a static libc; skip cleanly without one
+            probe_c = os.path.join(td, "sp.c")
+            probe_out = os.path.join(td, "sp")
+            write_file(probe_c, "int main(void) { return 0; }\n")
+            r = subprocess.run(
+                ["gcc", "-static-pie", probe_c, "-o", probe_out],
+                capture_output=True, timeout=60)
+            if r.returncode != 0:
+                self.skipTest("toolchain cannot link -static-pie")
+            tree = make_tree(td, "tree", {
+                "CMakeLists.txt":
+                    "cmake_minimum_required(VERSION 3.16)\n"
+                    "project(t C)\n"
+                    "add_library(shared SHARED lib.c)\n"
+                    "add_executable(sp main.c)\n"
+                    "target_link_options(sp PRIVATE -static-pie)\n",
+                "lib.c": "int shared_fn(void) { return 1; }\n",
+                "main.c": "int main(void) { return 0; }\n"})
+            vav = make_vav(td, "vav")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1),
+                          r.stderr + read_status(out))
+            r = self.run_engine("symbols", *args)
+            self.assertIn(r.returncode, (0, 1),
+                          r.stderr + read_status(out))
+            with open(os.path.join(out, "logs", "symbols-summary.txt"),
+                      encoding="utf-8") as fh:
+                summary = fh.read()
+            m = re.search(r"== sp\n(.*?)(?=\n== |\Z)", summary, re.S)
+            self.assertIsNotNone(m, summary)
+            self.assertIn("pie: yes", m.group(1))
+            # the shared library is not an executable: exactly one
+            # binary section, and it is sp
+            self.assertEqual(
+                len(re.findall(r"(?m)^== \S", summary)), 1, summary)
+            self.assertNotIn("libshared", summary)
+
+    def test_tidy_warnings_as_errors_are_findings(self):
+        """WarningsAsErrors promotes a warning to an error and
+        clang-tidy exits non-zero; the located diagnostics explain the
+        exit, so the verdict is FINDINGS, not ERROR."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3",
+                  "clang-tidy"]
+        if not tools_on_path(needed):
+            self.skipTest("build/tidy tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            tree = make_tree(td, "tree", {
+                ".clang-tidy":
+                    "Checks: 'modernize-use-nullptr'\n"
+                    "WarningsAsErrors: 'modernize-use-nullptr'\n",
+                "CMakeLists.txt":
+                    "cmake_minimum_required(VERSION 3.16)\n"
+                    "project(t CXX)\n"
+                    "add_executable(t src/main.cpp)\n",
+                "src/main.cpp":
+                    "#include <cstddef>\n"
+                    "int main() {\n"
+                    "    int *p = NULL;\n"
+                    "    return p == nullptr ? 0 : 1;\n"
+                    "}\n"})
+            vav = make_vav(td, "vav")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            r = self.run_engine("tidy", *args)
+            self.assertEqual(r.returncode, 1,
+                             r.stderr + read_status(out))
+            self.assertIn("clang-tidy diagnostics", read_status(out))
+            # and the promoted diagnostic is listed as a finding
+            with open(os.path.join(out, "logs", "tidy-summary.txt"),
+                      encoding="utf-8") as fh:
+                self.assertIn("modernize-use-nullptr", fh.read())
+
+    def test_tidy_failure_with_plain_warning_is_error(self):
+        """A clang-tidy that prints an ordinary located warning and
+        then fails has not finished the analysis: ERROR, not FINDINGS."""
+        needed = ["cmake", "make", "gcc", "g++", "python3"]
+        if not tools_on_path(needed):
+            self.skipTest("build tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            tree = make_tree(td, "tree", {
+                "CMakeLists.txt":
+                    "cmake_minimum_required(VERSION 3.16)\n"
+                    "project(t CXX)\n"
+                    "add_executable(t src/main.cpp)\n",
+                "src/main.cpp": "int main() { return 0; }\n"})
+            vav = make_vav(td, "vav")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            r = self.run_engine("build", *args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            shim = os.path.join(td, "shim")
+            os.makedirs(shim)
+            fake = write_shim(shim, "fake-tidy", (
+                "#!/bin/sh\n"
+                "echo \"%s/src/main.cpp:1:5: warning: something"
+                " [modernize-use-nullptr]\"\n"
+                "exit 2\n") % tree)
+            env = dict(os.environ, CLANG_TIDY=fake)
+            r = self.run_engine("tidy", *args, env=env)
+            self.assertEqual(r.returncode, 2, r.stderr + read_status(out))
+            self.assertIn("clang-tidy exited 2", read_status(out))
+
+    def test_tidy_config_path_with_apostrophe(self):
+        """The audit --config is JSON-serialised: a tree path and an
+        analyse dir containing apostrophes still give tidy OK with the
+        audit run covering the TU."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3",
+                  "clang-tidy"]
+        if not tools_on_path(needed):
+            self.skipTest("build/tidy tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            # copy the fixture under a path with an apostrophe, rename
+            # its analyse dir to one with an apostrophe too
+            tree = os.path.join(td, "it's", "tree")
+            shutil.copytree(FIXTURE_TREE, tree)
+            os.rename(os.path.join(tree, "src"),
+                      os.path.join(tree, "s'rc"))
+            cm = os.path.join(tree, "CMakeLists.txt")
+            with open(cm, encoding="utf-8") as fh:
+                content = fh.read()
+            with open(cm, "w", encoding="utf-8") as fh:
+                fh.write(content.replace("src/hello.c",
+                                         '"s\'rc/hello.c"'))
+            vav = os.path.join(td, "vav")
+            os.makedirs(vav)
+            write_file(os.path.join(vav, "project.toml"),
+                       'name = "apostrophe"\nanalyse = ["s\'rc"]\n')
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            r = self.run_engine("tidy", *args)
+            self.assertEqual(r.returncode, 0,
+                             r.stderr + read_status(out))
+            with open(os.path.join(out, "sast", "tidy-files.txt"),
+                      encoding="utf-8") as fh:
+                files = fh.read()
+            self.assertIn("== audit", files)
+            self.assertIn("s'rc/hello.c", files)
+
