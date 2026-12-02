@@ -29,6 +29,8 @@ The ids are local to this sample and come from no external catalogue. The letter
 | S09 | index overflow past `<=` check     | defects/defects.c `def_index_offbyone` | cppcheck                 | cppcheck-summary.txt: arrayIndexOutOfBoundsCond, defects.c:182 |
 | S10 | NULL used as a null pointer (C++)  | defects/defects.cpp `def_null_literal` | clang-tidy project run  | tidy-summary.txt (project): modernize-use-nullptr, defects.cpp:21 |
 
+The evidence lines above were taken with cppcheck 2.19 and clang-tidy 21. Older versions report fewer of them: cppcheck 2.13, for one, does not report S08, which clang-tidy still shows. A defect counts as detected when at least one of its detectors reports it.
+
 ## Expected result
 
 With the overlay on, `sw-audit all` on `seeded-defects-sample/vav` exits **1**:

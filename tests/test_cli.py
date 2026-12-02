@@ -2300,30 +2300,34 @@ class SampleCliTest(unittest.TestCase):
         self.assertEqual(lines.get("symbols"), "OK")
 
     def test_overlay_static_defects_visible(self):
-        """The seeded static defects (S01-S10, see
-        seeded-defects-sample/DEFECTS.md)
-        show up in the cppcheck and tidy summaries."""
+        """Every seeded static defect (S01-S10, see
+        seeded-defects-sample/DEFECTS.md) is shown by at least one of
+        the detectors named for it. Which of them fires depends on the
+        tool versions found, so each row lists alternatives."""
         _, out = self.run_sample("overlay", SAMPLE_TREE, SAMPLE_VAV)
         with open(os.path.join(out, "logs", "cppcheck-summary.txt"),
                   encoding="utf-8") as fh:
-            cpp = fh.read()
+            found = fh.read()
         with open(os.path.join(out, "logs", "tidy-summary.txt"),
                   encoding="utf-8") as fh:
-            tidy = fh.read()
-        for needle in ("zerodiv", "arrayIndexOutOfBounds",
-                       "doubleFree", "nullPointer", "memleak",
-                       "unusedFunction", "bufferAccessOutOfBounds",
-                       "arrayIndexOutOfBoundsCond"):
-            self.assertIn(needle, cpp, needle)
-        for needle in ("bugprone-use-after-move",
-                       "clang-analyzer-core.DivideZero",
-                       "clang-analyzer-security.ArrayBound",
-                       "clang-analyzer-core.NullDereference",
-                       "clang-analyzer-unix.Malloc",
-                       "clang-analyzer-security.insecureAPI"
-                       ".DeprecatedOrUnsafeBufferHandling",
-                       "modernize-use-nullptr"):
-            self.assertIn(needle, tidy, needle)
+            found += fh.read()
+        detectors = {
+            "S01": ("zerodiv", "clang-analyzer-core.DivideZero"),
+            "S02": ("arrayIndexOutOfBounds ",
+                    "clang-analyzer-security.ArrayBound"),
+            "S03": ("doubleFree", "clang-analyzer-unix.Malloc"),
+            "S04": ("nullPointer", "clang-analyzer-core.NullDereference"),
+            "S05": ("memleak", "clang-analyzer-unix.Malloc"),
+            "S06": ("unusedFunction",),
+            "S07": ("bugprone-use-after-move", "accessMoved"),
+            "S08": ("bufferAccessOutOfBounds",
+                    "DeprecatedOrUnsafeBufferHandling"),
+            "S09": ("arrayIndexOutOfBoundsCond",),
+            "S10": ("modernize-use-nullptr",),
+        }
+        for defect, needles in detectors.items():
+            self.assertTrue(any(n in found for n in needles),
+                            "%s: none of %s reported" % (defect, needles))
 
     def test_overlay_warnings_visible(self):
         _, out = self.run_sample("overlay", SAMPLE_TREE, SAMPLE_VAV)
