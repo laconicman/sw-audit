@@ -1,0 +1,12 @@
+p_oob.c     cppcheck   fired [arrayIndexOutOfBounds]
+p_oob.c     asan       fired AddressSanitizer: global-buffer-overflow
+p_shift.c   cppcheck   fired [shiftTooManyBits]
+p_shift.c   ubsan      fired runtime error: shift exponent 40 is too large
+p_leak.c    fanalyzer  fired [-Wanalyzer-malloc-leak]
+p_leak.c    lsan       fired LeakSanitizer: detected memory leaks
+p_uaf.c     fanalyzer  fired [-Wanalyzer-use-after-free]
+p_uaf.c     asan       fired AddressSanitizer: heap-use-after-free
+p_voidptr.c gcc        fired [-Wpointer-arith]
+p_unused.c  cppcheck   fired [unusedFunction],[knownConditionTrueFalse]
+p_move.cpp  clang-tidy fired [bugprone-use-after-move]
+p_branch.c  gcovr      fired line 10 never executed

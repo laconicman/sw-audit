@@ -1,0 +1,29 @@
+gcc	gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+g++	g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+gcov	gcov (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+cmake	cmake version 4.2.3
+ctest	ctest version 4.2.3
+make	GNU Make 4.4.1
+python3	Python 3.14.4
+nm	GNU nm (GNU Binutils for Ubuntu) 2.46
+readelf	GNU readelf (GNU Binutils for Ubuntu) 2.46
+cppcheck	Cppcheck 2.19.0
+gcovr	gcovr 7.2
+clang-tidy	Ubuntu LLVM version 21.1.8
+SAN_CC	gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+SAN_CXX	g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+project description:
+  name = seeded-defects-sample
+  analyse = ["src", "include", "defects"]
+  cmake_args = ["-DLOCKER_DEFECTS=ON"]
+environment:
+  SAN_CC=gcc
+  SAN_CXX=g++
+  SAN_LEAKS=1
+  SAN_TIMEOUT=60
+  SAN_FLAGS=-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all
+  COV_FLAGS=-O0 -g --coverage -fprofile-update=atomic
+  TEST_TIMEOUT=300
+  CLANG_TIDY=clang-tidy
+tree sha256 515904658d2620644d4624d6213e8ce27f8e0a33230ca1241f3c30b7d33a592a
+vav sha256 bd87d4126f21eaff411d3293790801c524c87ce5ff64f7bc2c48e7d219c02f9b

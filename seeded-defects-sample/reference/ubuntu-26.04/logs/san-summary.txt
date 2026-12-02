@@ -1,0 +1,14 @@
+flags: -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all
+environment: ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
+tests 8, failures 5, errors 0, skipped 0
+sanitizer reports:
+  runtime error: load of address 0xADDR with insufficient space for an object of type 'int'
+    defects/defects.c:61
+  AddressSanitizer: heap-use-after-free
+    defects/defects.c:76
+  LeakSanitizer: detected memory leaks
+    defects/defects.c:81
+  runtime error: shift exponent 33 is too large for 32-bit type 'unsigned int'
+    defects/defects.c:92
+  runtime error: signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'
+    defects/defects.c:97

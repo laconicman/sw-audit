@@ -1,0 +1,150 @@
+gcovr 7.2, gcov (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+file                                functions    lines  branches branches w/o throw
+defects/defects.c                  7/19      33/104    5/28      5/28              
+defects/defects.cpp                1/3       3/13     1/4       1/3               
+defects/tests/test_d04_oob.c       1/1       3/3      0/0       0/0               
+defects/tests/test_d05_uaf.c       1/1       3/3      0/0       0/0               
+defects/tests/test_d06_leak.c      1/1       3/3      0/0       0/0               
+defects/tests/test_d07_shift.c     1/1       3/3      0/0       0/0               
+defects/tests/test_d08_overflow.c  1/1       3/3      0/0       0/0               
+include/locker/alloc.hpp           1/1       1/1      0/0       0/0               
+src/alloc.cpp                      5/5       24/24     16/18      16/17              
+src/locker.c                       6/6       86/94     67/94      67/94              
+total                              25/39      162/251    89/144     89/142             
+functions without calls:
+  defects/defects.c:16 def_unused_var
+  defects/defects.c:22 def_sign_compare
+  defects/defects.c:31 def_fallthrough
+  defects/defects.c:109 def_cov_never_called
+  defects/defects.c:116 def_div_zero
+  defects/defects.c:121 def_const_oob
+  defects/defects.c:127 def_double_free
+  defects/defects.c:138 def_null_deref
+  defects/defects.c:144 def_errpath_leak
+  defects/defects.c:158 def_unused_function
+  defects/defects.c:162 def_wrong_size_copy
+  defects/defects.c:173 def_index_offbyone
+  defects/defects.cpp:12 locker::def_move_uaf()
+  defects/defects.cpp:19 locker::def_null_literal(char const*)
+lines without execution:
+  defects/defects.c:16
+  defects/defects.c:18
+  defects/defects.c:19
+  defects/defects.c:22
+  defects/defects.c:25
+  defects/defects.c:26
+  defects/defects.c:28
+  defects/defects.c:31
+  defects/defects.c:32
+  defects/defects.c:33
+  defects/defects.c:34
+  defects/defects.c:35
+  defects/defects.c:37
+  defects/defects.c:38
+  defects/defects.c:39
+  defects/defects.c:40
+  defects/defects.c:41
+  defects/defects.c:42
+  defects/defects.c:43
+  defects/defects.c:44
+  defects/defects.c:45
+  defects/defects.c:47
+  defects/defects.c:54
+  defects/defects.c:70
+  defects/defects.c:83
+  defects/defects.c:105
+  defects/defects.c:109
+  defects/defects.c:111
+  defects/defects.c:116
+  defects/defects.c:118
+  defects/defects.c:121
+  defects/defects.c:124
+  defects/defects.c:127
+  defects/defects.c:128
+  defects/defects.c:129
+  defects/defects.c:130
+  defects/defects.c:132
+  defects/defects.c:133
+  defects/defects.c:135
+  defects/defects.c:138
+  defects/defects.c:139
+  defects/defects.c:141
+  defects/defects.c:144
+  defects/defects.c:145
+  defects/defects.c:146
+  defects/defects.c:147
+  defects/defects.c:149
+  defects/defects.c:151
+  defects/defects.c:153
+  defects/defects.c:154
+  defects/defects.c:158
+  defects/defects.c:159
+  defects/defects.c:162
+  defects/defects.c:165
+  defects/defects.c:166
+  defects/defects.c:169
+  defects/defects.c:171
+  defects/defects.c:173
+  defects/defects.c:176
+  defects/defects.c:177
+  defects/defects.c:181
+  defects/defects.c:182
+  defects/defects.c:184
+  defects/defects.c:191
+  defects/defects.c:192
+  defects/defects.c:193
+  defects/defects.c:194
+  defects/defects.c:195
+  defects/defects.c:196
+  defects/defects.c:197
+  defects/defects.c:198
+  defects/defects.cpp:12
+  defects/defects.cpp:13
+  defects/defects.cpp:14
+  defects/defects.cpp:16
+  defects/defects.cpp:17
+  defects/defects.cpp:19
+  defects/defects.cpp:21
+  defects/defects.cpp:28
+  defects/defects.cpp:29
+  defects/defects.cpp:30
+  src/locker.c:30
+  src/locker.c:39
+  src/locker.c:43
+  src/locker.c:47
+  src/locker.c:89
+  src/locker.c:104
+  src/locker.c:123
+  src/locker.c:147
+lines with untaken branches:
+  defects/defects.c:25
+  defects/defects.c:33
+  defects/defects.c:53
+  defects/defects.c:69
+  defects/defects.c:82
+  defects/defects.c:102
+  defects/defects.c:129
+  defects/defects.c:146
+  defects/defects.c:149
+  defects/defects.c:176
+  defects/defects.c:181
+  defects/defects.c:188
+  defects/defects.cpp:13
+  defects/defects.cpp:25
+  src/alloc.cpp:23
+  src/locker.c:15
+  src/locker.c:29
+  src/locker.c:33
+  src/locker.c:38
+  src/locker.c:42
+  src/locker.c:46
+  src/locker.c:50
+  src/locker.c:66
+  src/locker.c:67
+  src/locker.c:88
+  src/locker.c:103
+  src/locker.c:111
+  src/locker.c:122
+  src/locker.c:138
+  src/locker.c:142
+  src/locker.c:146

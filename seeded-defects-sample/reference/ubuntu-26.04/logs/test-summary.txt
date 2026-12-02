@@ -1,0 +1,9 @@
+tests 8, failures 0, errors 0, skipped 0
+test_alloc passed
+test_d04_oob passed
+test_d05_uaf passed
+test_d06_leak passed
+test_d07_shift passed
+test_d08_overflow passed
+test_locker passed
+test_static passed

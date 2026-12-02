@@ -1,0 +1,8 @@
+defects/defects.c:135:5: warning: pointer 'p' used after 'free' [-Wuse-after-free]
+defects/defects.c:158:12: warning: 'def_unused_function' defined but not used [-Wunused-function]
+defects/defects.c:18:9: warning: unused variable 'unused' [-Wunused-variable]
+defects/defects.c:25:13: warning: comparison of integer expressions of different signedness: 'int' and 'long unsigned int' [-Wsign-compare]
+defects/defects.c:35:11: warning: this statement may fall through [-Wimplicit-fallthrough=]
+defects/defects.c:76:7: warning: pointer 'buf' used after 'free' [-Wuse-after-free]
+defects/defects.c:92:14: warning: left shift count >= width of type [-Wshift-count-overflow]
+warnings outside tree: 0 (unique in-tree warnings: 7)

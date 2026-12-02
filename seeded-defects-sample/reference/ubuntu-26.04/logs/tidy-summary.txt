@@ -1,0 +1,32 @@
+== project
+  diagnostics: 1
+  by check:
+  modernize-use-nullptr: 1
+  diagnostics:
+    defects/defects.cpp:21:17 modernize-use-nullptr
+== audit
+  diagnostics: 13
+  by check:
+  bugprone-use-after-move: 1
+  clang-analyzer-core.BitwiseShift: 1
+  clang-analyzer-core.DivideZero: 1
+  clang-analyzer-core.NullDereference: 1
+  clang-analyzer-cplusplus.Move: 1
+  clang-analyzer-deadcode.DeadStores: 1
+  clang-analyzer-security.ArrayBound: 1
+  clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling: 2
+  clang-analyzer-unix.Malloc: 4
+  diagnostics:
+    defects/defects.c:118:14 clang-analyzer-core.DivideZero
+    defects/defects.c:124:12 clang-analyzer-security.ArrayBound
+    defects/defects.c:135:5 clang-analyzer-unix.Malloc
+    defects/defects.c:141:12 clang-analyzer-core.NullDereference
+    defects/defects.c:151:17 clang-analyzer-unix.Malloc
+    defects/defects.c:165:5 clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
+    defects/defects.c:169:5 clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
+    defects/defects.c:18:9 clang-analyzer-deadcode.DeadStores
+    defects/defects.c:76:9 clang-analyzer-unix.Malloc
+    defects/defects.c:87:5 clang-analyzer-unix.Malloc
+    defects/defects.c:92:14 clang-analyzer-core.BitwiseShift
+    defects/defects.cpp:16:29 bugprone-use-after-move
+    defects/defects.cpp:16:29 clang-analyzer-cplusplus.Move

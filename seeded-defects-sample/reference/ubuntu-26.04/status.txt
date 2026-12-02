@@ -1,0 +1,11 @@
+FAIL
+versions   OK 
+probe      OK 
+build      FINDINGS compiler warnings in tree
+cppcheck   FINDINGS findings in scope: 20
+tidy       FINDINGS clang-tidy diagnostics: 14
+test       OK 
+cov        OK 
+san        FAIL test failure or sanitizer report
+symbols    OK 
+provenance OK 

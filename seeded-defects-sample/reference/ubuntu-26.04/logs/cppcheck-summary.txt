@@ -1,0 +1,48 @@
+check level: exhaustive
+checkers report: yes
+cppcheck 2.19.0
+active checkers: 183/975
+files analysed: 13
+findings in scope: 20, outside scope: 0
+incomplete analysis: none
+incomplete analysis outside scope: none
+by id:
+  accessMoved (warning): 1
+  arrayIndexOutOfBounds (error): 1
+  arrayIndexOutOfBoundsCond (warning): 1
+  bufferAccessOutOfBounds (error): 1
+  constVariablePointer (style): 1
+  deallocuse (error): 1
+  doubleFree (error): 1
+  memleak (error): 2
+  nullPointer (error): 1
+  shiftTooManyBits (error): 1
+  unreadVariable (style): 2
+  unusedFunction (style): 5
+  unusedStructMember (style): 1
+  zerodiv (error): 1
+by severity:
+  error: 9
+  warning: 2
+  style: 9
+findings in scope:
+  defects/defects.c:10:10 style unusedStructMember struct member 'def_record_t::code' is never used.
+  defects/defects.c:16:5 style unusedFunction The function 'def_unused_var' is never used.
+  defects/defects.c:18:9 style unreadVariable Variable 'unused' is assigned a value that is never used.
+  defects/defects.c:18:16 style unreadVariable Variable 'unused' is assigned a value that is never used.
+  defects/defects.c:22:5 style unusedFunction The function 'def_sign_compare' is never used.
+  defects/defects.c:31:5 style unusedFunction The function 'def_fallthrough' is never used.
+  defects/defects.c:76:9 error deallocuse Dereferencing 'buf' after it is deallocated / released
+  defects/defects.c:87:5 error memleak Memory leak: p
+  defects/defects.c:92:14 error shiftTooManyBits Shifting 32-bit value by 33 bits is undefined behaviour
+  defects/defects.c:109:5 style unusedFunction The function 'def_cov_never_called' is never used.
+  defects/defects.c:118:14 error zerodiv Division by zero.
+  defects/defects.c:124:17 error arrayIndexOutOfBounds Array 'table[4]' accessed at index 9, which is out of bounds.
+  defects/defects.c:135:5 error doubleFree Memory pointed to by 'p' is freed twice.
+  defects/defects.c:139:10 style constVariablePointer Variable 'p' can be declared as pointer to const
+  defects/defects.c:141:13 error nullPointer Null pointer dereference: p
+  defects/defects.c:151:9 error memleak Memory leak: buf
+  defects/defects.c:158:12 style unusedFunction The function 'def_unused_function' is never used.
+  defects/defects.c:169:12 error bufferAccessOutOfBounds Buffer is accessed out of bounds: small
+  defects/defects.c:182:20 warning arrayIndexOutOfBoundsCond Either the condition 'i<=8' is redundant or the array 'vals[8]' is accessed at index 8, which is out of bounds.
+  defects/defects.cpp:16:29 warning accessMoved Access of moved variable 'code'.
