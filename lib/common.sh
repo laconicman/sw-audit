@@ -175,6 +175,14 @@ status_rel() { # <path> - a status-detail-safe label for a path under
     esac
 }
 
+# The deterministic summaries a reference run is recorded with and
+# compared on; every entry must name evidence a step owns
+# (status.txt is engine-level, the one exception).
+REFERENCE_FILES=(status.txt logs/probe-summary.txt
+    logs/build-warnings.txt logs/cppcheck-summary.txt
+    logs/tidy-summary.txt logs/test-summary.txt coverage/summary.txt
+    logs/san-summary.txt logs/symbols-summary.txt)
+
 evidence_of() { # <step> - fill EVIDENCE_PATHS with the evidence paths
     # the step owns; the step's own fresh_evidence call and build's
     # invalidation of test both read this list so they cannot drift.

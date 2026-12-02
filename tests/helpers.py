@@ -208,6 +208,90 @@ def sample_vav_text(analyse, cmake_args=None):
     return "\n".join(lines) + "\n"
 
 
+# the step order of status.txt and the files a reference is made of;
+# test_helper_lists_match_common_sh in tests/test_reference.py keeps
+# them equal to STATUS_STEPS and REFERENCE_FILES in lib/common.sh
+STATUS_STEP_NAMES = ["versions", "probe", "build", "cppcheck", "tidy",
+                     "test", "cov", "san", "symbols", "provenance"]
+REFERENCE_FILES = ["status.txt", "logs/probe-summary.txt",
+                   "logs/build-warnings.txt",
+                   "logs/cppcheck-summary.txt",
+                   "logs/tidy-summary.txt", "logs/test-summary.txt",
+                   "coverage/summary.txt", "logs/san-summary.txt",
+                   "logs/symbols-summary.txt"]
+
+
+def make_run_out(td, sub="out"):
+    """Fabricate a complete finished --out: an all-OK status.txt, a
+    versions.txt, inputs, provenance.txt and run-id in the real
+    formats, and every reference summary file with a couple of
+    lines."""
+    out = os.path.join(td, sub)
+    os.makedirs(os.path.join(out, "logs"))
+    os.makedirs(os.path.join(out, "coverage"))
+    write_file(os.path.join(out, "status.txt"),
+               "OK\n" + "".join("%-10s OK \n" % s
+                               for s in STATUS_STEP_NAMES))
+    write_file(os.path.join(out, "logs", "versions.txt"), """\
+2026-01-01T00:00:00Z
+Linux 6.8.0-45-generic x86_64
+PRETTY_NAME="Ubuntu 26.04.1 LTS"
+VERSION_ID="26.04"
+gcc\t/usr/bin/gcc\tgcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+g++\t/usr/bin/g++\tg++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+gcov\t/usr/bin/gcov\tgcov (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+cmake\t/usr/bin/cmake\tcmake version 4.2.3
+ctest\t/usr/bin/ctest\tctest version 4.2.3
+make\t/usr/bin/make\tGNU Make 4.4.1
+python3\t/usr/bin/python3\tPython 3.14.4
+nm\t/usr/bin/nm\tGNU nm (GNU Binutils for Ubuntu) 2.46
+readelf\t/usr/bin/readelf\tGNU readelf (GNU Binutils for Ubuntu) 2.46
+cppcheck\t/usr/bin/cppcheck\tCppcheck 2.19.0
+gcovr\t/usr/bin/gcovr\tgcovr 7.2
+clang-tidy\t/usr/bin/clang-tidy\tUbuntu LLVM version 21.1.8
+SAN_CC\t/usr/bin/gcc\tgcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+SAN_CXX\t/usr/bin/g++\tg++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+project description:
+  name = minimal
+  analyse = ["src"]
+environment:
+  JOBS=4
+  SAN_CC=gcc
+  SAN_CXX=g++
+  SAN_LEAKS=1
+  SAN_TIMEOUT=60
+  SAN_FLAGS=-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all
+  COV_FLAGS=-O0 -g --coverage -fprofile-update=atomic
+  TEST_TIMEOUT=60
+  CLANG_TIDY=clang-tidy-21
+""")
+    write_file(os.path.join(out, "inputs"),
+               "tree sha256 %s\nvav sha256 %s\n"
+               % ("a" * 64, "b" * 64))
+    write_file(os.path.join(out, "run-id"),
+               "minimal-20260101T000000Z\n")
+    write_file(os.path.join(out, "provenance.txt"), """\
+run id minimal-20260101T000000Z
+engine git %s
+tree sha256 %s
+vav sha256 %s
+""" % ("c" * 40, "a" * 64, "b" * 64))
+    summaries = {
+        "logs/probe-summary.txt": "probe summary\nall detectors fired\n",
+        "logs/build-warnings.txt": "build warnings\nnone\n",
+        "logs/cppcheck-summary.txt":
+            "cppcheck summary\nfindings in scope: 0\n",
+        "logs/tidy-summary.txt": "tidy summary\n0 diagnostics\n",
+        "logs/test-summary.txt": "test summary\ntests 1, failures 0\n",
+        "coverage/summary.txt": "coverage summary\nline coverage 100%%\n",
+        "logs/san-summary.txt": "san summary\nclean\n",
+        "logs/symbols-summary.txt": "symbols summary\n9 executables\n",
+    }
+    for rel, text in summaries.items():
+        write_file(os.path.join(out, rel), text)
+    return out
+
+
 class EngineTestCase(unittest.TestCase):
     """Base for the CLI tests: engine invocation and the
     fixture arguments every step test shares."""

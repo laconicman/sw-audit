@@ -2,17 +2,22 @@
 # sw-audit - verification engine for C/C++ source trees.
 #
 # usage: sw-audit <command> --tree DIR --vav DIR --out DIR [--work DIR]
+#        sw-audit record|compare --out DIR --ref DIR
 #
-# Five independent locations, none derived from another:
+# Six independent locations, none derived from another:
 #   engine  this script's directory - read-only, never written
 #   --tree  code under verification - must exist, never written
 #   --vav   description folder holding project.toml - must exist, never written
 #   --out   evidence of this run - created if absent
 #   --work  build products and caches - default $PWD/sw-audit-work
+#   --ref   reference directory of record/compare - disjoint from --out
 #
-# Commands: all (every step, then the overall verdict), versions, probe,
-# provenance. Exit codes: 0 clean, 1 findings/failure, 2 the run did not
-# happen (bad invocation, missing tools, step ERROR).
+# Commands: all (every step, then the overall verdict), the steps
+# versions, probe, build, cppcheck, tidy, test, cov, san, symbols and
+# provenance, and record/compare which work on a finished run's --out
+# and a reference directory instead of a tree. Exit codes: 0 clean,
+# 1 findings/failure or a differing reference, 2 the run did not happen
+# (bad invocation, missing tools, step ERROR, not comparable).
 set -uo pipefail
 
 export LC_ALL=C TERM=dumb
@@ -49,12 +54,18 @@ commands:
   san           build with sanitizers, run tests under them
   symbols       symbols and hardening facts of built executables
   provenance    record run id, engine and tree/vav identities
+  record        save a finished run's deterministic summaries as a
+                reference for later comparison (--out DIR --ref DIR)
+  compare       diff a finished run against a recorded reference
+                (--out DIR --ref DIR)
 
 locations:
   --tree DIR    code under verification (must exist, never written)
   --vav DIR     description folder holding project.toml (must exist, never written)
   --out DIR     evidence of this run (created if absent)
   --work DIR    build products and caches (default: $PWD/sw-audit-work)
+  --ref DIR     reference directory (record/compare only; for record it
+                may be absent or an empty directory)
 EOF
     exit 2
 }
@@ -103,7 +114,7 @@ check_pair() { # <flag> <path> <other-desc> <other-path> - disjoint in
 CMD=${1:-}
 [ $# -gt 0 ] && shift
 
-TREE='' VAV='' OUT='' WORK='' WORK_DEFAULTED=0
+TREE='' VAV='' OUT='' WORK='' REF='' WORK_DEFAULTED=0
 while [ $# -gt 0 ]; do
     case $1 in
         --tree)   [ $# -ge 2 ] || die "--tree needs a value"; TREE=$2; shift 2 ;;
@@ -114,9 +125,45 @@ while [ $# -gt 0 ]; do
         --out=*)  OUT=${1#--out=}; shift ;;
         --work)   [ $# -ge 2 ] || die "--work needs a value"; WORK=$2; shift 2 ;;
         --work=*) WORK=${1#--work=}; shift ;;
+        --ref)    [ $# -ge 2 ] || die "--ref needs a value"; REF=$2; shift 2 ;;
+        --ref=*)  REF=${1#--ref=}; shift ;;
         *) usage ;;
     esac
 done
+
+# record and compare work on a finished run's --out and a reference
+# directory: they take only --out and --ref - never --tree/--vav/--work -
+# and they run before any input binding or --out creation.
+if [ "$CMD" = record ] || [ "$CMD" = compare ]; then
+    [ -z "$TREE$VAV$WORK" ] || usage
+    [ -n "$OUT" ] || die "missing required flag --out"
+    [ -n "$REF" ] || die "missing required flag --ref"
+    for spec in "out:$OUT" "ref:$REF"; do
+        case ${spec#*:} in
+            *[[:cntrl:]]*)
+                die "--${spec%%:*} path contains a control character" ;;
+        esac
+    done
+    OUT=$(abs_path "$OUT")
+    REF=$(abs_path "$REF")
+    [ -d "$OUT" ] || die "--out is not a directory: $OUT"
+    if [ "$CMD" = compare ]; then
+        [ -d "$REF" ] || die "--ref is not a directory: $REF"
+    fi
+    check_pair out "$OUT" "--ref $REF" "$REF"
+    # shellcheck disable=SC1091
+    . "$ENGINE_DIR/lib/common.sh"
+    # shellcheck disable=SC1091
+    . "$ENGINE_DIR/lib/reference.sh"
+    if [ "$CMD" = record ]; then
+        ref_record "$OUT" "$REF"
+    else
+        ref_compare "$OUT" "$REF"
+    fi
+    exit $?
+fi
+# the step commands do not take --ref
+[ -z "$REF" ] || usage
 
 [ -n "$TREE" ] || die "missing required flag --tree"
 [ -n "$VAV" ] || die "missing required flag --vav"

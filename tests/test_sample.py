@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from helpers import (
-    ENGINE, SAMPLE_TOOLS, SAMPLE_TREE, SAMPLE_VAV, bash_major,
+    ENGINE, ROOT, SAMPLE_TOOLS, SAMPLE_TREE, SAMPLE_VAV, bash_major,
     read_status, sample_vav_text, san_compilers_on_path, snapshot,
     tools_on_path, write_file)
 
@@ -189,6 +189,22 @@ class SampleCliTest(unittest.TestCase):
         self.assertEqual(lines.get("build"), "ERROR")
         for step in ("test", "cov", "san"):
             self.assertNotEqual(lines.get(step), "OK", step)
+
+    def test_reference_compare(self):
+        """compare the overlay-on run against the committed reference:
+        0 on a machine with the recorded tool versions, 2 'not
+        comparable' on any other - never 1."""
+        ref = os.path.join(ROOT, "seeded-defects-sample", "reference",
+                           "ubuntu-26.04")
+        if not os.path.isdir(ref):
+            self.skipTest("no committed reference")
+        _, out = self.run_sample("overlay", SAMPLE_TREE, SAMPLE_VAV)
+        c = subprocess.run(
+            [ENGINE, "compare", "--out", out, "--ref", ref],
+            capture_output=True, text=True, timeout=120)
+        self.assertIn(c.returncode, (0, 2), c.stderr + c.stdout)
+        if c.returncode == 2:
+            self.assertIn("not comparable", c.stderr)
 
     def test_failing_test_fails_step(self):
         tree = os.path.join(self.td.name, "tree-failtest")

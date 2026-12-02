@@ -176,10 +176,11 @@ class RepoScanTest(unittest.TestCase):
             for v in find_violations(text, cls.table):
                 cls.violations.append(f"{path}: {v}")
         steps_dir = os.path.join(ROOT, "steps")
-        for fn in sorted(os.listdir(steps_dir)):
-            if not fn.endswith(".sh"):
-                continue
-            path = os.path.join(steps_dir, fn)
+        required = [os.path.join(steps_dir, fn)
+                    for fn in sorted(os.listdir(steps_dir))
+                    if fn.endswith(".sh")]
+        required.append(os.path.join(ROOT, "lib", "reference.sh"))
+        for path in required:
             text = is_text(path) or ""
             if not CITATION_RE.search(text):
                 cls.steps_missing.append(path)

@@ -12,6 +12,8 @@ sw-audit all --tree DIR --vav DIR --out DIR [--work DIR]
 
 The dynamic steps expect a CMake/CTest project: `build` configures and compiles the tree in Release, `test` runs its CTest suite, `cov` repeats the build with coverage flags and collects a gcovr report for the `analyse` directories, `san` repeats it under the sanitizers. The static steps read the release build's `compile_commands.json`: `cppcheck` analyses every translation unit of the build - whole-program checks need the callers - and reports the findings located in the `analyse` directories, `tidy` runs clang-tidy over the tree's translation units - with the tree's own `.clang-tidy` when it has one, plus an audit run over the `analyse` directories with the engine's check set - and `symbols` lists the defined code symbols and hardening facts of every ELF executable the build produced. `cppcheck`, `tidy`, `test` and `symbols` all verify that the release build belongs to the current run before reading it, and `build` invalidates their evidence and verdicts. Each step removes its own build directory under `<work>/build/` first.
 
+Two commands are not steps: `record` saves the deterministic summaries of a finished run as a **reference** - the engine's own regression evidence, tied to the exact tool versions, options and inputs it was recorded with - and `compare` diffs a finished run against one (see `docs/references.md`). Both take only `--out` and `--ref` and never write into `--out`.
+
 ## The five paths
 
 The engine never derives one location from another:
@@ -55,6 +57,7 @@ When a needed tool is missing the affected step records `ERROR` (the run exits 2
 ```
 sw-audit                 entry point (bash)
 lib/common.sh            shared helpers: logging, status, run id, digests
+lib/reference.sh         record/compare: references of finished runs
 steps/versions.sh        record the toolchain and environment
 steps/probe.sh           detector self-check: eight probes, expected hits
 steps/build.sh           Release configure+build, in-tree warning list
@@ -81,6 +84,7 @@ setup/install-tools.sh   optional tool installer (not called by the engine)
 norms/gost-r-iec-60880-2010.tsv   clause table for norm citations
 tests/                   unittest suite and the minimal fixture
 docs/limitations.md      known limitations
+docs/references.md       what a reference is; record and compare
 ```
 
 Target runtime: Linux, bash 5, Python >= 3.11 (stdlib only). Tests use stdlib `unittest`.
@@ -106,3 +110,5 @@ sw-audit all --tree seeded-defects-sample/tree --vav seeded-defects-sample/vav -
 ```
 
 With the overlay off (`analyse = ["src", "include"]`, no `cmake_args`) every step is OK and `all` exits 0: cppcheck reads every translation unit of the build, so the library API's callers in `tests/` and `app/` are seen and nothing is reported unused.
+
+`seeded-defects-sample/reference/ubuntu-26.04/` holds a reference recorded on Ubuntu 26.04 with the system toolchain; `sw-audit compare --out OUT --ref seeded-defects-sample/reference/ubuntu-26.04` checks a fresh overlay-on run against it (see `docs/references.md`).
