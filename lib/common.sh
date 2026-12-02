@@ -4,7 +4,13 @@
 # sourced the same way and define step_<name>() functions.
 
 # The canonical step order, also the order of lines in status.txt.
-STATUS_STEPS=(versions probe build test cov san provenance)
+STATUS_STEPS=(versions probe build cppcheck tidy test cov san symbols
+    provenance)
+
+# The steps that consume <work>/build/release: each verifies the run
+# stamp before reading it, and step_build invalidates the evidence and
+# the status record of all of them.
+RELEASE_CONSUMERS=(cppcheck tidy test symbols)
 
 if command -v sha256sum >/dev/null 2>&1; then
     SHA=(sha256sum)
@@ -96,6 +102,31 @@ tidy_bin() { # first clang-tidy candidate found on PATH
     return 1
 }
 
+cppcheck_supports() { # <option> -> 0 when the installed cppcheck
+    # accepts the option. There is no capability query: probe by
+    # running 'cppcheck <option>' with no files and reading stderr -
+    # 'unrecognized command line option' means unsupported, anything
+    # else (e.g. 'no C or C++ source files found') means it parsed.
+    local err
+    err=$(cppcheck "$1" 2>&1 >/dev/null) || true
+    case $err in
+        *unrecognized\ command\ line\ option*) return 1 ;;
+    esac
+    return 0
+}
+
+cppcheck_effective_args() { # fills CPPCHECK_RUN_ARGS with the
+    # always-on args plus each optional one the installed cppcheck
+    # accepts, and CPPCHECK_LEVEL_LINE with the decision for evidence;
+    # the probe step and the cppcheck step share this so they agree
+    CPPCHECK_RUN_ARGS=("${CPPCHECK_ARGS[@]}")
+    CPPCHECK_LEVEL_LINE='check level: not supported by this cppcheck (default level used)'
+    if cppcheck_supports --check-level=exhaustive; then
+        CPPCHECK_RUN_ARGS+=("${CPPCHECK_OPT_ARGS[@]}")
+        CPPCHECK_LEVEL_LINE='check level: exhaustive'
+    fi
+}
+
 need_tools() { # <step> <tool>... - clang-tidy via tidy_bin; records
     # ERROR and returns 1 so the caller can stop its own step while a
     # multi-step run continues with the remaining steps
@@ -156,6 +187,13 @@ evidence_of() { # <step> - fill EVIDENCE_PATHS with the evidence paths
         build) EVIDENCE_PATHS=("$OUT/logs/build-release-configure.log" \
             "$OUT/logs/build-release.log" \
             "$OUT/logs/build-warnings.txt") ;;
+        cppcheck) EVIDENCE_PATHS=("$OUT/logs/cppcheck.log" \
+            "$OUT/logs/cppcheck-summary.txt" "$OUT/sast/cppcheck.xml" \
+            "$OUT/sast/cppcheck-checkers.txt" \
+            "$OUT/sast/cppcheck-files.txt") ;;
+        tidy) EVIDENCE_PATHS=("$OUT/logs/tidy-project.log" \
+            "$OUT/logs/tidy-audit.log" "$OUT/logs/tidy-summary.txt" \
+            "$OUT/sast/tidy-files.txt") ;;
         test) EVIDENCE_PATHS=("$OUT/logs/test.log" \
             "$OUT/logs/test-summary.txt" "$OUT/tests/unit.xml") ;;
         cov) EVIDENCE_PATHS=("$OUT/logs/cov-configure.log" \
@@ -164,6 +202,8 @@ evidence_of() { # <step> - fill EVIDENCE_PATHS with the evidence paths
         san) EVIDENCE_PATHS=("$OUT/logs/san-configure.log" \
             "$OUT/logs/san-build.log" "$OUT/logs/san-test.log" \
             "$OUT/logs/san-summary.txt" "$OUT/tests/san.xml") ;;
+        symbols) EVIDENCE_PATHS=("$OUT/logs/symbols" \
+            "$OUT/logs/symbols-summary.txt") ;;
         provenance) EVIDENCE_PATHS=("$OUT/provenance.txt") ;;
     esac
 }
@@ -234,6 +274,15 @@ build_stamp_ok() { # <kind> -> 0 when <work>/build/<kind>/.sw-audit-run
     [ -f "$f" ] || return 1
     [ "$(head -1 "$f")" = "$RUN_ID" ] || return 1
     tail -n +2 "$f" | cmp -s - "$OUT/inputs"
+}
+
+require_release_build() { # <step> -> 0 when <work>/build/release was
+    # built by this run; records the step's ERROR otherwise. Shared by
+    # every consumer of the release build (RELEASE_CONSUMERS).
+    build_stamp_ok release && return 0
+    set_status "$1" ERROR \
+        'release build belongs to another run: run build first'
+    return 1
 }
 
 junit_totals() { # <xml> - sets JUNIT_TESTS/JUNIT_FAILURES/JUNIT_ERRORS/

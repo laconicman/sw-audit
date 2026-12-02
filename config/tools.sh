@@ -10,10 +10,19 @@
 # through SAN_CC/SAN_CXX.
 REQUIRED_TOOLS=(gcc g++ gcov cmake ctest make python3 nm readelf cppcheck gcovr)
 
-# cppcheck arguments: all checks including inconclusive ones, exhaustive
-# level, unix64 only; missing system includes are not reported.
+# cppcheck arguments, always on: all checks including inconclusive
+# ones, unix64 only; missing system includes are not reported.
 CPPCHECK_ARGS=(--platform=unix64 --enable=all --inconclusive
-    --check-level=exhaustive --suppress=missingIncludeSystem)
+    --suppress=missingIncludeSystem)
+# Optional cppcheck arguments, appended only when the installed
+# cppcheck accepts them (cppcheck_supports probes; there is no version
+# query): --check-level=exhaustive exists from cppcheck 2.11.
+CPPCHECK_OPT_ARGS=(--check-level=exhaustive)
+
+# clang-tidy checks for the tidy step's audit run: the engine's own
+# set, independent of the tree's .clang-tidy (the project run uses
+# the tree's configuration instead).
+TIDY_AUDIT_CHECKS='-*,bugprone-*,cert-*,clang-analyzer-*'
 
 # Coverage build flags: no optimisation, with debug info.
 COV_FLAGS='-O0 -g --coverage -fprofile-update=atomic'

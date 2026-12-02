@@ -1,0 +1,188 @@
+# shellcheck shell=bash disable=SC2154
+# step_tidy - clang-tidy over the tree's C/C++ translation units: a
+# project run with the tree's own .clang-tidy (when it has one) and an
+# audit run over the analyse dirs with the engine's check set.
+#
+# ГОСТ Р МЭК 60880-2010, 8.2.3.1.1 «Верификация кода», п. 8.2.3.1.1.1
+# (paraphrase: code verification includes source-code analysis, which may be carried out with automated tools)
+#
+# Evidence: <out>/logs/tidy-project.log, <out>/logs/tidy-audit.log,
+# <out>/logs/tidy-summary.txt, <out>/sast/tidy-files.txt
+
+step_tidy() {
+    fresh_evidence tidy || return
+    need_tools tidy clang-tidy python3 || return
+    require_release_build tidy || return
+    local cc=$WORK/build/release/compile_commands.json
+    [ -f "$cc" ] || {
+        set_status tidy ERROR 'no compile_commands.json: run build first'
+        return
+    }
+    local tb proj_list audit_list rel
+    tb=$(tidy_bin)
+    # The translation-unit lists come from compile_commands.json - one
+    # definition of "C/C++ translation unit of the tree"
+    # (tools/compile_tus.py), not from find.
+    proj_list=$(python3 "$ENGINE_DIR/tools/compile_tus.py" \
+        "$cc" "$TREE" 2>&1) || {
+        set_status tidy ERROR \
+            "cannot list translation units: $proj_list"
+        return
+    }
+    audit_list=$(python3 "$ENGINE_DIR/tools/compile_tus.py" \
+        "$cc" "$TREE" "${ANALYSE[@]}" 2>&1) || {
+        set_status tidy ERROR \
+            "cannot list translation units: $audit_list"
+        return
+    }
+    local -a proj_tus=() audit_tus=()
+    while IFS= read -r rel; do
+        [ -n "$rel" ] && proj_tus+=("$TREE/$rel")
+    done <<< "$proj_list"
+    while IFS= read -r rel; do
+        [ -n "$rel" ] && audit_tus+=("$TREE/$rel")
+    done <<< "$audit_list"
+    mkdir -p "$OUT/logs" "$OUT/sast"
+    {
+        echo '== project'
+        [ -n "$proj_list" ] && printf '%s\n' "$proj_list"
+        echo '== audit'
+        [ -n "$audit_list" ] && printf '%s\n' "$audit_list"
+    } > "$OUT/sast/tidy-files.txt" || {
+        set_status tidy ERROR \
+            "cannot write $(status_rel "$OUT/sast/tidy-files.txt")"
+        return
+    }
+    # Project run: only when the tree carries its own .clang-tidy.
+    local skip_project=''
+    if [ -f "$TREE/.clang-tidy" ]; then
+        if [ ${#proj_tus[@]} -gt 0 ]; then
+            # TODO: batch or parallelise for large trees (see the issue tracker)
+            run "$OUT/logs/tidy-project.log" "$tb" \
+                -p "$WORK/build/release" "${proj_tus[@]}"
+        else
+            skip_project='project run: skipped, no translation units'
+        fi
+    else
+        skip_project='project run: skipped, the tree has no .clang-tidy'
+    fi
+    # Audit run: the analyse dirs' TUs with the engine's checks and a
+    # header filter limited to those dirs.
+    if [ ${#audit_tus[@]} -gt 0 ]; then
+        local re='' esc a cfg
+        for a in "${ANALYSE[@]}"; do
+            esc=$(esc_re "$TREE/$a/")
+            re="${re:+$re|}$esc.*"
+        done
+        cfg=$(printf "Checks: '%s'\nHeaderFilterRegex: '%s'" \
+            "$TIDY_AUDIT_CHECKS" "$re")
+        # TODO: batch or parallelise for large trees (see the issue tracker)
+        run "$OUT/logs/tidy-audit.log" "$tb" --config="$cfg" \
+            -p "$WORK/build/release" "${audit_tus[@]}"
+    fi
+    {
+        tidy_summary "$OUT/logs/tidy-project.log" project "$skip_project"
+        tidy_summary "$OUT/logs/tidy-audit.log" audit
+    } > "$OUT/logs/tidy-summary.txt" || {
+        set_status tidy ERROR \
+            "cannot write $(status_rel "$OUT/logs/tidy-summary.txt")"
+        return
+    }
+    # Verdict: a clang-diagnostic-error means the analyser did not see
+    # the code; a non-zero exit without one is a tool failure.
+    local lg crc
+    for lg in "$OUT/logs/tidy-project.log" "$OUT/logs/tidy-audit.log"; do
+        [ -f "$lg" ] || continue
+        if log_body "$lg" | grep -q 'clang-diagnostic-error'; then
+            set_status tidy ERROR \
+                'clang-diagnostic-error: the analyser did not see the code'
+            return
+        fi
+        crc=$(tail -1 "$lg" \
+            | sed -n 's/^\[exit \([0-9][0-9]*\)\]$/\1/p')
+        if [ -n "$crc" ] && [ "$crc" != 0 ]; then
+            set_status tidy ERROR \
+                "clang-tidy exited $crc: $(basename "$lg")"
+            return
+        fi
+    done
+    if [ ${#audit_tus[@]} -eq 0 ]; then
+        set_status tidy ERROR 'no translation units in analyse dirs'
+        return
+    fi
+    # The verdict count and the summary's diagnostic lists both read
+    # tidy_diag_lines, so they cannot drift apart.
+    local w=0 lg
+    for lg in "$OUT/logs/tidy-project.log" "$OUT/logs/tidy-audit.log"; do
+        [ -f "$lg" ] || continue
+        w=$((w + $(tidy_diag_lines "$lg" | grep -c .)))
+    done
+    if [ "$w" -gt 0 ]; then
+        set_status tidy FINDINGS "clang-tidy diagnostics: $w"
+    else
+        set_status tidy OK
+    fi
+}
+
+# tidy_diag_lines <log> - every diagnostic line of a tidy run log
+# (located or not). The summary and the verdict count both read this
+# one stream.
+tidy_diag_lines() {
+    [ -f "$1" ] && log_body "$1" | grep -E '(warning|error):' || true
+}
+
+# tidy_summary <log> <name> [note] - one run's section of
+# tidy-summary.txt: diagnostic count, per-check counts, the sorted
+# unique 'file:line:col check' list (tree-relative) and diagnostics
+# without a location.
+tidy_summary() {
+    local log=$1 name=$2 note=${3:-}
+    echo "== $name"
+    if [ ! -f "$log" ]; then
+        echo "  ${note:-no log}"
+        return
+    fi
+    local tree_re work_re out_re diags noloc checks ndiag
+    tree_re=$(esc_re "$TREE")
+    work_re=$(esc_re "$WORK")
+    out_re=$(esc_re "$OUT")
+    # Run locations are shown relative or labelled; toolchain paths
+    # (system headers) stay as the tool printed them. 'diags' is the
+    # located form (file:line:col, check name); everything else with
+    # warning:/error: lands in 'noloc' so no diagnostic is dropped.
+    diags=$(tidy_diag_lines "$log" \
+        | grep -E ':[0-9]+:[0-9]+: (warning|error): .* \[[^]]+\][[:space:]]*$' \
+        | sed -E -e "s|^$tree_re/||" \
+               -e "s|^$tree_re|<tree>|" \
+               -e "s|$tree_re|<tree>|g" \
+               -e "s|$work_re|<work>|g" \
+               -e "s|$out_re|<out>|g" \
+               -e "s|^([^:]+):([0-9]+):([0-9]+): warning: .* \[([^]]+)\][[:space:]]*$|\1:\2:\3 \4|" \
+               -e "s|^([^:]+):([0-9]+):([0-9]+): error: .* \[([^]]+)\][[:space:]]*$|\1:\2:\3 \4|" \
+        | LC_ALL=C sort -u)
+    noloc=$(tidy_diag_lines "$log" \
+        | grep -vE ':[0-9]+:[0-9]+: (warning|error): .* \[[^]]+\][[:space:]]*$' \
+        | sed -E -e "s|$tree_re|<tree>|g" \
+               -e "s|$work_re|<work>|g" \
+               -e "s|$out_re|<out>|g" \
+        | LC_ALL=C sort -u)
+    checks=$(printf '%s\n' "$diags" | awk 'NF { print $NF }' \
+        | LC_ALL=C sort | uniq -c \
+        | awk '{ printf "  %s: %s\n", $2, $1 }' | LC_ALL=C sort)
+    ndiag=$(printf '%s\n' "$diags" | grep -c . || true)
+    echo "  diagnostics: $ndiag"
+    if [ -n "$checks" ]; then
+        echo '  by check:'
+        printf '%s\n' "$checks"
+    fi
+    echo '  diagnostics:'
+    if [ -n "$diags" ]; then
+        printf '%s\n' "$diags" | sed 's/^/    /'
+    else
+        echo '    -'
+    fi
+    if [ -n "$noloc" ]; then
+        echo '  other diagnostics:'
+        printf '%s\n' "$noloc" | sed 's/^/    /'
+    fi
+}

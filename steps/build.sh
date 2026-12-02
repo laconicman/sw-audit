@@ -15,9 +15,13 @@ step_build() {
             "$(status_rel "$WORK/build/release") leaves --work"
         return
     }
-    # a rebuild invalidates the test step's evidence and verdict
-    clear_status test
-    fresh_evidence test || true
+    # a rebuild invalidates the evidence and verdict of every step
+    # that consumes the release build
+    local c
+    for c in "${RELEASE_CONSUMERS[@]}"; do
+        clear_status "$c"
+        fresh_evidence "$c" || true
+    done
     cmake_build release build-release-configure.log build-release.log \
         Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON || {
         local err

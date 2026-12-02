@@ -39,9 +39,12 @@ commands:
   versions      record the toolchain and environment
   probe         check that the detectors themselves work
   build         configure and compile the tree (Release)
+  cppcheck      analyse the tree's C/C++ sources with cppcheck
+  tidy          clang-tidy over the tree's translation units
   test          run the CTest suite of the release build
   cov           build with coverage, run tests, collect gcovr report
   san           build with sanitizers, run tests under them
+  symbols       symbols and hardening facts of built executables
   provenance    record run id, engine and tree/vav identities
 
 locations:

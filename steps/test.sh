@@ -10,12 +10,8 @@
 step_test() {
     fresh_evidence test || return
     need_tools test ctest python3 || return
+    require_release_build test || return
     local bd=$WORK/build/release
-    if ! build_stamp_ok release; then
-        set_status test ERROR \
-            'release build belongs to another run: run build first'
-        return
-    fi
     mkdir -p "$OUT/logs" "$OUT/tests"
     run_in "$bd" "$OUT/logs/test.log" ctest --test-dir "$bd" \
         --output-on-failure --timeout "$TEST_TIMEOUT" \

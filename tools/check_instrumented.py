@@ -13,37 +13,19 @@ Markers are command-line tokens the compile command must carry:
   clears the set; '-fsanitize=all' enables nothing);
 - any other marker must appear as a literal token.
 
-Entries whose file lies outside <tree> are ignored, as are entries
-whose source is not C or C++ (.S, .s, .asm, ... are assembled, not
-instrumented). On success one line goes to stdout, e.g.
-'instrumented: 4 translation units, skipped: 1 non-C/C++'. Exit 0 when
-every tree C/C++ translation unit is instrumented; exit 1 with a
-one-line reason on stderr otherwise.
+"C/C++ translation unit of the tree" is defined once, in
+tools/compile_tus.py; entries outside <tree> and non-C/C++ sources
+(.S, .s, .asm, ...) are skipped. On success one line goes to stdout,
+e.g. 'instrumented: 4 translation units, skipped: 1 non-C/C++'.
+Exit 0 when every tree C/C++ translation unit is instrumented; exit 1
+with a one-line reason on stderr otherwise.
 """
 
-import json
 import os
-import shlex
 import sys
 
-# Source suffixes CMake compiles as C or C++ (its C and CXX source file
-# extension lists, without the Objective-C ones). Anything else in the
-# compile database - assembly, for one - is counted as skipped.
-C_CPP_EXTS = {".c", ".C", ".c++", ".cc", ".cp", ".cpp", ".cxx", ".CPP",
-              ".ixx", ".cppm", ".ccm", ".cxxm", ".c++m"}
-
-
-def _tokens(entry):
-    args = entry.get("arguments")
-    if isinstance(args, list):
-        return [str(a) for a in args]
-    cmd = entry.get("command")
-    if isinstance(cmd, str):
-        try:
-            return shlex.split(cmd)
-        except ValueError:
-            return cmd.split()
-    return []
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from compile_tus import iter_tree_entries, load_entries  # noqa: E402
 
 
 def _sanitizer_set(tokens):
@@ -76,10 +58,6 @@ def _carries(tokens, marker, sanitizers):
     return marker in tokens
 
 
-def _under_tree(path, tree):
-    return path == tree or path.startswith(tree + os.sep)
-
-
 def main(argv):
     if len(argv) < 3:
         print("usage: check_instrumented.py <compile_commands.json> "
@@ -88,39 +66,27 @@ def main(argv):
     cc_path, tree, markers = argv[0], argv[1], argv[2:]
     name = os.path.basename(cc_path)
     try:
-        with open(cc_path, encoding="utf-8") as fh:
-            entries = json.load(fh)
-    except (OSError, ValueError) as exc:
-        print(f"cannot read {name}: {exc}", file=sys.stderr)
-        return 1
-    if not isinstance(entries, list):
-        print(f"{name}: not a compile_commands.json list",
+        entries = load_entries(cc_path)
+        total = bad = skipped = 0
+        missing = []
+        for rel, is_cpp, tokens in iter_tree_entries(entries, tree):
+            if not is_cpp:
+                skipped += 1
+                continue
+            total += 1
+            sanitizers = _sanitizer_set(tokens)
+            if not all(_carries(tokens, m, sanitizers)
+                       for m in markers):
+                bad += 1
+                missing.append(rel)
+    except OSError as exc:
+        # strerror, not str(exc): the latter embeds the absolute path
+        print(f"cannot read {name}: {exc.strerror or exc}",
               file=sys.stderr)
         return 1
-    tree_real = os.path.realpath(tree)
-    total = bad = skipped = 0
-    missing = []
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        directory = entry.get("directory") or ""
-        src = entry.get("file") or ""
-        if not src:
-            continue
-        path = src if os.path.isabs(src) \
-            else os.path.join(directory, src)
-        real = os.path.realpath(path)
-        if not _under_tree(real, tree_real):
-            continue
-        if os.path.splitext(src)[1] not in C_CPP_EXTS:
-            skipped += 1
-            continue
-        total += 1
-        tokens = _tokens(entry)
-        sanitizers = _sanitizer_set(tokens)
-        if not all(_carries(tokens, m, sanitizers) for m in markers):
-            bad += 1
-            missing.append(os.path.relpath(real, tree_real))
+    except ValueError as exc:
+        print(f"cannot read {name}: {exc}", file=sys.stderr)
+        return 1
     note = f", skipped: {skipped} non-C/C++"
     if total == 0:
         print(f"no translation units of the tree in {name}{note}",

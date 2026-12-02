@@ -72,10 +72,13 @@ step_probe() {
         fi
     done
 
-    # 3. cppcheck over the C probes.
+    # 3. cppcheck over the C probes, with the same effective arguments
+    # the cppcheck step uses.
+    cppcheck_effective_args
     for f in "$ENGINE_DIR"/probe/p_*.c; do
         n=${f##*/}; n=${n%.c}
-        run "$OUT/logs/probe/cppcheck-$n.log" cppcheck "${CPPCHECK_ARGS[@]}" "$f"
+        run "$OUT/logs/probe/cppcheck-$n.log" cppcheck \
+            "${CPPCHECK_RUN_ARGS[@]}" "$f"
     done
 
     # 4. clang-tidy on the C++ probe: bugprone-use-after-move only.
