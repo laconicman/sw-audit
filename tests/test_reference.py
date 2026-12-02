@@ -131,10 +131,10 @@ class ReferenceTest(EngineTestCase):
 
     def test_unsealed_run_is_refused(self):
         """record/compare accept only the --out of one 'all'
-        invocation: without .status/sealed both refuse."""
+        invocation: without the seal both refuse."""
         with tempfile.TemporaryDirectory() as td:
             out, ref = self.make_pair(td)
-            seal = os.path.join(out, ".status", "sealed")
+            seal = os.path.join(out, "sealed")
             os.remove(seal)
             r = self.record(out, ref)
             self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
@@ -174,7 +174,7 @@ class ReferenceTest(EngineTestCase):
                 "provenance", *self.fixture_args(out, work))
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertFalse(os.path.exists(
-                os.path.join(out, ".status", "sealed")))
+                os.path.join(out, "sealed")))
             r = self.record(out, ref)
             self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
             self.assertIn("not a complete 'all' run", r.stderr)

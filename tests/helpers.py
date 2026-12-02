@@ -229,8 +229,7 @@ def make_run_out(td, sub="out"):
     out = os.path.join(td, sub)
     os.makedirs(os.path.join(out, "logs"))
     os.makedirs(os.path.join(out, "coverage"))
-    os.makedirs(os.path.join(out, ".status"))
-    write_file(os.path.join(out, ".status", "sealed"), "")
+    write_file(os.path.join(out, "sealed"), "")
     write_file(os.path.join(out, "status.txt"),
                "OK\n" + "".join("%-10s OK \n" % s
                                for s in STATUS_STEP_NAMES))

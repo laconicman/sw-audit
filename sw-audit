@@ -271,12 +271,12 @@ if [ "$CMD" = all ]; then
     # the seal marks --out as the evidence of this one 'all'
     # invocation: record/compare accept only a sealed run, and a
     # single-step rerun removes it
-    : > "$OUT/.status/sealed" 2>/dev/null \
+    : > "$OUT/sealed" 2>/dev/null \
         || die "cannot seal --out: $OUT"
     verdict_rc
 else
-    rm -f "$OUT/.status/sealed" 2>/dev/null
-    [ ! -e "$OUT/.status/sealed" ] || die "cannot unseal --out: $OUT"
+    rm -f "$OUT/sealed" 2>/dev/null
+    [ ! -e "$OUT/sealed" ] || die "cannot unseal --out: $OUT"
     "step_$CMD"
     step_rc "$CMD"
 fi

@@ -157,7 +157,7 @@ class CliTest(EngineTestCase):
             self.assertTrue(
                 os.path.exists(os.path.join(out, "provenance.txt")))
             self.assertTrue(os.path.exists(
-                os.path.join(out, ".status", "sealed")))
+                os.path.join(out, "sealed")))
 
     def test_out_bound_to_inputs(self):
         """An --out is bound to the tree+vav digests it was created for:

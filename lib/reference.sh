@@ -42,7 +42,7 @@ ref_complete() { # <out> -> 0 when the run is the sealed output of
     # STATUS_STEPS with a verdict other than ERROR; fail closed
     local out=$1 s v
     [ -s "$out/status.txt" ] || return 1
-    [ -f "$out/.status/sealed" ] || return 1
+    [ -f "$out/sealed" ] || return 1
     [ "$(head -1 "$out/status.txt")" != ERROR ] || return 1
     for s in "${STATUS_STEPS[@]}"; do
         v=$(awk -v s="$s" 'NR > 1 && $1 == s { print $2; exit }' \

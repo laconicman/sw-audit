@@ -24,7 +24,7 @@ sw-audit record  --out DIR --ref DIR   # DIR absent or an empty directory
 sw-audit compare --out DIR --ref DIR
 ```
 
-`record` refuses (exit 2) unless the run is the sealed output of one `sw-audit all` invocation - `.status/sealed` is present and every step has a non-`ERROR` line in `status.txt` - its basis can be determined and every compared file exists. Only a sealed run is acceptable because a step rerun into a finished `--out` replaces a summary while `versions.txt` still describes the old options; the rerun removes the seal. The reference is built in a temporary sibling directory and renamed, so a failed record leaves nothing behind.
+`record` refuses (exit 2) unless the run is the sealed output of one `sw-audit all` invocation - a `sealed` file at the top of `--out` is present and every step has a non-`ERROR` line in `status.txt` - its basis can be determined and every compared file exists. Only a sealed run is acceptable because a step rerun into a finished `--out` replaces a summary while `versions.txt` still describes the old options; the rerun removes the seal. The reference is built in a temporary sibling directory and renamed, so a failed record leaves nothing behind.
 
 `compare` has three exits:
 
