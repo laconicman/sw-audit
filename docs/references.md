@@ -10,7 +10,7 @@ A **reference** is the set of deterministic summaries of one finished run of `sw
 `sw-audit record --out DIR --ref DIR` writes `basis.txt` plus the summaries themselves. The basis pins the run to:
 
 - the tool lines of `logs/versions.txt` as `name<TAB>version` (the path column is dropped - where a tool lives is not part of what it reports);
-- the `project description:` and `environment:` blocks of `versions.txt` verbatim, except the `JOBS=` line (parallelism must not change results and depends on the machine);
+- the `project description:` and `environment:` blocks of `versions.txt` verbatim, except the `JOBS=` line (parallelism must not change results and depends on the machine); the `environment:` block includes the fixed build-environment list (`BUILD_ENV_VARS` in `config/tools.sh`) and every `CMAKE_*` variable, so compiler and CMake inputs inherited from the caller's environment are part of the basis;
 - the `tree`/`vav` digests recorded in the run's `inputs`.
 
 Excluded on purpose: the date line, `uname`, the os-release lines, the run id and the engine identity - the reference is committed in the engine's repository, so its commit can never equal the commit of the run that produced it; `compare` is the check on the engine.
@@ -24,15 +24,15 @@ sw-audit record  --out DIR --ref DIR   # DIR absent or an empty directory
 sw-audit compare --out DIR --ref DIR
 ```
 
-`record` refuses (exit 2) unless the run is complete - every step has a non-`ERROR` line in `status.txt` - its basis can be determined and every compared file exists. The reference is built in a temporary sibling directory and renamed, so a failed record leaves nothing behind.
+`record` refuses (exit 2) unless the run is the sealed output of one `sw-audit all` invocation - `.status/sealed` is present and every step has a non-`ERROR` line in `status.txt` - its basis can be determined and every compared file exists. Only a sealed run is acceptable because a step rerun into a finished `--out` replaces a summary while `versions.txt` still describes the old options; the rerun removes the seal. The reference is built in a temporary sibling directory and renamed, so a failed record leaves nothing behind.
 
 `compare` has three exits:
 
 - **0** - every compared file is byte-identical; the last line prints `<n> of <total> identical`.
 - **1** - at least one file `DIFFERS`; the full `diff -u` of each differing file follows its marker line.
-- **2** - the run cannot be compared with this reference: no `basis.txt`, an incomplete run, an undeterminable basis, a missing file on either side, or a different basis - "not comparable: the reference was recorded with other tools, options or inputs" with the `diff -u` of the two bases.
+- **2** - the run cannot be compared with this reference: no `basis.txt`, a run that is not one sealed `all` invocation, an undeterminable basis, a missing file on either side, or a different basis - "not comparable: the reference was recorded with other tools, options or inputs" with the `diff -u` of the two bases.
 
-Neither command takes `--tree`, `--vav` or `--work`, binds inputs or writes into `--out`; `--out` and `--ref` must be disjoint in both directions.
+Neither command takes `--tree`, `--vav` or `--work`, binds inputs or writes into `--out`; `--out` and `--ref` must be disjoint in both directions. `--ref` may lie inside the engine checkout - the sample's own reference does; the read-only rule is about runs, and recording a reference is a deliberate maintainer action at a caller-named location.
 
 `tests/test_reference.py` checks the committed reference against the committed sample on every run: it catches a changed sample in CI. A changed tool cannot be caught there, so the pre-merge run on the reference machine must end with `compare` exit 0.
 

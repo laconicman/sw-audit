@@ -44,6 +44,41 @@ class VersionsProbeTest(EngineTestCase):
             with open(log, encoding="utf-8") as fh:
                 self.assertIn("cppcheck", fh.read())
 
+    def test_versions_records_build_environment(self):
+        """versions.txt records the build environment: the fixed
+        BUILD_ENV_VARS list always (empty when unset) and every
+        CMAKE_* variable, sorted by name."""
+        needed = VERSIONS_TOOLS + ["clang-tidy"]
+        if not tools_on_path(needed):
+            self.skipTest("versions tools not all on PATH")
+        if not san_compilers_on_path():
+            self.skipTest("sanitizer compilers not on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            env = dict(os.environ, CC="cc-probe",
+                       CXXFLAGS="-O2 -DPROBE=1",
+                       CMAKE_BUILD_TYPE="Debug",
+                       CMAKE_PROBE_VAR="yes")
+            env.pop("CPPFLAGS", None)
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            r = self.run_engine(
+                "versions", *self.fixture_args(out, work), env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(os.path.join(out, "logs", "versions.txt"),
+                      encoding="utf-8") as fh:
+                text = fh.read()
+            for name in ("CC", "CXX", "CFLAGS", "CXXFLAGS", "CPPFLAGS",
+                         "LDFLAGS", "CPATH", "C_INCLUDE_PATH",
+                         "CPLUS_INCLUDE_PATH", "LIBRARY_PATH"):
+                self.assertIn("  %s=" % name, text)
+            self.assertIn("  CC=cc-probe\n", text)
+            self.assertIn("  CXXFLAGS=-O2 -DPROBE=1\n", text)
+            self.assertIn("  CPPFLAGS=\n", text)
+            self.assertIn("  CMAKE_BUILD_TYPE=Debug\n", text)
+            self.assertIn("  CMAKE_PROBE_VAR=yes\n", text)
+            self.assertLess(text.index("  CMAKE_BUILD_TYPE="),
+                            text.index("  CMAKE_PROBE_VAR="))
+
     def test_probe_silent_detectors(self):
         """A cppcheck that prints nothing makes its lines SILENT and the
         step ERROR; rerunning into the same --out stays SILENT (no stale

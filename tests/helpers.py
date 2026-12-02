@@ -229,6 +229,8 @@ def make_run_out(td, sub="out"):
     out = os.path.join(td, sub)
     os.makedirs(os.path.join(out, "logs"))
     os.makedirs(os.path.join(out, "coverage"))
+    os.makedirs(os.path.join(out, ".status"))
+    write_file(os.path.join(out, ".status", "sealed"), "")
     write_file(os.path.join(out, "status.txt"),
                "OK\n" + "".join("%-10s OK \n" % s
                                for s in STATUS_STEP_NAMES))
@@ -264,6 +266,16 @@ environment:
   COV_FLAGS=-O0 -g --coverage -fprofile-update=atomic
   TEST_TIMEOUT=60
   CLANG_TIDY=clang-tidy-21
+  CC=
+  CXX=
+  CFLAGS=
+  CXXFLAGS=
+  CPPFLAGS=
+  LDFLAGS=
+  CPATH=
+  C_INCLUDE_PATH=
+  CPLUS_INCLUDE_PATH=
+  LIBRARY_PATH=
 """)
     write_file(os.path.join(out, "inputs"),
                "tree sha256 %s\nvav sha256 %s\n"

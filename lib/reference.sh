@@ -37,10 +37,12 @@ ref_basis() { # <out> -> the run's basis on stdout: the tool
     printf 'tree sha256 %s\nvav sha256 %s\n' "$td" "$tv"
 }
 
-ref_complete() { # <out> -> 0 when status.txt lists every step of
+ref_complete() { # <out> -> 0 when the run is the sealed output of
+    # one 'all' invocation: status.txt lists every step of
     # STATUS_STEPS with a verdict other than ERROR; fail closed
     local out=$1 s v
     [ -s "$out/status.txt" ] || return 1
+    [ -f "$out/.status/sealed" ] || return 1
     [ "$(head -1 "$out/status.txt")" != ERROR ] || return 1
     for s in "${STATUS_STEPS[@]}"; do
         v=$(awk -v s="$s" 'NR > 1 && $1 == s { print $2; exit }' \
@@ -58,7 +60,7 @@ ref_record() { # <out> <ref> -> 0 after writing the reference: the
     # directory and renamed, so a failed record leaves nothing behind.
     local out=$1 ref=$2 f tmp parent d
     ref_complete "$out" || {
-        echo "record: the run is not complete (a step is missing or ERROR)" >&2
+        echo "record: the run is not a complete 'all' run (a step is missing or ERROR, or a step was rerun)" >&2
         return 2
     }
     ref_basis "$out" >/dev/null || {
@@ -129,7 +131,7 @@ ref_compare() { # <out> <ref> -> 0 when every REFERENCE_FILES entry is
         return 2
     }
     ref_complete "$out" || {
-        echo "compare: the run is not complete (a step is missing or ERROR)" >&2
+        echo "compare: the run is not a complete 'all' run (a step is missing or ERROR, or a step was rerun)" >&2
         return 2
     }
     basis=$(ref_basis "$out") || {

@@ -8,11 +8,19 @@
 #
 # Evidence: <out>/logs/versions.txt
 
+# env_value <name>: the variable's value as a single line - control
+# characters become '?', an unset variable prints empty.
+env_value() {
+    local val
+    val=$(printenv "$1" 2>/dev/null || true)
+    printf '%s' "$val" | tr '[:cntrl:]' '?'
+}
+
 step_versions() {
     fresh_evidence versions || return
     need_tools versions "${REQUIRED_TOOLS[@]}" clang-tidy \
         "$SAN_CC" "$SAN_CXX" || return
-    local ct t log=$OUT/logs/versions.txt bad='' ver
+    local ct t log=$OUT/logs/versions.txt bad='' ver v
     ct=$(tidy_bin || true)
     mkdir -p "$OUT/logs"
     {
@@ -48,6 +56,12 @@ step_versions() {
         printf '  COV_FLAGS=%s\n' "$COV_FLAGS"
         printf '  TEST_TIMEOUT=%s\n' "$TEST_TIMEOUT"
         printf '  CLANG_TIDY=%s\n' "${CLANG_TIDY:-$ct}"
+        for v in "${BUILD_ENV_VARS[@]}"; do
+            printf '  %s=%s\n' "$v" "$(env_value "$v")"
+        done
+        while IFS= read -r v; do
+            printf '  %s=%s\n' "$v" "$(env_value "$v")"
+        done < <(compgen -e CMAKE_ | LC_ALL=C sort)
     } > "$log" 2>&1 || {
         set_status versions ERROR "cannot write $(status_rel "$log")"
         return

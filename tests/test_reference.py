@@ -6,8 +6,9 @@ import tempfile
 import unittest
 
 from helpers import (
-    REFERENCE_FILES, ROOT, STATUS_STEP_NAMES, EngineTestCase,
-    bash_major, make_run_out, snapshot, write_file)
+    FIXTURE_TREE, FIXTURE_VAV, REFERENCE_FILES, ROOT,
+    STATUS_STEP_NAMES, EngineTestCase, bash_major, make_run_out,
+    snapshot, write_file)
 
 
 @unittest.skipUnless(bash_major() >= 4, "sw-audit needs bash >= 4")
@@ -115,6 +116,68 @@ class ReferenceTest(EngineTestCase):
             r = self.compare(out, ref)
             self.assertEqual(r.returncode, 2, r.stdout)
             self.assertIn("not comparable", r.stderr)
+        # a build-environment line is part of the basis
+        with tempfile.TemporaryDirectory() as td:
+            out, ref = self.make_pair(td)
+            self.assertEqual(self.record(out, ref).returncode, 0)
+            vf = os.path.join(out, "logs", "versions.txt")
+            with open(vf, encoding="utf-8") as fh:
+                write_file(vf, fh.read().replace(
+                    "  CXXFLAGS=\n", "  CXXFLAGS=-O2 -DPROBE=1\n"))
+            r = self.compare(out, ref)
+            self.assertEqual(r.returncode, 2, r.stdout)
+            self.assertIn("not comparable", r.stderr)
+            self.assertIn("CXXFLAGS", r.stderr)
+
+    def test_unsealed_run_is_refused(self):
+        """record/compare accept only the --out of one 'all'
+        invocation: without .status/sealed both refuse."""
+        with tempfile.TemporaryDirectory() as td:
+            out, ref = self.make_pair(td)
+            seal = os.path.join(out, ".status", "sealed")
+            os.remove(seal)
+            r = self.record(out, ref)
+            self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+            self.assertIn("not a complete 'all' run", r.stderr)
+            self.assertFalse(os.path.exists(ref))
+            # re-seal, record, then unseal: compare refuses too
+            write_file(seal, "")
+            self.assertEqual(self.record(out, ref).returncode, 0)
+            os.remove(seal)
+            r = self.compare(out, ref)
+            self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+            self.assertIn("not a complete 'all' run", r.stderr)
+
+    def test_step_rerun_removes_seal(self):
+        """A single-step rerun into a sealed --out removes the seal;
+        the run is then neither recordable nor comparable."""
+        tools = os.path.join(ROOT, "config", "tools.sh")
+        common = os.path.join(ROOT, "lib", "common.sh")
+        script = ('. "%s"; . "%s"; '
+                  'printf "tree %%s\\n" "$(dir_digest "%s")"; '
+                  'printf "vav %%s\\n" "$(dir_digest "%s")"'
+                  % (tools, common, FIXTURE_TREE, FIXTURE_VAV))
+        r = subprocess.run(["bash", "-c", script], capture_output=True,
+                           text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        digests = dict(line.split(" ", 1)
+                       for line in r.stdout.splitlines())
+        with tempfile.TemporaryDirectory() as td:
+            out = make_run_out(td)
+            ref = os.path.join(td, "ref")
+            # real digests so bind_inputs accepts the fabricated out
+            write_file(os.path.join(out, "inputs"),
+                       "tree sha256 %s\nvav sha256 %s\n"
+                       % (digests["tree"], digests["vav"]))
+            work = os.path.join(td, "work")
+            r = self.run_engine(
+                "provenance", *self.fixture_args(out, work))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertFalse(os.path.exists(
+                os.path.join(out, ".status", "sealed")))
+            r = self.record(out, ref)
+            self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+            self.assertIn("not a complete 'all' run", r.stderr)
 
     def test_missing_files_are_refused(self):
         with tempfile.TemporaryDirectory() as td:

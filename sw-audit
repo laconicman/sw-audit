@@ -268,8 +268,15 @@ if [ "$CMD" = all ]; then
     for s in "${STATUS_STEPS[@]}"; do
         "step_$s"
     done
+    # the seal marks --out as the evidence of this one 'all'
+    # invocation: record/compare accept only a sealed run, and a
+    # single-step rerun removes it
+    : > "$OUT/.status/sealed" 2>/dev/null \
+        || die "cannot seal --out: $OUT"
     verdict_rc
 else
+    rm -f "$OUT/.status/sealed" 2>/dev/null
+    [ ! -e "$OUT/.status/sealed" ] || die "cannot unseal --out: $OUT"
     "step_$CMD"
     step_rc "$CMD"
 fi

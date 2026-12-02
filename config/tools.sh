@@ -56,6 +56,12 @@ TEST_TIMEOUT=${TEST_TIMEOUT:-300}
 # Parallel jobs for builds; recorded in versions.txt.
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)}
 
+# Build inputs inherited from the caller's environment: versions.txt
+# records each of these (empty when unset) plus every CMAKE_* variable,
+# so the run basis sees them.
+BUILD_ENV_VARS=(CC CXX CFLAGS CXXFLAGS CPPFLAGS LDFLAGS CPATH
+    C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH)
+
 # clang-tidy candidates on PATH, in preference order.
 if [ -n "${CLANG_TIDY:-}" ]; then
     CLANG_TIDY_CANDIDATES=("$CLANG_TIDY")
