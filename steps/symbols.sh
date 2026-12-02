@@ -7,7 +7,8 @@
 # functions; this step contributes binary-level facts toward that and
 # does not by itself confirm it)
 #
-# Evidence: <out>/logs/symbols/, <out>/logs/symbols-summary.txt
+# Evidence: <out>/logs/symbols/<build-relative path>/{nm,hardening}.log,
+# <out>/logs/symbols-summary.txt
 
 step_symbols() {
     fresh_evidence symbols || return
@@ -15,8 +16,8 @@ step_symbols() {
     require_release_build symbols || return
     local bd=$WORK/build/release
     mkdir -p "$OUT/logs/symbols"
-    # ELF executables (type EXEC, or DYN with an interpreter) outside
-    # CMakeFiles/, paths relative to the build dir, sorted.
+    # ELF executables (lib/elf.sh classifier) outside CMakeFiles/,
+    # paths relative to the build dir, sorted.
     local -a bins=()
     local rel
     while IFS= read -r rel; do
@@ -28,12 +29,18 @@ step_symbols() {
         set_status symbols ERROR 'no executables in the release build'
         return
     fi
-    local safe
+    local d
     for rel in "${bins[@]}"; do
-        safe=${rel//\//_}
-        run_in "$bd" "$OUT/logs/symbols/nm-$safe.log" \
-            nm -C --defined-only "$rel"
-        run_in "$bd" "$OUT/logs/symbols/hardening-$safe.log" \
+        # the build-relative path mirrored as a directory: injective,
+        # so module/app and module_app cannot collide
+        d="$OUT/logs/symbols/$rel"
+        mkdir -p "$d" || {
+            set_status symbols ERROR \
+                "cannot create $(status_rel "$d")"
+            return
+        }
+        run_in "$bd" "$d/nm.log" nm -C --defined-only "$rel"
+        run_in "$bd" "$d/hardening.log" \
             "$ENGINE_DIR/tools/hardening.sh" "$rel"
     done
     symbols_summary "${bins[@]}" \
@@ -44,11 +51,10 @@ step_symbols() {
     }
     # Verdict: a failed tool is an ERROR; a binary without pie, relro
     # or nx is a FINDING.
-    local badtools='' lg crc b2 safe3 facts miss
+    local badtools='' lg crc b2 facts miss
     for b2 in "${bins[@]}"; do
-        safe3=${b2//\//_}
-        for lg in "$OUT/logs/symbols/nm-$safe3.log" \
-            "$OUT/logs/symbols/hardening-$safe3.log"; do
+        d="$OUT/logs/symbols/$b2"
+        for lg in "$d/nm.log" "$d/hardening.log"; do
             crc=$(tail -1 "$lg" \
                 | sed -n 's/^\[exit \([0-9][0-9]*\)\]$/\1/p')
             if [ -n "$crc" ] && [ "$crc" != 0 ]; then
@@ -62,15 +68,14 @@ step_symbols() {
     fi
     local gaps=''
     for b2 in "${bins[@]}"; do
-        safe3=${b2//\//_}
-        facts=$(log_body "$OUT/logs/symbols/hardening-$safe3.log" \
+        facts=$(log_body "$OUT/logs/symbols/$b2/hardening.log" \
             | grep -E '^(pie|relro|nx): ')
         miss=''
-        printf '%s\n' "$facts" | grep -q '^pie: no$' \
+        printf '%s\n' "$facts" | grep '^pie: no$' >/dev/null \
             && miss="$miss pie"
-        printf '%s\n' "$facts" | grep -q '^relro: none$' \
+        printf '%s\n' "$facts" | grep '^relro: none$' >/dev/null \
             && miss="$miss relro"
-        printf '%s\n' "$facts" | grep -q '^nx: no$' \
+        printf '%s\n' "$facts" | grep '^nx: no$' >/dev/null \
             && miss="$miss nx"
         [ -n "$miss" ] && gaps="$gaps $b2(${miss# })"
     done
@@ -86,37 +91,23 @@ step_symbols() {
 # facts. Always returns 0 so the caller's 'cannot write' check sees
 # only a failed redirect.
 symbols_summary() {
-    local b safe syms n
+    local b d syms n
     echo 'note: a missing __stack_chk_fail or _chk symbol is a lower'
     echo 'bound, not proof that hardening is off - there may be'
     echo 'nothing to harden.'
     for b in "$@"; do
-        safe=${b//\//_}
+        d="$OUT/logs/symbols/$b"
         echo "== $b"
         syms=$(sed -nE 's/^[0-9a-fA-F]+ ([TtWw]) (.+)$/\1 \2/p' \
-            "$OUT/logs/symbols/nm-$safe.log" 2>/dev/null \
+            "$d/nm.log" 2>/dev/null \
             | LC_ALL=C sort -k2)
         n=$(printf '%s\n' "$syms" | grep -c . || true)
         echo "code symbols: $n"
         if [ -n "$syms" ]; then
             printf '%s\n' "$syms" | sed 's/^/  /'
         fi
-        log_body "$OUT/logs/symbols/hardening-$safe.log" \
+        log_body "$d/hardening.log" \
             | grep -E '^(pie|relro|stack|fortify|nx): '
     done
     return 0
-}
-
-# elf_executable <file> -> 0 for an ELF executable: type EXEC, or DYN
-# with an interpreter (PIE); shared libraries are DYN without one and
-# relocatable objects are REL.
-elf_executable() {
-    local f=$1 etype
-    etype=$(readelf -h "$f" 2>/dev/null \
-        | awk '$1 == "Type:" { print $2 }')
-    case $etype in
-        EXEC) return 0 ;;
-        DYN) readelf -lW "$f" 2>/dev/null | grep -q 'INTERP' ;;
-        *) return 1 ;;
-    esac
 }

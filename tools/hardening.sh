@@ -1,8 +1,18 @@
 #!/usr/bin/env bash
 # tools/hardening.sh - ELF hardening facts from readelf: PIE, RELRO,
 # stack protector, FORTIFY, NX. Prints one fixed-order line per fact
-# for each file. Only readelf is needed.
+# for each file. Only readelf is needed. The executable/PIE
+# classification is shared with the symbols step's scan through
+# lib/elf.sh (sourced below; running this file as a script prints the
+# facts).
 set -uo pipefail
+
+HDIR=$(CDPATH='' cd -P -- "$(dirname -- "$0")" 2>/dev/null && pwd -P) || {
+    echo "hardening.sh: cannot resolve own directory" >&2
+    exit 2
+}
+# shellcheck disable=SC1091
+. "$HDIR/../lib/elf.sh"
 
 if [ $# -eq 0 ]; then
     echo "usage: $0 <elf>..." >&2
@@ -16,15 +26,13 @@ for f in "$@"; do
         continue
     fi
 
-    hdr=$(readelf -h "$f" 2>/dev/null)
     ph=$(readelf -lW "$f" 2>/dev/null)
     dyn=$(readelf -dW "$f" 2>/dev/null)
     syms=$(readelf -sW "$f" 2>/dev/null)
 
-    # pie: DYN type and an interpreter
-    etype=$(printf '%s\n' "$hdr" | awk '$1 == "Type:" { print $2 }')
-    interp=$(printf '%s\n' "$ph" | grep -c 'INTERP' || true)
-    if [ "$etype" = "DYN" ] && [ "$interp" -gt 0 ]; then
+    # pie: a DYN executable - an interpreter or the FLAGS_1 PIE flag
+    # (static PIE has no interpreter); the shared classifier decides
+    if [ "$(elf_class "$f")" = pie ]; then
         pie='yes'
     else
         pie='no'
@@ -32,23 +40,26 @@ for f in "$@"; do
 
     # relro: GNU_RELRO segment; full also needs BIND_NOW
     relro='none'
-    if printf '%s\n' "$ph" | grep -q 'GNU_RELRO'; then
+    if printf '%s\n' "$ph" | grep 'GNU_RELRO' >/dev/null; then
         relro='partial'
-        if printf '%s\n' "$dyn" | grep -q 'BIND_NOW' \
-            || { printf '%s\n' "$dyn" | grep 'FLAGS_1' | grep -qE '(^|[[:space:]])NOW([[:space:]]|$)'; }; then
+        if printf '%s\n' "$dyn" | grep 'BIND_NOW' >/dev/null \
+            || { printf '%s\n' "$dyn" | grep 'FLAGS_1' \
+                | grep -E '(^|[[:space:]])NOW([[:space:]]|$)' >/dev/null; }; then
             relro='full'
         fi
     fi
 
     # stack: the symbol table references __stack_chk_fail
-    if printf '%s\n' "$syms" | grep -qE '__stack_chk_fail([^_A-Za-z0-9]|$)'; then
+    if printf '%s\n' "$syms" \
+        | grep -E '__stack_chk_fail([^_A-Za-z0-9]|$)' >/dev/null; then
         stack='yes'
     else
         stack='no'
     fi
 
     # fortify: the symbol table references __*_chk functions
-    if printf '%s\n' "$syms" | grep -qE '__[A-Za-z0-9_]*_chk([^_A-Za-z0-9]|$)'; then
+    if printf '%s\n' "$syms" \
+        | grep -E '__[A-Za-z0-9_]*_chk([^_A-Za-z0-9]|$)' >/dev/null; then
         fortify='yes'
     else
         fortify='no'
@@ -56,7 +67,7 @@ for f in "$@"; do
 
     # nx: GNU_STACK segment without the E flag
     nx='no'
-    gs=$(printf '%s\n' "$ph" | grep 'GNU_STACK' | head -1)
+    gs=$(printf '%s\n' "$ph" | grep 'GNU_STACK' | sed -n '1p')
     if [ -n "$gs" ]; then
         flg=$(printf '%s\n' "$gs" | awk '{ print $(NF - 1) }')
         case $flg in

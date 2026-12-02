@@ -16,6 +16,9 @@
 set -uo pipefail
 
 export LC_ALL=C TERM=dumb
+# helpers are python3 scripts and imports; keep the engine directory
+# free of __pycache__
+export PYTHONDONTWRITEBYTECODE=1
 
 # Engine directory: the directory of this script, resolved physically -
 # a symlinked launcher (ln -s .../sw-audit ~/bin/sw-audit) resolves to
@@ -187,6 +190,8 @@ done
 . "$ENGINE_DIR/config/tools.sh"
 # shellcheck disable=SC1091
 . "$ENGINE_DIR/lib/common.sh"
+# shellcheck disable=SC1091
+. "$ENGINE_DIR/lib/elf.sh"
 for s in "${STATUS_STEPS[@]}"; do
     # shellcheck disable=SC1090
     . "$ENGINE_DIR/steps/$s.sh"

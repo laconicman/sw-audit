@@ -64,8 +64,7 @@ def snapshot(root):
     """relpath -> sha256 for every regular file under root."""
     files = {}
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames
-                       if d not in (".git", "__pycache__")]
+        dirnames[:] = [d for d in dirnames if d != ".git"]
         for fn in filenames:
             path = os.path.join(dirpath, fn)
             rel = os.path.relpath(path, root)
@@ -195,9 +194,10 @@ PY
 
 @unittest.skipUnless(bash_major() >= 4, "sw-audit needs bash >= 4")
 class CliTest(unittest.TestCase):
-    def run_engine(self, *args, env=None, cwd=None):
-        return subprocess.run([ENGINE, *args], env=env, cwd=cwd,
-                              capture_output=True, text=True, timeout=300)
+    def run_engine(self, *args, env=None, cwd=None, engine=None):
+        return subprocess.run([engine or ENGINE, *args], env=env,
+                              cwd=cwd, capture_output=True, text=True,
+                              timeout=300)
 
     def fixture_args(self, out, work):
         return io_args(FIXTURE_TREE, FIXTURE_VAV, out, work)
@@ -300,9 +300,21 @@ class CliTest(unittest.TestCase):
             work = os.path.join(td, "work")
             before_tree = snapshot(FIXTURE_TREE)
             before_vav = snapshot(FIXTURE_VAV)
-            before_engine = snapshot(ROOT)
+            # a fresh copy of the engine, without __pycache__ dirs, so
+            # caches left by the test suite itself cannot mask a
+            # bytecode write; snapshot() no longer excludes them
+            eng = os.path.join(td, "engine")
+            # hidden entries (version control, local tool state) are not
+            # part of the engine and are left out of the copy
+            shutil.copytree(ROOT, eng, symlinks=True,
+                            ignore=shutil.ignore_patterns(
+                                ".[!.]*", "__pycache__"))
+            escript = os.path.join(eng, "sw-audit")
+            before_engine = snapshot(eng)
 
-            r1 = self.run_engine("provenance", *self.fixture_args(out, work))
+            r1 = self.run_engine("provenance",
+                                 *self.fixture_args(out, work),
+                                 engine=escript)
             self.assertEqual(r1.returncode, 0, r1.stderr)
 
             with open(os.path.join(out, "run-id"), encoding="utf-8") as fh:
@@ -316,17 +328,34 @@ class CliTest(unittest.TestCase):
 
             # a second run on the same --out reuses the run id and the
             # digests are stable
-            r2 = self.run_engine("provenance", *self.fixture_args(out, work))
+            r2 = self.run_engine("provenance",
+                                 *self.fixture_args(out, work),
+                                 engine=escript)
             self.assertEqual(r2.returncode, 0, r2.stderr)
             with open(os.path.join(out, "run-id"), encoding="utf-8") as fh:
                 self.assertEqual(fh.read().strip(), run_id)
             self.assertEqual(digests1, prov_digests(out))
 
+            # cov is the one step whose helper imports an engine
+            # module (check_instrumented -> compile_tus); with
+            # PYTHONDONTWRITEBYTECODE exported by sw-audit the engine
+            # copy must stay byte-identical
+            cov_needed = ["cmake", "make", "gcc", "g++", "ctest",
+                          "gcovr", "gcov", "python3"]
+            if tools_on_path(cov_needed):
+                out_cov = os.path.join(td, "out-cov")
+                work_cov = os.path.join(td, "work-cov")
+                rc = self.run_engine("cov",
+                                     *self.fixture_args(out_cov,
+                                                        work_cov),
+                                     engine=escript)
+                self.assertIn(rc.returncode, (0, 1), rc.stderr)
+
             # the engine wrote only into --out/--work: fixtures and the
             # engine directory are unchanged
             self.assertEqual(before_tree, snapshot(FIXTURE_TREE))
             self.assertEqual(before_vav, snapshot(FIXTURE_VAV))
-            self.assertEqual(before_engine, snapshot(ROOT))
+            self.assertEqual(before_engine, snapshot(eng))
 
     def test_provenance_git_detection(self):
         """A dir reports 'git <sha>' only when it has tracked files in
@@ -1471,6 +1500,176 @@ class CliTest(unittest.TestCase):
                 summary)
             self.assertIn("extra/helper.c:1:0 noValidConfiguration",
                           summary)
+
+    def test_symbols_evidence_dir_per_executable(self):
+        """Build-relative paths differing only by '/' vs '_'
+        (module/app vs module_app) must not collide: each executable
+        gets logs/symbols/<path>/{nm,hardening}.log, and the non-PIE
+        one is a FINDING naming its own path."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3",
+                  "nm", "readelf"]
+        if not tools_on_path(needed):
+            self.skipTest("build/symbols tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            tree = make_tree(td, "tree", {
+                "CMakeLists.txt":
+                    "cmake_minimum_required(VERSION 3.16)\n"
+                    "project(t C)\n"
+                    "add_executable(app module/app.c)\n"
+                    "set_target_properties(app PROPERTIES "
+                    "RUNTIME_OUTPUT_DIRECTORY "
+                    "${CMAKE_BINARY_DIR}/module)\n"
+                    "target_link_options(app PRIVATE -no-pie)\n"
+                    "add_executable(module_app module_app.c)\n",
+                "module/app.c": "int main(void) { return 0; }\n",
+                "module_app.c": "int main(void) { return 0; }\n"})
+            vav = make_vav(td, "vav")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            r = self.run_engine("symbols", *args)
+            self.assertEqual(r.returncode, 1,
+                             r.stderr + read_status(out))
+            self.assertIn("module/app", read_status(out))
+            with open(os.path.join(out, "logs", "symbols-summary.txt"),
+                      encoding="utf-8") as fh:
+                summary = fh.read()
+            self.assertIn("== module/app", summary)
+            self.assertIn("== module_app", summary)
+            for rel in ("module/app", "module_app"):
+                for name in ("nm.log", "hardening.log"):
+                    self.assertTrue(
+                        os.path.exists(os.path.join(
+                            out, "logs", "symbols", rel, name)),
+                        rel + "/" + name)
+
+    def test_symbols_static_pie_is_executable(self):
+        """A static-PIE executable (ET_DYN, PIE flag in FLAGS_1, no
+        interpreter) is an executable with pie: yes; a shared library
+        beside it is not listed."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3",
+                  "nm", "readelf"]
+        if not tools_on_path(needed):
+            self.skipTest("build/symbols tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            # static PIE needs a static libc; skip cleanly without one
+            probe_c = os.path.join(td, "sp.c")
+            probe_out = os.path.join(td, "sp")
+            write_file(probe_c, "int main(void) { return 0; }\n")
+            r = subprocess.run(
+                ["gcc", "-static-pie", probe_c, "-o", probe_out],
+                capture_output=True, timeout=60)
+            if r.returncode != 0:
+                self.skipTest("toolchain cannot link -static-pie")
+            tree = make_tree(td, "tree", {
+                "CMakeLists.txt":
+                    "cmake_minimum_required(VERSION 3.16)\n"
+                    "project(t C)\n"
+                    "add_library(shared SHARED lib.c)\n"
+                    "add_executable(sp main.c)\n"
+                    "target_link_options(sp PRIVATE -static-pie)\n",
+                "lib.c": "int shared_fn(void) { return 1; }\n",
+                "main.c": "int main(void) { return 0; }\n"})
+            vav = make_vav(td, "vav")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1),
+                          r.stderr + read_status(out))
+            r = self.run_engine("symbols", *args)
+            self.assertIn(r.returncode, (0, 1),
+                          r.stderr + read_status(out))
+            with open(os.path.join(out, "logs", "symbols-summary.txt"),
+                      encoding="utf-8") as fh:
+                summary = fh.read()
+            m = re.search(r"== sp\n(.*?)(?=\n== |\Z)", summary, re.S)
+            self.assertIsNotNone(m, summary)
+            self.assertIn("pie: yes", m.group(1))
+            # the shared library is not an executable: exactly one
+            # binary section, and it is sp
+            self.assertEqual(
+                len(re.findall(r"(?m)^== \S", summary)), 1, summary)
+            self.assertNotIn("libshared", summary)
+
+    def test_tidy_warnings_as_errors_are_findings(self):
+        """WarningsAsErrors promotes a warning to an error and
+        clang-tidy exits non-zero; the located diagnostics explain the
+        exit, so the verdict is FINDINGS, not ERROR."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3",
+                  "clang-tidy"]
+        if not tools_on_path(needed):
+            self.skipTest("build/tidy tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            tree = make_tree(td, "tree", {
+                ".clang-tidy":
+                    "Checks: 'modernize-use-nullptr'\n"
+                    "WarningsAsErrors: 'modernize-use-nullptr'\n",
+                "CMakeLists.txt":
+                    "cmake_minimum_required(VERSION 3.16)\n"
+                    "project(t CXX)\n"
+                    "add_executable(t src/main.cpp)\n",
+                "src/main.cpp":
+                    "#include <cstddef>\n"
+                    "int main() {\n"
+                    "    int *p = NULL;\n"
+                    "    return p == nullptr ? 0 : 1;\n"
+                    "}\n"})
+            vav = make_vav(td, "vav")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            r = self.run_engine("tidy", *args)
+            self.assertEqual(r.returncode, 1,
+                             r.stderr + read_status(out))
+            self.assertIn("clang-tidy diagnostics", read_status(out))
+            # and the promoted diagnostic is listed as a finding
+            with open(os.path.join(out, "logs", "tidy-summary.txt"),
+                      encoding="utf-8") as fh:
+                self.assertIn("modernize-use-nullptr", fh.read())
+
+    def test_tidy_config_path_with_apostrophe(self):
+        """The audit --config is JSON-serialised: a tree path and an
+        analyse dir containing apostrophes still give tidy OK with the
+        audit run covering the TU."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3",
+                  "clang-tidy"]
+        if not tools_on_path(needed):
+            self.skipTest("build/tidy tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            # copy the fixture under a path with an apostrophe, rename
+            # its analyse dir to one with an apostrophe too
+            tree = os.path.join(td, "it's", "tree")
+            shutil.copytree(FIXTURE_TREE, tree)
+            os.rename(os.path.join(tree, "src"),
+                      os.path.join(tree, "s'rc"))
+            cm = os.path.join(tree, "CMakeLists.txt")
+            with open(cm, encoding="utf-8") as fh:
+                content = fh.read()
+            with open(cm, "w", encoding="utf-8") as fh:
+                fh.write(content.replace("src/hello.c",
+                                         '"s\'rc/hello.c"'))
+            vav = os.path.join(td, "vav")
+            os.makedirs(vav)
+            write_file(os.path.join(vav, "project.toml"),
+                       'name = "apostrophe"\nanalyse = ["s\'rc"]\n')
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            r = self.run_engine("tidy", *args)
+            self.assertEqual(r.returncode, 0,
+                             r.stderr + read_status(out))
+            with open(os.path.join(out, "sast", "tidy-files.txt"),
+                      encoding="utf-8") as fh:
+                files = fh.read()
+            self.assertIn("== audit", files)
+            self.assertIn("s'rc/hello.c", files)
 
     def test_disabled_tests_error_dynamic_steps(self):
         """A project whose only test is DISABLED: test, cov and san

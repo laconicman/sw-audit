@@ -48,6 +48,10 @@ step_tidy() {
         [ -n "$proj_list" ] && printf '%s\n' "$proj_list"
         echo '== audit'
         [ -n "$audit_list" ] && printf '%s\n' "$audit_list"
+        # the group's status must reflect the redirect, not the last
+        # conditional printf (an empty audit_list would look like a
+        # failed write)
+        :
     } > "$OUT/sast/tidy-files.txt" || {
         set_status tidy ERROR \
             "cannot write $(status_rel "$OUT/sast/tidy-files.txt")"
@@ -74,8 +78,15 @@ step_tidy() {
             esc=$(esc_re "$TREE/$a/")
             re="${re:+$re|}$esc.*"
         done
-        cfg=$(printf "Checks: '%s'\nHeaderFilterRegex: '%s'" \
-            "$TIDY_AUDIT_CHECKS" "$re")
+        # JSON is valid YAML: json.dumps quotes the values safely for
+        # paths with apostrophes or other YAML-special characters
+        cfg=$(python3 -c 'import json, sys
+print(json.dumps({"Checks": sys.argv[1],
+                  "HeaderFilterRegex": sys.argv[2]}))' \
+            "$TIDY_AUDIT_CHECKS" "$re") || {
+            set_status tidy ERROR 'cannot build clang-tidy config'
+            return
+        }
         # TODO: batch or parallelise for large trees (see the issue tracker)
         run "$OUT/logs/tidy-audit.log" "$tb" --config="$cfg" \
             -p "$WORK/build/release" "${audit_tus[@]}"
@@ -89,18 +100,21 @@ step_tidy() {
         return
     }
     # Verdict: a clang-diagnostic-error means the analyser did not see
-    # the code; a non-zero exit without one is a tool failure.
+    # the code. A non-zero exit is a tool failure unless located
+    # checker diagnostics explain it - WarningsAsErrors promotes
+    # warnings to errors and clang-tidy then exits non-zero.
     local lg crc
     for lg in "$OUT/logs/tidy-project.log" "$OUT/logs/tidy-audit.log"; do
         [ -f "$lg" ] || continue
-        if log_body "$lg" | grep -q 'clang-diagnostic-error'; then
+        if log_body "$lg" | grep 'clang-diagnostic-error' >/dev/null; then
             set_status tidy ERROR \
                 'clang-diagnostic-error: the analyser did not see the code'
             return
         fi
         crc=$(tail -1 "$lg" \
             | sed -n 's/^\[exit \([0-9][0-9]*\)\]$/\1/p')
-        if [ -n "$crc" ] && [ "$crc" != 0 ]; then
+        if [ -n "$crc" ] && [ "$crc" != 0 ] \
+            && [ -z "$(tidy_located_diags "$lg")" ]; then
             set_status tidy ERROR \
                 "clang-tidy exited $crc: $(basename "$lg")"
             return
@@ -128,7 +142,17 @@ step_tidy() {
 # (located or not). The summary and the verdict count both read this
 # one stream.
 tidy_diag_lines() {
-    [ -f "$1" ] && log_body "$1" | grep -E '(warning|error):' || true
+    if [ -f "$1" ]; then
+        log_body "$1" | grep -E '(warning|error):' || true
+    fi
+}
+
+# tidy_located_diags <log> - the located checker diagnostics of a run
+# log (file:line:col severity message [check]); the verdict uses them
+# to tell a diagnostics-explained non-zero exit from a tool failure.
+tidy_located_diags() {
+    tidy_diag_lines "$1" \
+        | grep -E ':[0-9]+:[0-9]+: (warning|error): .* \[[^]]+\][[:space:]]*$' || true
 }
 
 # tidy_summary <log> <name> [note] - one run's section of
@@ -150,8 +174,7 @@ tidy_summary() {
     # (system headers) stay as the tool printed them. 'diags' is the
     # located form (file:line:col, check name); everything else with
     # warning:/error: lands in 'noloc' so no diagnostic is dropped.
-    diags=$(tidy_diag_lines "$log" \
-        | grep -E ':[0-9]+:[0-9]+: (warning|error): .* \[[^]]+\][[:space:]]*$' \
+    diags=$(tidy_located_diags "$log" \
         | sed -E -e "s|^$tree_re/||" \
                -e "s|^$tree_re|<tree>|" \
                -e "s|$tree_re|<tree>|g" \
