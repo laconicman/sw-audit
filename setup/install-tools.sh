@@ -354,18 +354,19 @@ EOF
             exit 2
         fi
     done
-    for f in MANIFEST MANIFEST.sha256; do
+    for f in MANIFEST MANIFEST.sha256 sources.list; do
         if [ -e "$bundle/$f" ] && [ ! -f "$bundle/$f" ]; then
             echo "prepare: $bundle/$f exists and is not a file - refusing" >&2
             exit 2
         fi
     done
+    # sources.list is replaced below, BEFORE the payload wipe: if it
+    # cannot be written (read-only file), prepare fails while the
+    # previous bundle is still fully intact.
+    cp "$apt_state/sources.list" "$bundle/sources.list" || exit 1
     rm -rf "$bundle/debs" "$bundle/wheels" \
         "$bundle/MANIFEST" "$bundle/MANIFEST.sha256"
     mkdir -p "$bundle/debs" "$bundle/wheels"
-    # Now that validation passed the bundle may be touched: the repo
-    # list joins the payload and is covered by the checksums below.
-    cp "$apt_state/sources.list" "$bundle/sources.list" || exit 1
 
     echo "== apt: скачивание .deb (замыкание зависимостей)"
     # An empty dpkg status makes apt fetch the FULL dependency closure:
