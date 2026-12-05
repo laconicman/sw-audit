@@ -1,0 +1,10 @@
+# Verifier policy for the seeded-defects sample: the bounds the scope
+# step applies to the files outside the reported scope.
+[scope]
+# app/ and tests/ are built and read by cppcheck but lie outside
+# analyse, so their findings are not reported and they are not in the
+# coverage report.
+unanalysed = ["app", "tests"]
+uncovered = ["app", "tests"]
+# locker-app is the product executable no CTest test runs.
+untested = ["locker-app"]
