@@ -252,27 +252,13 @@ cmd_prepare() { # --bundle DIR [--astra-version VER]: offline bundle, stage 1
     done
     pkgs="$pkgs python3-venv"
 
-    # Fresh dirs: no stale .deb leftovers from a previous prepare - but
-    # only wipe what this tool created. debs/wheels without a MANIFEST
-    # may belong to whatever directory the user pointed --bundle at.
-    case $bundle in
-        /|"$HOME") echo "prepare: refusing --bundle $bundle" >&2; exit 2 ;;
-    esac
-    local d
-    for d in debs wheels; do
-        if [ -d "$bundle/$d" ] && [ -n "$(ls -A "$bundle/$d" 2>/dev/null)" ] \
-            && [ ! -f "$bundle/MANIFEST" ]; then
-            echo "prepare: $bundle/$d is not empty and $bundle has no MANIFEST - refusing to wipe it" >&2
-            exit 2
-        fi
-    done
-    rm -rf "$bundle/debs" "$bundle/wheels"
-    mkdir -p "$bundle/debs" "$bundle/wheels"
-
     # Only the Astra repos named here are used; the host's own sources
     # stay untouched (SourceParts=-). Lists and cache live in a temp
     # dir, so the whole download step can run without root.
-    cat > "$bundle/sources.list" <<EOF
+    # $bundle itself may not exist yet: the payload wipe (which used to
+    # create it) now runs only after the interpreter check below.
+    mkdir -p "$bundle" || exit 1
+    cat > "$bundle/sources.list" <<EOF || exit 1
 # Astra Linux $astra_version frozen repositories (снято install-tools.sh prepare).
 deb [trusted=yes] $astra_repo/main-repository 1.8_x86-64 main contrib non-free
 deb [trusted=yes] $astra_repo/extended-repository 1.8_x86-64 main contrib non-free non-free-firmware
@@ -311,21 +297,10 @@ EOF
 
     echo "== apt: репозитории Astra $astra_version"
     apt-get "${apt_opts[@]}" update -qq || exit 1
-    echo "== apt: скачивание .deb (замыкание зависимостей)"
-    # An empty dpkg status makes apt fetch the FULL dependency closure:
-    # with the real status, packages already present on this machine
-    # would be skipped - and the target may not have them.
-    : > "$apt_state/status"
-    # shellcheck disable=SC2086
-    apt-get "${apt_opts[@]}" \
-        -o "Dir::State::status=$apt_state/status" \
-        -o "Dir::Cache::Archives=$bundle/debs" \
-        -y --allow-downgrades --download-only --no-install-recommends \
-        install $pkgs || exit 1
-    rm -rf "$bundle/debs/partial"
 
     # pip download needs a working venv; python3-venv may be absent -
-    # this is the only step that asks for sudo.
+    # this is the only step that asks for sudo. Done BEFORE touching the
+    # bundle: a wrong interpreter must not cost the previous payload.
     local tmpv gcovr_ver='' vbin
     tmpv=$(mktemp -d) || exit 1
     if ! python3 -m venv "$tmpv/v" >/dev/null 2>&1; then
@@ -356,6 +331,40 @@ EOF
         echo "    container or set TARGET_PYTHON to the target's python." >&2
         exit 1
     fi
+
+    # Fresh dirs: no stale .deb leftovers from a previous prepare - but
+    # only wipe what this tool created. debs/wheels without a MANIFEST
+    # may belong to whatever directory the user pointed --bundle at.
+    # MANIFEST and MANIFEST.sha256 go too: a failure past this point
+    # must not leave checksums describing a half-written payload.
+    case $bundle in
+        /|"$HOME") echo "prepare: refusing --bundle $bundle" >&2; exit 2 ;;
+    esac
+    local d
+    for d in debs wheels; do
+        if [ -d "$bundle/$d" ] && [ -n "$(ls -A "$bundle/$d" 2>/dev/null)" ] \
+            && [ ! -f "$bundle/MANIFEST" ]; then
+            echo "prepare: $bundle/$d is not empty and $bundle has no MANIFEST - refusing to wipe it" >&2
+            exit 2
+        fi
+    done
+    rm -rf "$bundle/debs" "$bundle/wheels" \
+        "$bundle/MANIFEST" "$bundle/MANIFEST.sha256"
+    mkdir -p "$bundle/debs" "$bundle/wheels"
+
+    echo "== apt: скачивание .deb (замыкание зависимостей)"
+    # An empty dpkg status makes apt fetch the FULL dependency closure:
+    # with the real status, packages already present on this machine
+    # would be skipped - and the target may not have them.
+    : > "$apt_state/status"
+    # shellcheck disable=SC2086
+    apt-get "${apt_opts[@]}" \
+        -o "Dir::State::status=$apt_state/status" \
+        -o "Dir::Cache::Archives=$bundle/debs" \
+        -y --allow-downgrades --download-only --no-install-recommends \
+        install $pkgs || exit 1
+    rm -rf "$bundle/debs/partial"
+
     echo "== pip download gcovr (latest)"
     "$vbin/pip" download --quiet --disable-pip-version-check \
         gcovr -d "$bundle/wheels" || exit 1
