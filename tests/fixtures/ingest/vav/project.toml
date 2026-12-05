@@ -1,0 +1,19 @@
+# Verification description for the ingest fixture: the [[ingest]]
+# entries name the foreign reports --from holds.
+name = "ingest-fixture"
+analyse = ["src"]
+
+[[ingest]]
+check = "static-a"
+format = "diagnostics-text"
+report = "reports/static-a.txt"
+
+[[ingest]]
+check = "static-b"
+format = "diagnostics-text"
+report = "reports/static-b.txt"
+
+[[ingest]]
+check = "unit"
+format = "junit"
+report = "reports/unit.xml"

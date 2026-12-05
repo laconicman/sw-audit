@@ -2,20 +2,24 @@
 # sw-audit - verification engine for C/C++ source trees.
 #
 # usage: sw-audit <command> --tree DIR --vav DIR --out DIR [--work DIR]
+#        sw-audit ingest --tree DIR --vav DIR --from DIR --out DIR
 #        sw-audit record|compare --out DIR --ref DIR
 #
-# Six independent locations, none derived from another:
+# Seven independent locations, none derived from another:
 #   engine  this script's directory - read-only, never written
 #   --tree  code under verification - must exist, never written
 #   --vav   description folder holding project.toml - must exist, never written
 #   --out   evidence of this run - created if absent
 #   --work  build products and caches - default $PWD/sw-audit-work
 #   --ref   reference directory of record/compare - disjoint from --out
+#   --from  foreign report folder of ingest - must exist, never written
 #
 # Commands: all (every step, then the overall verdict), the steps
 # versions, probe, build, cppcheck, tidy, test, cov, san, symbols and
-# provenance, and record/compare which work on a finished run's --out
-# and a reference directory instead of a tree. Exit codes: 0 clean,
+# provenance, ingest which judges the foreign reports --from holds as
+# project.toml's [[ingest]] entries describe, and record/compare which
+# work on a finished run's --out and a reference directory instead of
+# a tree. Exit codes: 0 clean,
 # 1 findings/failure or a differing reference, 2 the run did not happen
 # (bad invocation, missing tools, step ERROR, not comparable).
 set -uo pipefail
@@ -54,6 +58,8 @@ commands:
   san           build with sanitizers, run tests under them
   symbols       symbols and hardening facts of built executables
   provenance    record run id, engine and tree/vav identities
+  ingest        judge the foreign reports --from holds, as the
+                [[ingest]] entries of project.toml describe them
   record        save a finished run's deterministic summaries as a
                 reference for later comparison (--out DIR --ref DIR)
   compare       diff a finished run against a recorded reference
@@ -66,6 +72,7 @@ locations:
   --work DIR    build products and caches (default: $PWD/sw-audit-work)
   --ref DIR     reference directory (record/compare only; for record it
                 may be absent or an empty directory)
+  --from DIR    foreign report folder (ingest only; must exist, never written)
 EOF
     exit 2
 }
@@ -114,7 +121,7 @@ check_pair() { # <flag> <path> <other-desc> <other-path> - disjoint in
 CMD=${1:-}
 [ $# -gt 0 ] && shift
 
-TREE='' VAV='' OUT='' WORK='' REF='' WORK_DEFAULTED=0
+TREE='' VAV='' OUT='' WORK='' REF='' FROM='' WORK_DEFAULTED=0
 while [ $# -gt 0 ]; do
     case $1 in
         --tree)   [ $# -ge 2 ] || die "--tree needs a value"; TREE=$2; shift 2 ;;
@@ -127,6 +134,8 @@ while [ $# -gt 0 ]; do
         --work=*) WORK=${1#--work=}; shift ;;
         --ref)    [ $# -ge 2 ] || die "--ref needs a value"; REF=$2; shift 2 ;;
         --ref=*)  REF=${1#--ref=}; shift ;;
+        --from)   [ $# -ge 2 ] || die "--from needs a value"; FROM=$2; shift 2 ;;
+        --from=*) FROM=${1#--from=}; shift ;;
         *) usage ;;
     esac
 done
@@ -135,7 +144,7 @@ done
 # directory: they take only --out and --ref - never --tree/--vav/--work -
 # and they run before any input binding or --out creation.
 if [ "$CMD" = record ] || [ "$CMD" = compare ]; then
-    [ -z "$TREE$VAV$WORK" ] || usage
+    [ -z "$TREE$VAV$WORK$FROM" ] || usage
     [ -n "$OUT" ] || die "missing required flag --out"
     [ -n "$REF" ] || die "missing required flag --ref"
     for spec in "out:$OUT" "ref:$REF"; do
@@ -165,6 +174,17 @@ fi
 # the step commands do not take --ref
 [ -z "$REF" ] || usage
 
+# ingest reads the foreign reports --from holds instead of running the
+# tools itself: it takes --from and never --work, and --from belongs
+# to no other command. WORK is still the raw flag value here, so an
+# explicit --work is still visible.
+if [ "$CMD" = ingest ]; then
+    [ -z "$WORK" ] || usage
+    [ -n "$FROM" ] || die "missing required flag --from"
+else
+    [ -z "$FROM" ] || usage
+fi
+
 [ -n "$TREE" ] || die "missing required flag --tree"
 [ -n "$VAV" ] || die "missing required flag --vav"
 [ -n "$OUT" ] || die "missing required flag --out"
@@ -179,7 +199,7 @@ fi
 # status lines and confuse every consumer of the run's paths; checked
 # on the values as given, because resolving a path through a command
 # substitution drops trailing newlines
-for spec in "tree:$TREE" "vav:$VAV" "out:$OUT" "work:$WORK"; do
+for spec in "tree:$TREE" "vav:$VAV" "out:$OUT" "work:$WORK" "from:$FROM"; do
     case ${spec#*:} in
         *[[:cntrl:]]*)
             die "--${spec%%:*} path contains a control character" ;;
@@ -188,6 +208,7 @@ done
 
 [ -d "$TREE" ] || die "--tree is not a directory: $TREE"
 [ -d "$VAV" ] || die "--vav is not a directory: $VAV"
+[ -z "$FROM" ] || [ -d "$FROM" ] || die "--from is not a directory: $FROM"
 PDESC=$VAV/project.toml
 [ ! -L "$PDESC" ] || die "project.toml must be a regular file: $PDESC"
 [ -f "$PDESC" ] || die "project description missing: $PDESC"
@@ -196,6 +217,7 @@ TREE=$(abs_path "$TREE")
 VAV=$(abs_path "$VAV")
 OUT=$(abs_path "$OUT")
 WORK=$(abs_path "$WORK")
+[ -z "$FROM" ] || FROM=$(abs_path "$FROM")
 PDESC=$VAV/project.toml
 
 # --out and --work must be disjoint from --tree, --vav and the engine
@@ -204,19 +226,33 @@ PDESC=$VAV/project.toml
 check_pair out "$OUT" "--tree $TREE" "$TREE"
 check_pair out "$OUT" "--vav $VAV" "$VAV"
 check_pair out "$OUT" "the engine directory ($ENGINE_DIR)" "$ENGINE_DIR"
-check_pair work "$WORK" "--tree $TREE" "$TREE"
-check_pair work "$WORK" "--vav $VAV" "$VAV"
-check_pair work "$WORK" "the engine directory ($ENGINE_DIR)" "$ENGINE_DIR"
-if [ "$WORK_DEFAULTED" = 1 ]; then
-    check_pair work "$WORK" "--out $OUT" "$OUT"
+if [ "$CMD" = ingest ]; then
+    # ingest never creates or uses --work, so the work checks do not
+    # apply; --out must still be disjoint from the foreign reports
+    check_pair out "$OUT" "--from $FROM" "$FROM"
 else
-    check_pair out "$OUT" "--work $WORK" "$WORK"
+    check_pair work "$WORK" "--tree $TREE" "$TREE"
+    check_pair work "$WORK" "--vav $VAV" "$VAV"
+    check_pair work "$WORK" "the engine directory ($ENGINE_DIR)" "$ENGINE_DIR"
+    if [ "$WORK_DEFAULTED" = 1 ]; then
+        check_pair work "$WORK" "--out $OUT" "$OUT"
+    else
+        check_pair out "$OUT" "--work $WORK" "$WORK"
+    fi
 fi
 
-# 'all' writes evidence of one run only: refuse to mix it into a used --out.
-if [ "$CMD" = all ] && [ -d "$OUT" ] \
+# an --out produced by ingest holds foreign reports judged into
+# records, not engine evidence: no step or 'all' may add to it
+if [ "$CMD" != ingest ] && [ -f "$OUT/inputs" ] \
+    && grep -q '^from sha256 ' "$OUT/inputs"; then
+    die "--out holds an ingest run; use a new --out"
+fi
+
+# 'all' and 'ingest' write evidence of one run only: refuse to mix it
+# into a used --out.
+if { [ "$CMD" = all ] || [ "$CMD" = ingest ]; } && [ -d "$OUT" ] \
     && [ -n "$(find "$OUT" -mindepth 1 -print -quit 2>/dev/null)" ]; then
-    die "--out must be absent or empty for 'all': $OUT"
+    die "--out must be absent or empty for '$CMD': $OUT"
 fi
 
 command -v python3 >/dev/null 2>&1 || die "python3 not found on PATH"
@@ -239,13 +275,26 @@ done
 . "$ENGINE_DIR/lib/common.sh"
 # shellcheck disable=SC1091
 . "$ENGINE_DIR/lib/elf.sh"
-for s in "${STATUS_STEPS[@]}"; do
-    # shellcheck disable=SC1090
-    . "$ENGINE_DIR/steps/$s.sh"
-done
+if [ "$CMD" = ingest ]; then
+    # the checks are data from project.toml, not step files: this
+    # invocation's STATUS_STEPS are the configured check names in
+    # file order, then provenance
+    [ "${#INGEST_CHECKS[@]}" -gt 0 ] \
+        || die "project.toml has no [[ingest]] entries"
+    STATUS_STEPS=("${INGEST_CHECKS[@]}" provenance)
+    # shellcheck disable=SC1091
+    . "$ENGINE_DIR/steps/provenance.sh"
+    # shellcheck disable=SC1091
+    . "$ENGINE_DIR/lib/ingest.sh"
+else
+    for s in "${STATUS_STEPS[@]}"; do
+        # shellcheck disable=SC1090
+        . "$ENGINE_DIR/steps/$s.sh"
+    done
+fi
 
-# the command is 'all' or one of the steps in STATUS_STEPS
-if [ "$CMD" != all ]; then
+# the command is 'all', 'ingest' or one of the steps in STATUS_STEPS
+if [ "$CMD" != all ] && [ "$CMD" != ingest ]; then
     case " ${STATUS_STEPS[*]} " in
         *" $CMD "*) ;;
         *) usage ;;
@@ -253,14 +302,18 @@ if [ "$CMD" != all ]; then
 fi
 
 mkdir -p "$OUT" 2>/dev/null || die "cannot create --out: $OUT"
-mkdir -p "$WORK" 2>/dev/null || die "cannot create --work: $WORK"
+if [ "$CMD" != ingest ]; then
+    mkdir -p "$WORK" 2>/dev/null || die "cannot create --work: $WORK"
+fi
 if [ ! -d "$OUT" ] || [ ! -w "$OUT" ]; then
     die "--out is not a writable directory: $OUT"
 fi
-if [ ! -d "$WORK" ] || [ ! -w "$WORK" ]; then
-    die "--work is not a writable directory: $WORK"
+if [ "$CMD" != ingest ]; then
+    if [ ! -d "$WORK" ] || [ ! -w "$WORK" ]; then
+        die "--work is not a writable directory: $WORK"
+    fi
+    export PATH="$WORK/tools/bin:$PATH"
 fi
-export PATH="$WORK/tools/bin:$PATH"
 
 bind_inputs
 
@@ -281,6 +334,20 @@ if [ "$CMD" = all ]; then
     case $src in
         3) die "run.json disagrees with status.txt" ;;
         4) die "cannot seal --out: $OUT" ;;
+        *) exit "$src" ;;
+    esac
+elif [ "$CMD" = ingest ]; then
+    step_ingest
+    # run.json and the status verdict must agree, exactly as 'all'
+    # checks them - but an ingest --out is never sealed: it is not a
+    # reference an 'all' run could have produced
+    run_json_rc=$(python3 "$ENGINE_DIR/tools/record.py" run --out "$OUT" \
+        --engine "$(engine_id)" --steps "${STATUS_STEPS[@]}") \
+        || die "cannot write run.json"
+    check_run_agrees "$run_json_rc"
+    src=$?
+    case $src in
+        3) die "run.json disagrees with status.txt" ;;
         *) exit "$src" ;;
     esac
 else

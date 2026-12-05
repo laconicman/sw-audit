@@ -16,22 +16,11 @@ def _local(tag):
     return tag.rsplit("}", 1)[-1]
 
 
-def main():
-    args = sys.argv[1:]
-    totals_only = False
-    if args[:1] == ["--totals"]:
-        totals_only = True
-        args = args[1:]
-    if len(args) != 1:
-        print("usage: junit_summary.py [--totals] <file.xml>",
-              file=sys.stderr)
-        return 2
-    try:
-        root = ET.parse(args[0]).getroot()
-    except (OSError, ET.ParseError) as exc:
-        print(f"cannot read {args[0]}: {exc}", file=sys.stderr)
-        return 1
-
+def summarize(path):
+    """-> (tests, failures, errors, skipped, rows) of a JUnit report;
+    rows are (name, verdict) sorted by name. Raises OSError or
+    ET.ParseError on an unreadable or malformed report."""
+    root = ET.parse(path).getroot()
     tests = failures = errors = skipped = 0
     rows = []
     for case in root.iter():
@@ -57,8 +46,25 @@ def main():
                 skipped += 1
         tests += 1
         rows.append((name, verdict))
-
     rows.sort()
+    return tests, failures, errors, skipped, rows
+
+
+def main():
+    args = sys.argv[1:]
+    totals_only = False
+    if args[:1] == ["--totals"]:
+        totals_only = True
+        args = args[1:]
+    if len(args) != 1:
+        print("usage: junit_summary.py [--totals] <file.xml>",
+              file=sys.stderr)
+        return 2
+    try:
+        tests, failures, errors, skipped, rows = summarize(args[0])
+    except (OSError, ET.ParseError) as exc:
+        print(f"cannot read {args[0]}: {exc}", file=sys.stderr)
+        return 1
     if totals_only:
         print(tests, failures, errors, skipped)
         return 0

@@ -1,0 +1,9 @@
+Checking 2 files ...
+src/app.c:5:5: warning: unused variable 'x' [unusedVariable]
+src/app.c:8:1: warning: missing return statement [missingReturn]
+src/lib.c:12:9: warning: variable 'y' can be const [readability-identifier-naming]
+note: this is context, not a finding
+src/app.c:5:5: note: see also here
+warning: some message [some-check-id]
+warning: some message [some-check-id]
+unrelated noise line

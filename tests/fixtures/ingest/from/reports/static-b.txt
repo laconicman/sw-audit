@@ -1,0 +1,2 @@
+src/app.c:2:1: error: syntax error [syntaxError]
+findings: 1

@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 
 SCHEMA_RECORD = "sw-audit.record/1"
@@ -19,6 +20,8 @@ SCHEMA_RUN = "sw-audit.run/1"
 VERDICTS = ("OK", "FINDINGS", "FAIL", "ERROR")
 # worst-of order for run.json: ERROR > FAIL > FINDINGS > OK
 VERDICT_RANK = {"OK": 0, "FINDINGS": 1, "FAIL": 2, "ERROR": 3}
+METRIC_NAME_RE = re.compile(r"[a-z][a-z0-9_]*")
+METRIC_VALUE_RE = re.compile(r"[0-9]+")
 
 
 class RecordError(Exception):
@@ -151,6 +154,15 @@ def cmd_step(args):
             rec["tools"] = [
                 {"name": n, "path": p, "version": v}
                 for n, p, v in args.tool]
+        if args.metric:
+            metrics = {}
+            for name, value in args.metric:
+                if not METRIC_NAME_RE.fullmatch(name):
+                    return fail(f"bad metric name: {name!r}")
+                if not METRIC_VALUE_RE.fullmatch(value):
+                    return fail(f"bad metric value: {value!r}")
+                metrics[name] = int(value)
+            rec["metrics"] = metrics
         write_json(os.path.join(out, "records", args.step + ".json"),
                    rec)
     except (RecordError, OSError) as exc:
@@ -185,7 +197,11 @@ def read_inputs(out):
     vav = found.get("vav")
     if not tree or not vav:
         raise RecordError("missing inputs binding")
-    return {"tree_sha256": tree, "vav_sha256": vav}
+    inputs = {"tree_sha256": tree, "vav_sha256": vav}
+    # ingest runs bind a third digest: the foreign report folder
+    if found.get("from"):
+        inputs["from_sha256"] = found["from"]
+    return inputs
 
 
 def read_record(out, step):
@@ -275,6 +291,10 @@ def main():
                    metavar="PATH",
                    help="an evidence path, repeatable; paths outside "
                         "--out, missing paths and symlinks are skipped")
+    p.add_argument("--metric", nargs=2, action="append", default=[],
+                   metavar=("NAME", "VALUE"),
+                   help="a metric, repeatable; NAME is "
+                        "[a-z][a-z0-9_]*, VALUE a non-negative integer")
     p.set_defaults(func=cmd_step)
 
     p = sub.add_parser("run", help="write run.json of an 'all' run")

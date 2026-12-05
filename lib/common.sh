@@ -18,6 +18,12 @@ RELEASE_CONSUMERS=(cppcheck tidy test symbols)
 # step_versions fills it.
 RECORD_TOOLS=()
 
+# Metric lines an ingest check collected for its record, one
+# "name<TAB>value" element each; set_status turns them into --metric
+# arguments of tools/record.py and empties the array. Only the ingest
+# checks fill it.
+RECORD_METRICS=()
+
 # One-shot flag fresh_evidence sets when it cannot clear stale
 # evidence: the ERROR record it then writes must list no evidence at
 # all - the step never ran and hashing the leftovers would
@@ -94,7 +100,7 @@ record_step() { # <step> <verdict> <detail> - write the step's
     # machine-readable record through tools/record.py; the evidence
     # paths come from evidence_of (paths outside --out are skipped
     # there) and the tool lines from RECORD_TOOLS
-    local step=$1 verdict=$2 detail=$3 p t n tp tv rest
+    local step=$1 verdict=$2 detail=$3 p t n tp tv rest m mn mv
     local -a args=()
     if [ "$RECORD_NO_EVIDENCE" = 1 ]; then
         RECORD_NO_EVIDENCE=0
@@ -115,6 +121,12 @@ record_step() { # <step> <verdict> <detail> - write the step's
         args+=(--tool "$n" "$tp" "$tv")
     done
     RECORD_TOOLS=()
+    for m in "${RECORD_METRICS[@]}"; do
+        mn=${m%%$'\t'*}
+        mv=${m#*$'\t'}
+        args+=(--metric "$mn" "$mv")
+    done
+    RECORD_METRICS=()
     python3 "$ENGINE_DIR/tools/record.py" step --out "$OUT" \
         --step "$step" --verdict "$verdict" --detail "$detail" \
         "${args[@]}"
@@ -148,17 +160,28 @@ verdict_rc() { # ERROR -> 2, FAIL or any FINDINGS -> 1; fails closed:
     return 0
 }
 
-seal_run() { # <run.json exit_code> - run.json is built from the step
-    # records while the verdict comes from the status records; the
-    # two must agree before --out is sealed, so a damaged file cannot
-    # ship. Returns the status verdict's rc (0/1/2) with the seal
-    # written on agreement; on disagreement run.json is dropped,
-    # nothing is sealed and 3 is returned; 4 when the seal itself
-    # cannot be written.
+check_run_agrees() { # <run.json exit_code> - run.json is built from
+    # the step records while the verdict comes from the status
+    # records; the two must agree before --out can be sealed or
+    # trusted, so a damaged file cannot ship. Returns the status
+    # verdict's rc (0/1/2); on disagreement run.json is dropped and
+    # 3 is returned.
     local json_rc=$1 status_rc=0
     verdict_rc || status_rc=$?
     if [ "$json_rc" != "$status_rc" ]; then
         rm -f "$OUT/run.json"
+        return 3
+    fi
+    return "$status_rc"
+}
+
+seal_run() { # <run.json exit_code> - check_run_agrees, then write
+    # the seal. Returns the status verdict's rc (0/1/2) with the seal
+    # written on agreement; on disagreement nothing is sealed and 3
+    # is returned; 4 when the seal itself cannot be written.
+    local status_rc=0
+    check_run_agrees "$1" || status_rc=$?
+    if [ "$status_rc" = 3 ]; then
         return 3
     fi
     : > "$OUT/sealed" 2>/dev/null || return 4
@@ -287,6 +310,9 @@ evidence_of() { # <step> - fill EVIDENCE_PATHS with the evidence paths
         symbols) EVIDENCE_PATHS=("$OUT/logs/symbols" \
             "$OUT/logs/symbols-summary.txt") ;;
         provenance) EVIDENCE_PATHS=("$OUT/provenance.txt") ;;
+        # an ingest check owns its copied report and summary under
+        # $OUT/ingest/<check>/
+        *) EVIDENCE_PATHS=("$OUT/ingest/$1") ;;
     esac
 }
 
@@ -405,20 +431,29 @@ bind_inputs() { # an --out is bound to the tree+vav digests it was
     # the inputs are known to be digestible and to match: a binding is
     # created only in an empty --out, without overwriting (two commands
     # racing for one empty --out cannot both bind it).
-    local td tv inf=$OUT/inputs
+    local td tv tf='' inf=$OUT/inputs
     td=$(dir_digest "$TREE") || die "cannot digest tree"
     tv=$(dir_digest "$VAV") || die "cannot digest vav"
+    # ingest runs bind the foreign report folder as a third input
+    if [ -n "$FROM" ]; then
+        tf=$(dir_digest "$FROM") || die "cannot digest from"
+    fi
     if [ ! -f "$inf" ]; then
         if [ -n "$(find "$OUT" -mindepth 1 -print -quit 2>/dev/null)" ]; then
             die "--out has evidence but no inputs binding; use a new --out"
         fi
         (
             set -o noclobber
-            printf 'tree sha256 %s\nvav sha256 %s\n' "$td" "$tv" > "$inf"
+            {
+                printf 'tree sha256 %s\nvav sha256 %s\n' "$td" "$tv"
+                [ -z "$tf" ] || printf 'from sha256 %s\n' "$tf"
+            } > "$inf"
         ) 2>/dev/null || [ -f "$inf" ] || die "cannot write $inf"
     fi
     if [ "$(bound_digest "$inf" tree)" != "$td" ] \
-        || [ "$(bound_digest "$inf" vav)" != "$tv" ]; then
+        || [ "$(bound_digest "$inf" vav)" != "$tv" ] \
+        || { [ -n "$tf" ] \
+            && [ "$(bound_digest "$inf" from)" != "$tf" ]; }; then
         die "--out belongs to a run on different inputs (tree/vav digest differs); use a new --out"
     fi
     ensure_run_id

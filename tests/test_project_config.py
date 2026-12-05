@@ -52,7 +52,8 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(
             r.stdout,
-            "PROJECT_NAME=minimal\nANALYSE=(src)\nCMAKE_ARGS=()\n")
+            "PROJECT_NAME=minimal\nANALYSE=(src)\nCMAKE_ARGS=()\n"
+            "INGEST_CHECKS=()\nINGEST_FORMATS=()\nINGEST_REPORTS=()\n")
         self.assertEqual(r.stderr, "")
         r = self.run_cfg(path, "--show")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -180,6 +181,108 @@ class ConfigTest(unittest.TestCase):
                 r = self.run_cfg(self.write_toml(f'name = "x"\n{text}\n'))
                 self.assertEqual(r.returncode, 2, text)
                 self.assertIn("cmake_args", r.stderr)
+
+    def test_ingest_emit_and_show(self):
+        path = self.write_toml(
+            'name = "x"\nanalyse = ["src"]\n'
+            '[[ingest]]\n'
+            'check = "static-a"\n'
+            'format = "diagnostics-text"\n'
+            'report = "reports/a/report.txt"\n'
+            '[[ingest]]\n'
+            'check = "unit"\n'
+            'format = "junit"\n'
+            'report = "reports/unit.xml"\n')
+        r = self.run_cfg(path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("INGEST_CHECKS=(static-a unit)\n", r.stdout)
+        self.assertIn(
+            "INGEST_FORMATS=(diagnostics-text junit)\n", r.stdout)
+        self.assertIn(
+            "INGEST_REPORTS=(reports/a/report.txt reports/unit.xml)\n",
+            r.stdout)
+        r = self.run_cfg(path, "--show")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(
+            r.stdout,
+            'name = x\nanalyse = ["src"]\ncmake_args = []\n'
+            'ingest = {check = "static-a", format = "diagnostics-text", '
+            'report = "reports/a/report.txt"}\n'
+            'ingest = {check = "unit", format = "junit", '
+            'report = "reports/unit.xml"}\n')
+
+    def test_ingest_show_unchanged_when_absent(self):
+        """--show without [[ingest]] stays byte-identical: the
+        committed reference's basis depends on it."""
+        path = self.write_toml('name = "x"\n')
+        r = self.run_cfg(path, "--show")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(
+            r.stdout,
+            'name = x\nanalyse = ["src"]\ncmake_args = []\n')
+
+    def test_ingest_validation(self):
+        good = ('analyse = ["src"]\n'
+                '[[ingest]]\ncheck = "static-a"\n'
+                'format = "diagnostics-text"\n'
+                'report = "reports/a.txt"\n')
+        self.assertEqual(
+            self.run_cfg(self.write_toml('name = "x"\n' + good))
+            .returncode, 0)
+        bad = [
+            # not a list of tables
+            'ingest = "x"',
+            'ingest = [1]',
+            'ingest = [{}]',
+            # entry keys must be exactly check/format/report
+            '[[ingest]]\ncheck = "a"\nformat = "junit"\n',
+            '[[ingest]]\ncheck = "a"\nformat = "junit"\n'
+            'report = "r"\nextra = 1\n',
+            # check name
+            '[[ingest]]\ncheck = "A"\nformat = "junit"\n'
+            'report = "r"\n',
+            '[[ingest]]\ncheck = "a_b"\nformat = "junit"\n'
+            'report = "r"\n',
+            '[[ingest]]\ncheck = ""\nformat = "junit"\n'
+            'report = "r"\n',
+            '[[ingest]]\ncheck = 1\nformat = "junit"\n'
+            'report = "r"\n',
+            # reserved: engine steps and commands
+            '[[ingest]]\ncheck = "versions"\nformat = "junit"\n'
+            'report = "r"\n',
+            '[[ingest]]\ncheck = "provenance"\nformat = "junit"\n'
+            'report = "r"\n',
+            '[[ingest]]\ncheck = "all"\nformat = "junit"\n'
+            'report = "r"\n',
+            '[[ingest]]\ncheck = "ingest"\nformat = "junit"\n'
+            'report = "r"\n',
+            # duplicates
+            '[[ingest]]\ncheck = "a"\nformat = "junit"\n'
+            'report = "r1"\n'
+            '[[ingest]]\ncheck = "a"\nformat = "junit"\n'
+            'report = "r2"\n',
+            # format
+            '[[ingest]]\ncheck = "a"\nformat = "xml"\n'
+            'report = "r"\n',
+            '[[ingest]]\ncheck = "a"\nformat = 1\nreport = "r"\n',
+            # report path rules, same as analyse plus control chars
+            '[[ingest]]\ncheck = "a"\nformat = "junit"\n'
+            'report = "/abs"\n',
+            '[[ingest]]\ncheck = "a"\nformat = "junit"\n'
+            'report = "a/../b"\n',
+            '[[ingest]]\ncheck = "a"\nformat = "junit"\n'
+            'report = ""\n',
+            '[[ingest]]\ncheck = "a"\nformat = "junit"\n'
+            'report = "a\\nb"\n',
+            '[[ingest]]\ncheck = "a"\nformat = "junit"\n'
+            'report = 42\n',
+        ]
+        for text in bad:
+            with self.subTest(text=text):
+                r = self.run_cfg(self.write_toml(
+                    f'name = "x"\nanalyse = ["src"]\n{text}\n'))
+                self.assertEqual(r.returncode, 2, text)
+                self.assertIn("ingest", r.stderr)
 
 
 if __name__ == "__main__":

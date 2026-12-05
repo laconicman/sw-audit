@@ -43,6 +43,10 @@
         "tools": {
           "type": "array",
           "items": {"$ref": "#/$defs/tool"}
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": {"type": "integer", "minimum": 0}
         }
       }
     },
@@ -63,7 +67,9 @@
             "tree_sha256": {"type": "string",
                             "pattern": "^[0-9a-f]{64}$"},
             "vav_sha256": {"type": "string",
-                           "pattern": "^[0-9a-f]{64}$"}
+                           "pattern": "^[0-9a-f]{64}$"},
+            "from_sha256": {"type": "string",
+                            "pattern": "^[0-9a-f]{64}$"}
           }
         },
         "verdict": {"enum": ["OK", "FINDINGS", "FAIL", "ERROR"]},

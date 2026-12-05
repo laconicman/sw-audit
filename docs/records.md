@@ -8,7 +8,8 @@ Written by `tools/record.py step`, called from `set_status` for every verdict a 
 
 - `step`, `verdict` (`OK`, `FINDINGS`, `FAIL`, `ERROR`), `detail` - the same values `status.txt` shows;
 - `evidence` - the step's evidence paths resolved inside `--out` (paths outside `--out`, missing paths and symlinks are skipped, directories expand to their regular files, `records/` and `run.json` are never listed), each as `path` relative to `--out`, `sha256` and `bytes`, sorted by path; evidence under `--work`, such as the probe build directory, is outside `--out` and never listed;
-- `tools` - present only for the `versions` step: one `{name, path, version}` entry per tool line of `logs/versions.txt`.
+- `tools` - present only for the `versions` step: one `{name, path, version}` entry per tool line of `logs/versions.txt`;
+- `metrics` - present only when the step reported numbers: an object of non-negative integers (`findings_located`/`findings_unlocated`/`incomplete` for a `diagnostics-text` ingest check, `tests`/`failures`/`errors`/`skipped` for a `junit` one).
 
 If the record cannot be written the step does not keep its verdict: the status becomes `ERROR` with detail `cannot write step record` and any stale record of that step is removed. When a step cannot clear its stale evidence (`cannot clear stale evidence`), its ERROR record lists no evidence at all: the step never ran, so the leftovers are not its evidence.
 
@@ -18,7 +19,7 @@ Written by `tools/record.py run` at the end of `all`, before the run is sealed. 
 
 - `run_id` - the content of `run-id`;
 - `engine` - the engine identity (`engine_id`);
-- `inputs` - the `tree`/`vav` digests of `inputs` as `tree_sha256`/`vav_sha256`;
+- `inputs` - the `tree`/`vav` digests of `inputs` as `tree_sha256`/`vav_sha256`, plus `from_sha256` when the run is an `ingest` (the foreign report folder's digest);
 - `verdict` - the worst step verdict (`ERROR` > `FAIL` > `FINDINGS` > `OK`), `ERROR` when any listed step has no record;
 - `exit_code` - `2` for `ERROR`, `1` for `FAIL` or `FINDINGS`, `0` for `OK`; it equals the process exit code of `all`;
 - `steps` - the record objects verbatim, in canonical step order, only those that exist;
@@ -29,6 +30,10 @@ Written by `tools/record.py run` at the end of `all`, before the run is sealed. 
 
 `run.json` is built from the step records while the verdict comes from the status records, so before sealing `all` cross-checks `exit_code` against the status verdict: on disagreement `run.json` is removed, nothing is sealed and the run exits 2.
 
-Deliberately absent in this version: findings, metrics and numbers (they still live in the text summaries), and per-step tools other than the `versions` step's list.
+Deliberately absent in this version: findings (they still live in the text summaries) and per-step tools other than the `versions` step's list; `metrics` appears only on ingest checks, which have no tool identity to report.
 
 The JSON Schema is `schema/records.schema.json` (draft 2020-12, one self-contained file covering both); the engine does not validate at run time.
+
+## Why not SARIF
+
+The engine collects each tool's native output and does not produce or read SARIF. Checked on two platforms with the sample tree: GCC 15.2 and cppcheck 2.19 can emit SARIF 2.1.0, GCC 12.2 and cppcheck 2.10 cannot, and clang-tidy (14 and 21) cannot on either. The native formats exist on every platform, so they are always collected: cppcheck XML, compiler and clang-tidy diagnostics as text, JUnit XML, gcovr JSON. Handling SARIF as well would add a second code path for the same findings on the newer platforms only, with no finding gained. If a consumer ever needs SARIF, it is to be derived from the records, not collected from the tools.

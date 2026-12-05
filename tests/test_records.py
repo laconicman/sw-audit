@@ -330,6 +330,43 @@ class RecordToolsTest(unittest.TestCase):
             validator = schema_validator()
             self.assertEqual(list(validator.iter_errors(run)), [])
 
+    @unittest.skipUnless(jsonschema_available(),
+                         "jsonschema not installed")
+    def test_step_record_with_metrics_validates(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = self.make_out(td)
+            r = run_record(
+                "step", "--out", out, "--step", "static-a",
+                "--verdict", "FINDINGS", "--detail", "d",
+                "--metric", "findings_located", "3",
+                "--metric", "incomplete", "0")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(os.path.join(out, "records", "static-a.json"),
+                      encoding="utf-8") as fh:
+                rec = json.load(fh)
+            validator = schema_validator()
+            self.assertEqual(list(validator.iter_errors(rec)), [])
+
+    @unittest.skipUnless(jsonschema_available(),
+                         "jsonschema not installed")
+    def test_run_with_from_sha256_validates(self):
+        """An ingest run's inputs carry a third digest."""
+        with tempfile.TemporaryDirectory() as td:
+            out = self.make_run(td, {"static-a": "OK"})
+            write_file(os.path.join(out, "inputs"),
+                       "tree sha256 %s\nvav sha256 %s\n"
+                       "from sha256 %s\n"
+                       % ("a" * 64, "b" * 64, "c" * 64))
+            r = run_record("run", "--out", out, "--engine", "eng-1",
+                           "--steps", "static-a")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(os.path.join(out, "run.json"),
+                      encoding="utf-8") as fh:
+                run = json.load(fh)
+            self.assertEqual(run["inputs"]["from_sha256"], "c" * 64)
+            validator = schema_validator()
+            self.assertEqual(list(validator.iter_errors(run)), [])
+
 
 @unittest.skipUnless(bash_major() >= 4, "sw-audit needs bash >= 4")
 class RecordEngineTest(EngineTestCase):
@@ -458,6 +495,31 @@ class RecordEngineTest(EngineTestCase):
                     self.assertEqual(
                         os.path.exists(os.path.join(out, "run.json")),
                         want_run)
+
+    def test_check_run_agrees_never_seals(self):
+        """check_run_agrees is the agreement half seal_run shares
+        with ingest: it returns the status rc or 3 on disagreement,
+        and never writes sealed - an ingest --out stays unsealed."""
+        common = os.path.join(ROOT, "lib", "common.sh")
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out")
+            write_file(os.path.join(out, "status.txt"),
+                       "OK\n%-10s OK \n" % "provenance")
+            write_file(os.path.join(out, ".status", "provenance"),
+                       "provenance\tOK\t\n")
+            write_file(os.path.join(out, "run.json"), "{}\n")
+            script = ("set -u; . '%s'; STATUS_STEPS=(provenance); "
+                      "OUT='%s'; check_run_agrees 0; echo \"$?\""
+                      % (common, out))
+            r = subprocess.run(["bash", "-c", script],
+                               capture_output=True, text=True,
+                               timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.strip(), "0")
+            self.assertFalse(os.path.exists(
+                os.path.join(out, "sealed")))
+            self.assertTrue(os.path.exists(
+                os.path.join(out, "run.json")))
 
     def test_unclearable_evidence_gives_empty_record(self):
         """When fresh_evidence cannot clear a stale path the step

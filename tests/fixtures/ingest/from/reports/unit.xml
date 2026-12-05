@@ -1,0 +1,7 @@
+<?xml version="1.0" ?>
+<testsuite name="unit" tests="4" failures="0" errors="0" skipped="1">
+  <testcase name="alpha" time="0.01"/>
+  <testcase name="beta" time="0.02"/>
+  <testcase name="gamma" time="0.01"><skipped/></testcase>
+  <testcase name="delta" time="0.03"/>
+</testsuite>

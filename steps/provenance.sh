@@ -10,7 +10,7 @@
 step_provenance() {
     fresh_evidence provenance || return
     local td tv pf=$OUT/provenance.txt inf=$OUT/inputs
-    local ot ov note='' which=''
+    local ot ov of='' fd='' note='' which=''
     td=$(dir_digest "$TREE") || {
         set_status provenance ERROR 'cannot digest tree'
         return
@@ -29,6 +29,19 @@ step_provenance() {
         note="${note}vav changed during the run: now sha256 $tv"$'\n'
         which="${which:+$which }vav"
     fi
+    # ingest runs bind the foreign report folder as a third input and
+    # get the same drift check; other runs keep the file's shape
+    if [ -n "$FROM" ]; then
+        fd=$(dir_digest "$FROM") || {
+            set_status provenance ERROR 'cannot digest from'
+            return
+        }
+        of=$(bound_digest "$inf" from)
+        if [ "$fd" != "$of" ]; then
+            note="${note}from changed during the run: now sha256 $fd"$'\n'
+            which="${which:+$which }from"
+        fi
+    fi
     {
         printf 'run id %s\n' "$RUN_ID"
         printf 'engine %s\n' "$(engine_id)"
@@ -38,6 +51,7 @@ step_provenance() {
         printf 'vav %s\n' \
             "$(git_id "$VAV" || echo 'not a git checkout')"
         printf 'vav sha256 %s\n' "$ov"
+        [ -z "$of" ] || printf 'from sha256 %s\n' "$of"
         [ -z "$note" ] || printf '%s' "$note"
     } > "$pf" || {
         set_status provenance ERROR "cannot write $(status_rel "$pf")"

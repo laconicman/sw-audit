@@ -1,0 +1,562 @@
+#!/usr/bin/env python3
+"""Tests for 'sw-audit ingest' and tools/ingest.py."""
+
+import hashlib
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+
+from helpers import (
+    HERE, ROOT, EngineTestCase, bash_major, snapshot, write_file)
+
+FIXTURE_INGEST = os.path.join(HERE, "fixtures", "ingest")
+INGEST_TREE = os.path.join(FIXTURE_INGEST, "tree")
+INGEST_VAV = os.path.join(FIXTURE_INGEST, "vav")
+INGEST_FROM = os.path.join(FIXTURE_INGEST, "from")
+
+INGEST_TOOL = os.path.join(ROOT, "tools", "ingest.py")
+RECORD_TOOL = os.path.join(ROOT, "tools", "record.py")
+
+
+def run_ingest_tool(*args):
+    return subprocess.run(["python3", INGEST_TOOL, *args],
+                          capture_output=True, text=True, timeout=30)
+
+
+def slurp(path, binary=False):
+    with open(path, "rb" if binary else "r",
+              encoding=None if binary else "utf-8") as fh:
+        return fh.read()
+
+
+def load_json(path):
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+class IngestToolTest(unittest.TestCase):
+    """tools/ingest.py: verdict line + metric lines on stdout, a
+    deterministic summary file."""
+
+    def run_diag(self, text, td, name="report.txt"):
+        path = os.path.join(td, name)
+        write_file(path, text)
+        summary = os.path.join(td, "summary.txt")
+        r = run_ingest_tool("diagnostics-text", path,
+                            "--summary", summary)
+        return r, summary
+
+    def test_located_and_unlocated_counted(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, summary = self.run_diag(
+                "src/a.c:1:2: warning: one [id-a]\n"
+                "src/b.c:3: warning: two\n"
+                "warning: stray [id-b]\n"
+                "error: bad [id-c]\n", td)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(
+                r.stdout.splitlines()[0],
+                "FINDINGS\t4 findings (2 without a location)")
+            self.assertEqual(
+                r.stdout.splitlines()[1:],
+                ["findings_located\t2", "findings_unlocated\t2",
+                 "incomplete\t0"])
+            text = slurp(summary)
+            self.assertIn("findings_located: 2", text)
+            self.assertIn("findings_unlocated: 2", text)
+            self.assertIn("src/a.c:1:2: warning: one [id-a]", text)
+            self.assertIn("src/b.c:3: warning: two", text)
+            self.assertIn("1 x error: bad [id-c]", text)
+            self.assertIn("1 x warning: stray [id-b]", text)
+
+    def test_context_lines_ignored(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, _ = self.run_diag(
+                "Checking 1 file ...\n"
+                "note: a note is context\n"
+                "src/a.c:4:5: note: still context\n"
+                "random noise\n", td)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.splitlines()[0],
+                             "OK\tno diagnostics")
+            self.assertEqual(
+                r.stdout.splitlines()[1:],
+                ["findings_located\t0", "findings_unlocated\t0",
+                 "incomplete\t0"])
+
+    def test_ansi_stripped(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, _ = self.run_diag(
+                "\x1b[01m\x1b[Ksrc/a.c:1:1: warning: hi [w]\x1b[m\n",
+                td)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.splitlines()[0],
+                             "FINDINGS\t1 findings (0 without a "
+                             "location)")
+
+    def test_empty_report_ok_zeros(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, summary = self.run_diag("", td)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.splitlines()[0],
+                             "OK\tno diagnostics")
+            text = slurp(summary)
+            self.assertIn("findings_located: 0", text)
+            self.assertIn("findings without a location:\n  none", text)
+
+    def test_incomplete_ids_error(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, _ = self.run_diag(
+                "src/a.c:1:1: error: syntax error [syntaxError]\n"
+                "src/a.c:2:1: warning: fine [someCheck]\n", td)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(
+                r.stdout.splitlines()[0],
+                "ERROR\tanalysis incomplete: syntaxError "
+                "(1 diagnostics)")
+            self.assertEqual(r.stdout.splitlines()[3], "incomplete\t1")
+
+    def test_unlocated_incomplete_counted(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, _ = self.run_diag(
+                "error: cannot parse [internalError]\n", td)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(
+                r.stdout.splitlines()[0],
+                "ERROR\tanalysis incomplete: internalError "
+                "(1 diagnostics)")
+            self.assertEqual(r.stdout.splitlines()[1],
+                             "findings_located\t0")
+            self.assertEqual(r.stdout.splitlines()[2],
+                             "findings_unlocated\t1")
+
+    def test_unreadable_report_fails(self):
+        r = run_ingest_tool("diagnostics-text",
+                            "/nonexistent/report.txt",
+                            "--summary", "/tmp/x-summary.txt")
+        self.assertEqual(r.returncode, 1)
+
+    def test_junit_ok(self):
+        with tempfile.TemporaryDirectory() as td:
+            xml = os.path.join(td, "unit.xml")
+            write_file(xml, """<?xml version="1.0" ?>
+<testsuite name="u" tests="3" failures="0" errors="0" skipped="1">
+  <testcase name="a" time="0.1"/>
+  <testcase name="b" time="0.1"><skipped/></testcase>
+  <testcase name="c" time="0.1"/>
+</testsuite>
+""")
+            summary = os.path.join(td, "summary.txt")
+            r = run_ingest_tool("junit", xml, "--summary", summary)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.splitlines()[0],
+                             "OK\t3 tests, 1 skipped")
+            self.assertEqual(
+                r.stdout.splitlines()[1:],
+                ["tests\t3", "failures\t0", "errors\t0", "skipped\t1"])
+            self.assertEqual(
+                slurp(summary),
+                "tests 3, failures 0, errors 0, skipped 1\n"
+                "a passed\nb skipped\nc passed\n")
+
+    def test_junit_failures(self):
+        with tempfile.TemporaryDirectory() as td:
+            xml = os.path.join(td, "unit.xml")
+            write_file(xml, """<?xml version="1.0" ?>
+<testsuite name="u">
+  <testcase name="a"><failure/></testcase>
+  <testcase name="b"><error/></testcase>
+  <testcase name="c"/>
+</testsuite>
+""")
+            r = run_ingest_tool("junit", xml,
+                                "--summary",
+                                os.path.join(td, "s.txt"))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(
+                r.stdout.splitlines()[0],
+                "FAIL\t1 failures, 1 errors of 3 tests")
+
+    def test_junit_zero_tests(self):
+        with tempfile.TemporaryDirectory() as td:
+            xml = os.path.join(td, "unit.xml")
+            write_file(xml, '<testsuite name="u"></testsuite>\n')
+            r = run_ingest_tool("junit", xml,
+                                "--summary",
+                                os.path.join(td, "s.txt"))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.splitlines()[0],
+                             "ERROR\tno tests in the report")
+
+    def test_junit_malformed(self):
+        with tempfile.TemporaryDirectory() as td:
+            xml = os.path.join(td, "unit.xml")
+            write_file(xml, "<testsuite>")
+            r = run_ingest_tool("junit", xml,
+                                "--summary",
+                                os.path.join(td, "s.txt"))
+            self.assertNotEqual(r.returncode, 0)
+
+    def test_unknown_format(self):
+        r = run_ingest_tool("xml", "x", "--summary", "y")
+        self.assertEqual(r.returncode, 2)
+
+    def test_summary_deterministic(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "r.txt")
+            write_file(path, "b.c:2:1: warning: z [i]\n"
+                            "a.c:1:1: warning: a\n")
+            sums = []
+            for i in range(2):
+                s = os.path.join(td, f"s{i}.txt")
+                r = run_ingest_tool("diagnostics-text", path,
+                                    "--summary", s)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                sums.append(slurp(s, binary=True))
+            self.assertEqual(sums[0], sums[1])
+
+
+class IngestRecordToolTest(unittest.TestCase):
+    """tools/record.py: --metric and the run's from_sha256 input."""
+
+    def run_record(self, out, *args):
+        return subprocess.run(
+            ["python3", RECORD_TOOL, *args, "--out", out],
+            capture_output=True, text=True, timeout=30)
+
+    def test_metric_written(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out")
+            os.makedirs(out)
+            r = subprocess.run(
+                ["python3", RECORD_TOOL, "step", "--out", out,
+                 "--step", "static-a", "--verdict", "FINDINGS",
+                 "--detail", "d",
+                 "--metric", "findings_located", "3",
+                 "--metric", "incomplete", "0"],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            rec = load_json(os.path.join(
+                out, "records", "static-a.json"))
+            self.assertEqual(
+                rec["metrics"],
+                {"findings_located": 3, "incomplete": 0})
+
+    def test_metric_absent_without_flag(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out")
+            os.makedirs(out)
+            r = subprocess.run(
+                ["python3", RECORD_TOOL, "step", "--out", out,
+                 "--step", "s", "--verdict", "OK", "--detail", ""],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            rec = load_json(os.path.join(out, "records",
+                                           "s.json"))
+            self.assertNotIn("metrics", rec)
+
+    def test_metric_bad_name_or_value(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out")
+            os.makedirs(out)
+            for name, value in (("Bad", "1"), ("a b", "1"),
+                                ("ok_name", "-1"), ("ok_name", "1.5"),
+                                ("ok_name", "x")):
+                with self.subTest(name=name, value=value):
+                    r = subprocess.run(
+                        ["python3", RECORD_TOOL, "step", "--out", out,
+                         "--step", "s", "--verdict", "OK",
+                         "--detail", "",
+                         "--metric", name, value],
+                        capture_output=True, text=True, timeout=30)
+                    self.assertEqual(r.returncode, 2,
+                                     (name, value, r.stderr))
+
+    def test_run_from_sha256(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out")
+            os.makedirs(os.path.join(out, "records"))
+            write_file(os.path.join(out, "inputs"),
+                       "tree sha256 %s\nvav sha256 %s\n"
+                       "from sha256 %s\n"
+                       % ("a" * 64, "b" * 64, "c" * 64))
+            write_file(os.path.join(out, "run-id"), "r-1\n")
+            r = subprocess.run(
+                ["python3", RECORD_TOOL, "run", "--out", out,
+                 "--engine", "test", "--steps", "s"],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            run = load_json(os.path.join(out, "run.json"))
+            self.assertEqual(run["inputs"]["from_sha256"], "c" * 64)
+
+
+@unittest.skipUnless(bash_major() >= 4, "engine needs bash >= 4")
+class IngestEngineTest(EngineTestCase):
+    """The ingest command end to end on the fixture."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.dir = self.td.name
+
+    def ingest_args(self, out, frm=INGEST_FROM, vav=INGEST_VAV):
+        return ("ingest", "--tree", INGEST_TREE, "--vav", vav,
+                "--from", frm, "--out", out)
+
+    def run_ingest(self, out, **kw):
+        return self.run_engine(*self.ingest_args(out, **kw))
+
+    def read_record(self, out, step):
+        with open(os.path.join(out, "records", f"{step}.json"),
+                  encoding="utf-8") as fh:
+            return json.load(fh)
+
+    def test_fixture_run(self):
+        out = os.path.join(self.dir, "out")
+        before = snapshot(INGEST_FROM)
+        r = self.run_ingest(out)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        status = slurp(os.path.join(out, "status.txt")) \
+            .splitlines()
+        self.assertEqual(status[0], "ERROR")
+        self.assertEqual(
+            [ln.split()[0] for ln in status[1:]],
+            ["static-a", "static-b", "unit", "provenance"])
+        self.assertIn("static-a   FINDINGS", "\n".join(status))
+        self.assertIn("static-b   ERROR", "\n".join(status))
+        self.assertIn("unit       OK", "\n".join(status))
+        self.assertIn("provenance OK", "\n".join(status))
+
+        rec_a = self.read_record(out, "static-a")
+        self.assertEqual(rec_a["verdict"], "FINDINGS")
+        self.assertEqual(rec_a["detail"],
+                         "5 findings (2 without a location)")
+        self.assertEqual(
+            rec_a["metrics"],
+            {"findings_located": 3, "findings_unlocated": 2,
+             "incomplete": 0})
+        rec_b = self.read_record(out, "static-b")
+        self.assertEqual(rec_b["verdict"], "ERROR")
+        self.assertEqual(
+            rec_b["detail"],
+            "analysis incomplete: syntaxError (1 diagnostics)")
+        rec_u = self.read_record(out, "unit")
+        self.assertEqual(rec_u["verdict"], "OK")
+        self.assertEqual(rec_u["detail"], "4 tests, 1 skipped")
+        self.assertEqual(
+            rec_u["metrics"],
+            {"tests": 4, "failures": 0, "errors": 0, "skipped": 1})
+
+        # evidence: the copied report and summary are listed with
+        # digests matching the files under --out
+        ev = {e["path"]: e for e in rec_a["evidence"]}
+        for rel in ("ingest/static-a/report/static-a.txt",
+                    "ingest/static-a/summary.txt"):
+            self.assertIn(rel, ev)
+            data = slurp(os.path.join(out, rel), binary=True)
+            self.assertEqual(
+                ev[rel]["sha256"],
+                hashlib.sha256(data).hexdigest())
+            self.assertEqual(ev[rel]["bytes"], len(data))
+        # the copied report is the foreign original's content
+        self.assertEqual(
+            slurp(os.path.join(out, "ingest/static-a/report",
+                               "static-a.txt"), binary=True),
+            slurp(os.path.join(INGEST_FROM,
+                               "reports/static-a.txt"), binary=True))
+
+        run = load_json(os.path.join(out, "run.json"))
+        self.assertEqual(run["exit_code"], 2)
+        self.assertEqual(run["verdict"], "ERROR")
+        self.assertIn("from_sha256", run["inputs"])
+        self.assertEqual(
+            [s["step"] for s in run["steps"]],
+            ["static-a", "static-b", "unit", "provenance"])
+        self.assertFalse(os.path.exists(os.path.join(out, "sealed")))
+
+        # the config that was asked for, and the bound from digest
+        cfg = slurp(os.path.join(out, "logs",
+                                  "ingest-config.txt"))
+        self.assertIn('check = "static-a"', cfg)
+        inputs = slurp(os.path.join(out, "inputs"))
+        self.assertIn("from sha256 ", inputs)
+        prov = slurp(os.path.join(out, "provenance.txt"))
+        self.assertIn("from sha256 ", prov)
+        # --from is never written
+        self.assertEqual(snapshot(INGEST_FROM), before)
+
+    def write_vav(self, name, entries):
+        """A vav dir whose project.toml has exactly the given
+        [[ingest]] entries (check/format/report triples)."""
+        vav = os.path.join(self.dir, name)
+        os.makedirs(vav)
+        lines = ['name = "ingest-%s"' % name, 'analyse = ["src"]', ""]
+        for check, fmt, rep in entries:
+            lines += ["[[ingest]]", f'check = "{check}"',
+                      f'format = "{fmt}"', f'report = "{rep}"', ""]
+        write_file(os.path.join(vav, "project.toml"), "\n".join(lines))
+        return vav
+
+    def test_clean_entries_exit_0(self):
+        vav = self.write_vav("vav-ok", [
+            ("unit", "junit", "reports/unit.xml")])
+        out = os.path.join(self.dir, "out-ok")
+        r = self.run_ingest(out, vav=vav)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("unit       OK", read_status_text(out))
+
+    def test_findings_only_exit_1(self):
+        vav = self.write_vav("vav-f", [
+            ("static-a", "diagnostics-text",
+             "reports/static-a.txt")])
+        out = os.path.join(self.dir, "out-f")
+        r = self.run_ingest(out, vav=vav)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("static-a   FINDINGS", read_status_text(out))
+
+    def test_missing_report_errors_others_continue(self):
+        vav = self.write_vav("vav-m", [
+            ("gone", "junit", "reports/absent.xml"),
+            ("unit", "junit", "reports/unit.xml")])
+        out = os.path.join(self.dir, "out-m")
+        r = self.run_ingest(out, vav=vav)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        status = read_status_text(out)
+        self.assertIn("gone       ERROR", status)
+        self.assertIn("unit       OK", status)
+        rec = self.read_record(out, "gone")
+        self.assertEqual(rec["verdict"], "ERROR")
+        self.assertIn("report missing", rec["detail"])
+        self.assertEqual(rec["evidence"], [])
+
+    def test_report_named_summary_txt(self):
+        """A foreign report literally named summary.txt must not be
+        overwritten by the generated summary: the copy lives under
+        report/, both files are evidence, digests match."""
+        frm = os.path.join(self.dir, "from-sum")
+        os.makedirs(os.path.join(frm, "reports"))
+        report_text = "src/app.c:3:1: warning: named [w]\n"
+        write_file(os.path.join(frm, "reports", "summary.txt"),
+                   report_text)
+        vav = self.write_vav("vav-sum", [
+            ("summ", "diagnostics-text", "reports/summary.txt")])
+        out = os.path.join(self.dir, "out-sum")
+        r = self.run_ingest(out, frm=frm, vav=vav)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        rec = self.read_record(out, "summ")
+        self.assertEqual(rec["verdict"], "FINDINGS")
+        ev = {e["path"]: e for e in rec["evidence"]}
+        for rel in ("ingest/summ/report/summary.txt",
+                    "ingest/summ/summary.txt"):
+            self.assertIn(rel, ev)
+        copied = slurp(os.path.join(out, "ingest/summ/report",
+                                    "summary.txt"), binary=True)
+        generated = slurp(os.path.join(out, "ingest/summ",
+                                       "summary.txt"))
+        self.assertEqual(copied.decode(), report_text)
+        self.assertNotEqual(copied, generated.encode())
+        self.assertEqual(
+            ev["ingest/summ/report/summary.txt"]["sha256"],
+            hashlib.sha256(copied).hexdigest())
+        self.assertEqual(
+            ev["ingest/summ/summary.txt"]["sha256"],
+            hashlib.sha256(generated.encode()).hexdigest())
+
+    def test_symlink_escaping_from_refused(self):
+        frm = os.path.join(self.dir, "from-link")
+        os.makedirs(os.path.join(frm, "reports"))
+        outside = os.path.join(self.dir, "outside.txt")
+        write_file(outside, "src/a.c:1:1: warning: x [w]\n")
+        os.symlink(outside, os.path.join(frm, "reports", "evil.txt"))
+        vav = self.write_vav("vav-s", [
+            ("evil", "diagnostics-text", "reports/evil.txt")])
+        out = os.path.join(self.dir, "out-s")
+        r = self.run_ingest(out, frm=frm, vav=vav)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        rec = self.read_record(out, "evil")
+        self.assertEqual(rec["verdict"], "ERROR")
+        self.assertIn("leaves --from", rec["detail"])
+        self.assertFalse(
+            os.path.exists(os.path.join(out, "ingest", "evil")))
+
+    def test_nonempty_out_refused(self):
+        out = os.path.join(self.dir, "out-used")
+        os.makedirs(out)
+        write_file(os.path.join(out, "stale.txt"), "x\n")
+        r = self.run_ingest(out)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("absent or empty", r.stderr)
+
+    def test_empty_ingest_list_refused(self):
+        vav = self.write_vav("vav-e", [])
+        out = os.path.join(self.dir, "out-e")
+        r = self.run_ingest(out, vav=vav)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("no [[ingest]] entries", r.stderr)
+
+    def test_step_and_all_refused_on_ingest_out(self):
+        out = os.path.join(self.dir, "out-r")
+        r = self.run_ingest(out)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        for args in (("versions", "--tree", INGEST_TREE, "--vav",
+                      INGEST_VAV, "--out", out, "--work",
+                      os.path.join(self.dir, "w1")),
+                     ("all", "--tree", INGEST_TREE, "--vav",
+                      INGEST_VAV, "--out", out, "--work",
+                      os.path.join(self.dir, "w2"))):
+            with self.subTest(cmd=args[0]):
+                rr = self.run_engine(*args)
+                self.assertEqual(rr.returncode, 2, rr.stderr)
+                self.assertIn("ingest run", rr.stderr)
+
+    def test_record_refused_on_ingest_out(self):
+        out = os.path.join(self.dir, "out-rec")
+        r = self.run_ingest(out)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        ref = os.path.join(self.dir, "ref")
+        os.makedirs(ref)
+        rr = self.run_engine("record", "--out", out, "--ref", ref)
+        self.assertEqual(rr.returncode, 2, rr.stderr)
+
+    def test_flag_rules(self):
+        out = os.path.join(self.dir, "out-fg")
+        work = os.path.join(self.dir, "work-fg")
+        # --from belongs to no other command
+        r = self.run_engine(
+            "versions", "--tree", INGEST_TREE, "--vav", INGEST_VAV,
+            "--out", out, "--work", work, "--from", INGEST_FROM)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("usage", r.stderr)
+        # --work is not used by ingest
+        r = self.run_engine(*self.ingest_args(out), "--work", work)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("usage", r.stderr)
+        # --ref is not taken by ingest
+        r = self.run_engine(*self.ingest_args(out), "--ref", work)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("usage", r.stderr)
+        # --from is required
+        r = self.run_engine(
+            "ingest", "--tree", INGEST_TREE, "--vav", INGEST_VAV,
+            "--out", out)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--from", r.stderr)
+        # --from belongs to no other command, record/compare included
+        for cmd in ("record", "compare"):
+            with self.subTest(cmd=cmd):
+                rr = self.run_engine(
+                    cmd, "--out", out, "--ref", work,
+                    "--from", INGEST_FROM)
+                self.assertEqual(rr.returncode, 2)
+                self.assertIn("usage", rr.stderr)
+
+
+def read_status_text(out):
+    with open(os.path.join(out, "status.txt"), encoding="utf-8") as fh:
+        return fh.read()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -14,7 +14,9 @@ The dynamic steps expect a CMake/CTest project: `build` configures and compiles 
 
 Two commands are not steps: `record` saves the deterministic summaries of a finished run as a **reference** - the engine's own regression evidence, tied to the exact tool versions, options and inputs it was recorded with - and `compare` diffs a finished run against one (see `docs/references.md`). Both take only `--out` and `--ref` and never write into `--out`.
 
-## The five paths
+`ingest` is the third non-step command: where the platform runs the tools in its own CI jobs, `ingest --from DIR` reads the reports those jobs published - as `project.toml`'s `[[ingest]]` entries describe them - and produces the same records and `run.json` an `all` run would, without ever sealing the output (see `docs/ingest.md`).
+
+## The six paths
 
 The engine never derives one location from another:
 
@@ -23,10 +25,13 @@ The engine never derives one location from another:
 - **`--vav`** - the description folder holding `project.toml`, which must be a regular file (a symlink is rejected). Must exist; never written.
 - **`--out`** - evidence of this run: `status.txt`, `run-id`, `inputs`, `provenance.txt`, `logs/`, `sast/` (static-analysis reports), `coverage/`, `tests/`, `records/` (one JSON record per step), `run.json` (the `all` run's aggregate, see `docs/records.md`) and `sealed` (marks a complete `all` output). Created if absent.
 - **`--work`** - build products and caches. Default `$PWD/sw-audit-work`; created if absent. `<work>/tools/bin` is prepended to `PATH`, so user-installed tools land there.
+- **`--from`** - the foreign report folder of `ingest`: must exist, never written, disjoint from `--out` in both directions. Ingest only; `--work` is not used by it.
 
 `--out` and `--work` must be disjoint from `--tree`, `--vav` and the engine directory and from each other, in both directions - neither may equal, contain or lie inside the other (`--tree` and `--vav` are unconstrained relative to each other). All paths are resolved to absolute form before use.
 
-An `--out` is bound to its inputs: on first use the engine digests `--tree` and `--vav` and records them in `<out>/inputs` next to `run-id`. A later command on the same `--out` with different inputs is refused (exit 2, "use a new --out"), so evidence of one run is never mixed with another's. The digest is taken at the start of every command and confirmed again at the end by the `provenance` step, which reports `ERROR` ("changed during the run") if the tree or description folder changed mid-run.
+Every tool's output is kept in its native format - cppcheck XML, diagnostics text, JUnit XML, gcovr JSON; `docs/records.md` says why SARIF is not among them.
+
+An `--out` is bound to its inputs: on first use the engine digests `--tree` and `--vav` - and `--from` for `ingest` - and records them in `<out>/inputs` next to `run-id`. A later command on the same `--out` with different inputs is refused (exit 2, "use a new --out"), so evidence of one run is never mixed with another's. The digest is taken at the start of every command and confirmed again at the end by the `provenance` step, which reports `ERROR` ("changed during the run") if the tree, description folder or report folder changed mid-run.
 
 ## Verdicts and exit codes
 
@@ -58,6 +63,7 @@ When a needed tool is missing the affected step records `ERROR` (the run exits 2
 sw-audit                 entry point (bash)
 lib/common.sh            shared helpers: logging, status, run id, digests
 lib/reference.sh         record/compare: references of finished runs
+lib/ingest.sh            the ingest command's checks over foreign reports
 steps/versions.sh        record the toolchain and environment
 steps/probe.sh           detector self-check: eight probes, expected hits
 steps/build.sh           Release configure+build, in-tree warning list
@@ -72,6 +78,7 @@ config/tools.sh          tool arguments and environment knobs
 probe/p_*.c, p_move.cpp  the eight probes
 tools/project_config.py  project.toml loader (Python >= 3.11, stdlib only)
 tools/junit_summary.py   JUnit totals and per-test verdicts
+tools/ingest.py          foreign CI report -> verdict, metrics, summary
 tools/cov_summary.py     gcovr JSON -> coverage summary
 tools/cov_unexecuted.py  zero-count lines of a gcovr JSON report
 tools/check_instrumented.py  compile_commands marker-flag check
@@ -88,6 +95,7 @@ tests/                   unittest suite and the minimal fixture
 docs/limitations.md      known limitations
 docs/references.md       what a reference is; record and compare
 docs/records.md          step records and run.json
+docs/ingest.md           judging foreign CI reports instead of running tools
 ```
 
 Target runtime: Linux, bash 5, Python >= 3.11 (stdlib only). Tests use stdlib `unittest`.

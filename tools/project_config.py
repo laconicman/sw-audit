@@ -19,7 +19,15 @@ try:
 except ImportError:  # Python older than 3.11 - tomllib is not in stdlib
     tomllib = None
 
-KEYS = ("name", "analyse", "cmake_args")
+KEYS = ("name", "analyse", "cmake_args", "ingest")
+INGEST_FORMATS = ("diagnostics-text", "junit")
+# An [[ingest]] check name may not collide with an engine step or
+# command; kept in sync with STATUS_STEPS in lib/common.sh by hand -
+# this tool cannot read the bash arrays.
+INGEST_RESERVED = frozenset(
+    "versions probe build cppcheck tidy test cov san symbols provenance "
+    "all record compare ingest".split())
+_CHECK_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 # A project name is path-like segments of [A-Za-z0-9_.-]; no empty
 # segments, no leading/trailing slash. The ".." component is rejected
 # separately below.
@@ -41,19 +49,59 @@ def _err(path, msg):
     raise ConfigError(f"project description {path}: {msg}")
 
 
+def _rel_path(path, key, item):
+    """One plain relative path entry: string, not absolute, no empty,
+    '.' or '..' components."""
+    if not isinstance(item, str):
+        _err(path, f"{key}: entry {item!r} is not a string")
+    if item.startswith("/"):
+        _err(path, f"{key}: '{item}' is an absolute path")
+    parts = item.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        _err(path, f"{key}: '{item}' is not a plain relative path")
+    return item
+
+
 def _check_analyse(path, value):
     if not isinstance(value, list) or not value:
         _err(path, "analyse: must be a non-empty list of directory paths")
+    return [_rel_path(path, "analyse", item) for item in value]
+
+
+def _check_ingest(path, value):
+    """The [[ingest]] array of tables: each entry names a foreign
+    check, its report format and the report's path relative to the
+    foreign report folder (--from)."""
+    if not isinstance(value, list):
+        _err(path, "ingest: must be a list of tables")
     out = []
-    for item in value:
-        if not isinstance(item, str):
-            _err(path, f"analyse: entry {item!r} is not a string")
-        if item.startswith("/"):
-            _err(path, f"analyse: '{item}' is an absolute path")
-        parts = item.split("/")
-        if any(part in ("", ".", "..") for part in parts):
-            _err(path, f"analyse: '{item}' is not a plain relative path")
-        out.append(item)
+    seen = set()
+    for i, entry in enumerate(value):
+        if not isinstance(entry, dict):
+            _err(path, f"ingest: entry {i} is not a table")
+        keys = set(entry)
+        if keys != {"check", "format", "report"}:
+            _err(path, f"ingest: entry {i} must have exactly the keys "
+                       "check, format, report")
+        check = entry["check"]
+        if not isinstance(check, str) \
+                or not _CHECK_NAME_RE.fullmatch(check):
+            _err(path, f"ingest: check {check!r} is not a valid name")
+        if check in INGEST_RESERVED:
+            _err(path, f"ingest: check '{check}' is reserved")
+        if check in seen:
+            _err(path, f"ingest: duplicate check '{check}'")
+        seen.add(check)
+        fmt = entry["format"]
+        if fmt not in INGEST_FORMATS:
+            _err(path, f"ingest: format {fmt!r} is not one of "
+                       f"{list(INGEST_FORMATS)}")
+        report = _rel_path(path, f"ingest entry {i} report",
+                           entry["report"])
+        if any(ord(c) < 32 or ord(c) == 127 for c in report):
+            _err(path, f"ingest: report {report!r} contains a "
+                       "control character")
+        out.append({"check": check, "format": fmt, "report": report})
     return out
 
 
@@ -105,7 +153,9 @@ def load(path):
         _err(path, "missing required key analyse")
     analyse = _check_analyse(path, cfg["analyse"])
     cmake_args = _check_cmake_args(path, cfg.get("cmake_args", []))
-    return {"name": name, "analyse": analyse, "cmake_args": cmake_args}
+    ingest = _check_ingest(path, cfg.get("ingest", []))
+    return {"name": name, "analyse": analyse, "cmake_args": cmake_args,
+            "ingest": ingest}
 
 
 def _array(values):
@@ -117,6 +167,9 @@ def emit(cfg):
         f"PROJECT_NAME={shlex.quote(cfg['name'])}\n"
         f"ANALYSE={_array(cfg['analyse'])}\n"
         f"CMAKE_ARGS={_array(cfg['cmake_args'])}\n"
+        f"INGEST_CHECKS={_array([e['check'] for e in cfg['ingest']])}\n"
+        f"INGEST_FORMATS={_array([e['format'] for e in cfg['ingest']])}\n"
+        f"INGEST_REPORTS={_array([e['report'] for e in cfg['ingest']])}\n"
     )
 
 
@@ -126,11 +179,17 @@ def _toml_list(values):
 
 
 def show(cfg):
-    return (
+    import json
+    out = (
         f"name = {cfg['name']}\n"
         f"analyse = {_toml_list(cfg['analyse'])}\n"
         f"cmake_args = {_toml_list(cfg['cmake_args'])}\n"
     )
+    for e in cfg["ingest"]:
+        out += ("ingest = {check = %s, format = %s, report = %s}\n"
+                % (json.dumps(e["check"]), json.dumps(e["format"]),
+                   json.dumps(e["report"])))
+    return out
 
 
 def main(argv):
