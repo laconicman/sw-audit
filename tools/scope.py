@@ -176,30 +176,47 @@ def coverage_files(path, tree):
     return out
 
 
-def ran_test_names(path):
-    """-> the names of the JUnit test cases whose outcome is not
-    skipped (junit_summary's per-case verdicts: a failed or errored
-    case still ran)."""
+def test_outcomes(path):
+    """-> {name: [verdict, ...]} - every JUnit case of unit.xml by
+    its bare name."""
     _tests, _failures, _errors, _skipped, rows = \
         junit_summary.summarize(path)
-    return {name for name, verdict in rows if verdict != "skipped"}
+    out = {}
+    for name, verdict in rows:
+        out.setdefault(name, []).append(verdict)
+    return out
 
 
-def tested_executables(path, build, ran):
-    """-> build-relative paths of the command[0] of every registered
-    CTest test that ran. command[0] is resolved against the test's
-    WORKING_DIRECTORY (the build dir when absent); a command that is
-    not a build-relative path - a wrapper script, a system tool -
-    simply matches no executable."""
+def tested_executables(path, build, outcomes):
+    """-> build-relative paths of the command[0] of every CTest test
+    that ran. outcomes is test_outcomes() of unit.xml. A name is
+    credited only when it is registered exactly once in the listing
+    and every JUnit case of that name ran: the report joins cases by
+    bare name, so a duplicate registration or a skipped namesake
+    credits nothing and its executables stay untested. command[0] is
+    resolved against the test's WORKING_DIRECTORY (the build dir
+    when absent); a command that is not a build-relative path - a
+    wrapper script, a system tool - simply matches no executable."""
     data = load_json(path)
     tests = data.get("tests")
     if not isinstance(tests, list):
         raise ValueError("no tests list")
+    counts = {}
+    for test in tests:
+        if isinstance(test, dict) \
+                and isinstance(test.get("name"), str):
+            n = test["name"]
+            counts[n] = counts.get(n, 0) + 1
     build_real = os.path.realpath(build)
     out = set()
     for test in tests:
-        if not isinstance(test, dict) \
-                or test.get("name") not in ran:
+        if not isinstance(test, dict):
+            continue
+        name = test.get("name")
+        verdicts = outcomes.get(name)
+        if not isinstance(name, str) or counts.get(name) != 1 \
+                or not verdicts \
+                or any(v == "skipped" for v in verdicts):
             continue
         cmd = test.get("command")
         if not isinstance(cmd, list) or not cmd \
@@ -325,13 +342,15 @@ def main(argv):
         print("ERROR\tcannot check: coverage report")
         return 0
     try:
-        ran = ran_test_names(os.path.join(out, "tests", "unit.xml"))
+        outcomes = test_outcomes(
+            os.path.join(out, "tests", "unit.xml"))
     except (OSError, ValueError):
         print("ERROR\tcannot check: test report")
         return 0
     try:
         tested = tested_executables(
-            os.path.join(scope_dir, "ctest-tests.json"), build, ran)
+            os.path.join(scope_dir, "ctest-tests.json"), build,
+            outcomes)
     except (OSError, ValueError):
         print("ERROR\tcannot check: ctest listing")
         return 0

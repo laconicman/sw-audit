@@ -307,6 +307,56 @@ class ScopeToolTest(unittest.TestCase):
         r = self.run_scope()
         self.assertEqual(self.verdict(r), "OK\tscope complete")
 
+    def test_duplicate_ctest_names_credit_nothing(self):
+        """The JUnit report joins cases by bare name: a name
+        registered twice credits no executable whatever the cases
+        say; a single registration whose cases all ran is credited."""
+        self.tree_write("src/a.c")
+        a = os.path.join(self.tree, "src", "a.c")
+        self.depfile("src/a.c", [a])
+        exe_a = os.path.join(self.build, "exe-a")
+        exe_b = os.path.join(self.build, "exe-b")
+
+        def prop():
+            return {"name": "WORKING_DIRECTORY", "value": self.build}
+
+        two = {"tests": [
+            {"name": "smoke", "command": [exe_a],
+             "properties": [prop()]},
+            {"name": "smoke", "command": [exe_b],
+             "properties": [prop()]}]}
+        # one passed case, one skipped namesake: ambiguous
+        self.inputs(["src/a.c"], covered=["src/a.c"], exes=[],
+                    ctest=two)
+        write_file(os.path.join(self.out, "tests", "unit.xml"),
+                   "<testsuite>\n"
+                   '<testcase name="smoke"></testcase>\n'
+                   '<testcase name="smoke"><skipped/></testcase>\n'
+                   "</testsuite>\n")
+        r = self.run_scope("--exe", "exe-a", "--exe", "exe-b")
+        self.assertEqual(
+            self.verdict(r),
+            "ERROR\tbeyond the policy: 2 untested")
+        # both cases passed: still ambiguous by registration count
+        write_file(os.path.join(self.out, "tests", "unit.xml"),
+                   "<testsuite>\n"
+                   '<testcase name="smoke"></testcase>\n'
+                   '<testcase name="smoke"></testcase>\n'
+                   "</testsuite>\n")
+        r = self.run_scope("--exe", "exe-a", "--exe", "exe-b")
+        self.assertEqual(
+            self.verdict(r),
+            "ERROR\tbeyond the policy: 2 untested")
+        # a single registration whose case ran is credited
+        self.inputs(["src/a.c"], covered=["src/a.c"], exes=[],
+                    ran=("smoke",),
+                    ctest={"tests": [
+                        {"name": "smoke", "command": [exe_a],
+                         "properties": [prop()]}]})
+        r = self.run_scope("--exe", "exe-a", "--exe", "exe-b",
+                           "--untested", "exe-b")
+        self.assertEqual(self.verdict(r), "OK\tscope complete")
+
     def test_output_deterministic_no_absolute_paths(self):
         self.tree_write("src/a.c")
         self.tree_write("app/x.cpp")

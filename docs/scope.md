@@ -10,6 +10,8 @@ Tree files are every regular file under `--tree` with a C/C++ source suffix or a
 - **uncovered** - tree files with a source suffix (headers excluded) absent from the `files` of `<out>/coverage/unit.json`, the gcovr report;
 - **untested** - the ELF executables of the release build (the same discovery the `symbols` step uses) that are not the `command[0]` of a CTest test which ran: registered in `ctest --show-only=json-v1`, kept as `<out>/scope/ctest-tests.json`, and not skipped-only in `<out>/tests/unit.xml`.
 
+A CTest name credits an executable only when it is registered exactly once in the listing and every JUnit case of that name ran: the report joins cases by bare name, so a duplicate registration or a skipped namesake credits nothing.
+
 ## The policy
 
 `policy.toml` in `--vav`, beside `project.toml`, is optional; an absent file means every bound is empty:
