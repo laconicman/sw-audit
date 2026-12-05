@@ -139,7 +139,7 @@ cmd_system() { # [--bundle DIR]
             exit 1
         fi
         if [ "$(id -u)" -eq 0 ]; then
-            apt-get install -y --allow-downgrades --no-install-recommends "${debs[@]}"
+            apt-get install -y --allow-downgrades --no-install-recommends "${debs[@]}" || exit 1
         else
             # shellcheck disable=SC2086
             echo "not root - run this command yourself:"
@@ -252,12 +252,20 @@ cmd_prepare() { # --bundle DIR [--astra-version VER]: offline bundle, stage 1
     done
     pkgs="$pkgs python3-venv"
 
-    # Fresh dirs: no stale .deb leftovers from a previous prepare.
-    # Guard: --bundle accepts any path; never wipe debs/wheels of a
-    # directory that was not meant as a bundle root.
+    # Fresh dirs: no stale .deb leftovers from a previous prepare - but
+    # only wipe what this tool created. debs/wheels without a MANIFEST
+    # may belong to whatever directory the user pointed --bundle at.
     case $bundle in
         /|"$HOME") echo "prepare: refusing --bundle $bundle" >&2; exit 2 ;;
     esac
+    local d
+    for d in debs wheels; do
+        if [ -d "$bundle/$d" ] && [ -n "$(ls -A "$bundle/$d" 2>/dev/null)" ] \
+            && [ ! -f "$bundle/MANIFEST" ]; then
+            echo "prepare: $bundle/$d is not empty and $bundle has no MANIFEST - refusing to wipe it" >&2
+            exit 2
+        fi
+    done
     rm -rf "$bundle/debs" "$bundle/wheels"
     mkdir -p "$bundle/debs" "$bundle/wheels"
 
@@ -293,8 +301,13 @@ EOF
         -o "Dir::Cache=$apt_state/cache"
     )
     mkdir -p "$apt_state/lists/partial" "$apt_state/cache/archives/partial" || exit 1
-    # The _apt sandbox user must be able to write partial downloads.
-    chmod -R a+rwX "$apt_state" || exit 1
+    # The _apt sandbox user must write the partial-download dirs - and
+    # only those: traverse (x) on the parents, rwx on the partials.
+    # Package indices stay private to this user.
+    chmod 711 "$apt_state" "$apt_state/lists" "$apt_state/cache" \
+        "$apt_state/cache/archives" || exit 1
+    chmod 777 "$apt_state/lists/partial" \
+        "$apt_state/cache/archives/partial" || exit 1
 
     echo "== apt: репозитории Astra $astra_version"
     apt-get "${apt_opts[@]}" update -qq || exit 1
@@ -331,6 +344,18 @@ EOF
         python3 -m venv "$tmpv/v" >/dev/null 2>&1 || exit 1
     fi
     vbin="$tmpv/v/bin"
+    # The wheels must fit the TARGET's python, not this host's: Astra
+    # 1.8.x ships python3.11. A prepare host with another python (e.g.
+    # Ubuntu 24.04's 3.12) would produce wheels the target cannot use.
+    # TARGET_PYTHON overrides for other Astra branches.
+    local py_ver
+    py_ver=$("$vbin/python" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || echo '?')
+    if [ "$py_ver" != "${TARGET_PYTHON:-3.11}" ]; then
+        echo "prepare: venv python is $py_ver, target expects ${TARGET_PYTHON:-3.11} (Astra $astra_version)" >&2
+        echo "  - wheels would not fit the target; run prepare in a debian:12" >&2
+        echo "    container or set TARGET_PYTHON to the target's python." >&2
+        exit 1
+    fi
     echo "== pip download gcovr (latest)"
     "$vbin/pip" download --quiet --disable-pip-version-check \
         gcovr -d "$bundle/wheels" || exit 1
