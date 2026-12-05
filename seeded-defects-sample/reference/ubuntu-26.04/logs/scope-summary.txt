@@ -1,0 +1,23 @@
+tree files: 18
+
+== unanalysed: 5 found, 0 beyond the policy
+beyond the policy:
+tolerated by policy:
+  app/main.cpp (app)
+  tests/check.h (tests)
+  tests/test_alloc.cpp (tests)
+  tests/test_locker.c (tests)
+  tests/test_static.cpp (tests)
+
+== uncovered: 4 found, 0 beyond the policy
+beyond the policy:
+tolerated by policy:
+  app/main.cpp (app)
+  tests/test_alloc.cpp (tests)
+  tests/test_locker.c (tests)
+  tests/test_static.cpp (tests)
+
+== untested: 1 found, 0 beyond the policy
+beyond the policy:
+tolerated by policy:
+  locker-app (locker-app)

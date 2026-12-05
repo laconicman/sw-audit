@@ -8,4 +8,5 @@ test       OK
 cov        OK 
 san        FAIL test failure or sanitizer report
 symbols    OK 
+scope      OK scope complete
 provenance OK 

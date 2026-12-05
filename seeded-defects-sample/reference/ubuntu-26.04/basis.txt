@@ -16,6 +16,10 @@ project description:
   name = seeded-defects-sample
   analyse = ["src", "include", "defects"]
   cmake_args = ["-DLOCKER_DEFECTS=ON"]
+verifier policy:
+  unanalysed = ["app", "tests"]
+  uncovered = ["app", "tests"]
+  untested = ["locker-app"]
 environment:
   SAN_CC=gcc
   SAN_CXX=g++
@@ -36,4 +40,4 @@ environment:
   CPLUS_INCLUDE_PATH=
   LIBRARY_PATH=
 tree sha256 515904658d2620644d4624d6213e8ce27f8e0a33230ca1241f3c30b7d33a592a
-vav sha256 bd87d4126f21eaff411d3293790801c524c87ce5ff64f7bc2c48e7d219c02f9b
+vav sha256 fad7629cba81a33c934a16703f324e024547280dba63d6ee2845a5cf4a826dd2
