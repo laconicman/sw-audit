@@ -12,6 +12,12 @@ STATUS_STEPS=(versions probe build cppcheck tidy test cov san symbols
 # the status record of all of them.
 RELEASE_CONSUMERS=(cppcheck tidy test symbols)
 
+# Tool lines the versions step collected for its record, one
+# "name<TAB>path<TAB>version" element each; set_status turns them into
+# --tool arguments of tools/record.py and empties the array. Only
+# step_versions fills it.
+RECORD_TOOLS=()
+
 if command -v sha256sum >/dev/null 2>&1; then
     SHA=(sha256sum)
 else
@@ -53,14 +59,47 @@ set_status() { # <step> <verdict> [detail]
     local step=$1 verdict=$2 detail=${3:-}
     mkdir -p "$OUT/.status"
     printf '%s\t%s\t%s\n' "$step" "$verdict" "$detail" > "$OUT/.status/$step"
+    if ! record_step "$step" "$verdict" "$detail"; then
+        # fail closed: a step whose record cannot be written must not
+        # keep a non-ERROR verdict
+        printf '%s\t%s\t%s\n' "$step" ERROR \
+            'cannot write step record' > "$OUT/.status/$step"
+        [ ! -d "$OUT/records" ] || rm -f "$OUT/records/$step.json"
+    fi
     write_status
 }
 
-clear_status() { # <step> - drop its status record and rebuild
-    # status.txt, so evidence produced for an old build cannot keep a
-    # stale verdict
-    rm -f "$OUT/.status/$1"
+clear_status() { # <step> - drop its status record, its step record
+    # and rebuild status.txt, so evidence produced for an old build
+    # cannot keep a stale verdict
+    rm -f "$OUT/.status/$1" "$OUT/records/$1.json"
     write_status
+}
+
+record_step() { # <step> <verdict> <detail> - write the step's
+    # machine-readable record through tools/record.py; the evidence
+    # paths come from evidence_of (paths outside --out are skipped
+    # there) and the tool lines from RECORD_TOOLS
+    local step=$1 verdict=$2 detail=$3 p t n tp tv rest
+    local -a args=()
+    evidence_of "$step"
+    for p in "${EVIDENCE_PATHS[@]}"; do
+        args+=(--evidence "$p")
+    done
+    for t in "${RECORD_TOOLS[@]}"; do
+        # parameter expansion, not read: tab is IFS whitespace, so
+        # 'read' would collapse adjacent tabs and shift an empty
+        # path's version into the path field
+        n=${t%%$'\t'*}
+        rest=${t#*$'\t'}
+        tp=${rest%%$'\t'*}
+        tv=${rest#*$'\t'}
+        args+=(--tool "$n" "$tp" "$tv")
+    done
+    RECORD_TOOLS=()
+    python3 "$ENGINE_DIR/tools/record.py" step --out "$OUT" \
+        --step "$step" --verdict "$verdict" --detail "$detail" \
+        "${args[@]}"
 }
 
 step_rc() { # <step> -> 0/1/2; FINDINGS exits 1 like FAIL

@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "sw-audit step record and run record",
+  "description": "One file covering both machine-readable outputs: a step record (<out>/records/<step>.json) and a run record (<out>/run.json).",
+  "oneOf": [
+    {"$ref": "#/$defs/record"},
+    {"$ref": "#/$defs/run"}
+  ],
+  "$defs": {
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "path", "version"],
+      "properties": {
+        "name": {"type": "string"},
+        "path": {"type": "string"},
+        "version": {"type": "string"}
+      }
+    },
+    "record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "step", "verdict", "detail", "evidence"],
+      "properties": {
+        "schema": {"const": "sw-audit.record/1"},
+        "step": {"type": "string", "minLength": 1},
+        "verdict": {"enum": ["OK", "FINDINGS", "FAIL", "ERROR"]},
+        "detail": {"type": "string"},
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "sha256", "bytes"],
+            "properties": {
+              "path": {"type": "string", "minLength": 1},
+              "sha256": {"type": "string",
+                         "pattern": "^[0-9a-f]{64}$"},
+              "bytes": {"type": "integer", "minimum": 0}
+            }
+          }
+        },
+        "tools": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/tool"}
+        }
+      }
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "run_id", "engine", "inputs", "verdict",
+                   "exit_code", "steps", "missing_steps", "tools"],
+      "properties": {
+        "schema": {"const": "sw-audit.run/1"},
+        "run_id": {"type": "string", "minLength": 1},
+        "engine": {"type": "string"},
+        "inputs": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["tree_sha256", "vav_sha256"],
+          "properties": {
+            "tree_sha256": {"type": "string",
+                            "pattern": "^[0-9a-f]{64}$"},
+            "vav_sha256": {"type": "string",
+                           "pattern": "^[0-9a-f]{64}$"}
+          }
+        },
+        "verdict": {"enum": ["OK", "FINDINGS", "FAIL", "ERROR"]},
+        "exit_code": {"enum": [0, 1, 2]},
+        "steps": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/record"}
+        },
+        "missing_steps": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1}
+        },
+        "tools": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/tool"}
+        }
+      }
+    }
+  }
+}

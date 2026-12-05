@@ -17,7 +17,7 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y cppcheck clang-tidy gcovr shellcheck cmake
+          sudo apt-get install -y cppcheck clang-tidy gcovr shellcheck cmake python3-jsonschema
 
       - name: shellcheck
         run: shellcheck sw-audit lib/*.sh steps/*.sh config/*.sh setup/*.sh

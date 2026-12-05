@@ -20,7 +20,7 @@ step_versions() {
     fresh_evidence versions || return
     need_tools versions "${REQUIRED_TOOLS[@]}" clang-tidy \
         "$SAN_CC" "$SAN_CXX" || return
-    local ct t log=$OUT/logs/versions.txt bad='' ver v
+    local ct t log=$OUT/logs/versions.txt bad='' ver v tp
     ct=$(tidy_bin || true)
     mkdir -p "$OUT/logs"
     {
@@ -32,17 +32,25 @@ step_versions() {
         for t in "${REQUIRED_TOOLS[@]}"; do
             ver=$("$t" --version 2>/dev/null | head -1)
             [ -n "$ver" ] || bad="$bad $t"
-            printf '%s\t%s\t%s\n' "$t" "$(command -v "$t")" "$ver"
+            tp=$(command -v "$t")
+            printf '%s\t%s\t%s\n' "$t" "$tp" "$ver"
+            RECORD_TOOLS+=("$t"$'\t'"$tp"$'\t'"$ver")
         done
         ver=$("$ct" --version 2>/dev/null | head -1)
         [ -n "$ver" ] || bad="$bad clang-tidy"
-        printf 'clang-tidy\t%s\t%s\n' "$(command -v "$ct")" "$ver"
+        tp=$(command -v "$ct")
+        printf 'clang-tidy\t%s\t%s\n' "$tp" "$ver"
+        RECORD_TOOLS+=("clang-tidy"$'\t'"$tp"$'\t'"$ver")
         ver=$("$SAN_CC" --version 2>/dev/null | head -1)
         [ -n "$ver" ] || bad="$bad SAN_CC"
-        printf 'SAN_CC\t%s\t%s\n' "$(command -v "$SAN_CC")" "$ver"
+        tp=$(command -v "$SAN_CC")
+        printf 'SAN_CC\t%s\t%s\n' "$tp" "$ver"
+        RECORD_TOOLS+=("SAN_CC"$'\t'"$tp"$'\t'"$ver")
         ver=$("$SAN_CXX" --version 2>/dev/null | head -1)
         [ -n "$ver" ] || bad="$bad SAN_CXX"
-        printf 'SAN_CXX\t%s\t%s\n' "$(command -v "$SAN_CXX")" "$ver"
+        tp=$(command -v "$SAN_CXX")
+        printf 'SAN_CXX\t%s\t%s\n' "$tp" "$ver"
+        RECORD_TOOLS+=("SAN_CXX"$'\t'"$tp"$'\t'"$ver")
         echo 'project description:'
         python3 "$ENGINE_DIR/tools/project_config.py" "$PDESC" --show \
             | sed 's/^/  /'

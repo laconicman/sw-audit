@@ -1,0 +1,395 @@
+"""Step records and run.json tests: tools/record.py and the engine
+integration (records/<step>.json per set_status, run.json per 'all')."""
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from helpers import (
+    ROOT, SAMPLE_TOOLS, STATUS_STEP_NAMES, EngineTestCase, bash_major,
+    read_status, san_compilers_on_path, tools_on_path, write_file)
+
+RECORD = os.path.join(ROOT, "tools", "record.py")
+SCHEMA = os.path.join(ROOT, "schema", "records.schema.json")
+
+
+def run_record(*args):
+    return subprocess.run([sys.executable, RECORD, *args],
+                          capture_output=True, text=True, timeout=30)
+
+
+def schema_validator():
+    """A draft 2020-12 validator for schema/records.schema.json; the
+    file is self-contained ($defs + internal $refs only)."""
+    import jsonschema
+    with open(SCHEMA, encoding="utf-8") as fh:
+        return jsonschema.Draft202012Validator(json.load(fh))
+
+
+def jsonschema_available():
+    try:
+        import jsonschema  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+class RecordToolsTest(unittest.TestCase):
+    """tools/record.py step and run: stdlib only, no engine - these
+    run on every platform."""
+
+    def make_out(self, td):
+        out = os.path.join(td, "out")
+        os.makedirs(out)
+        return out
+
+    def make_run(self, td, verdicts, tools=None):
+        """An --out with run-id, inputs and one record per step in
+        verdicts (a None verdict leaves the record absent)."""
+        out = self.make_out(td)
+        write_file(os.path.join(out, "run-id"), "rid-1\n")
+        write_file(os.path.join(out, "inputs"),
+                   "tree sha256 %s\nvav sha256 %s\n"
+                   % ("a" * 64, "b" * 64))
+        for step, verdict in verdicts.items():
+            if verdict is None:
+                continue
+            rec = {"schema": "sw-audit.record/1", "step": step,
+                   "verdict": verdict, "detail": "", "evidence": []}
+            if tools and step in tools:
+                rec["tools"] = tools[step]
+            write_file(os.path.join(out, "records", step + ".json"),
+                       json.dumps(rec))
+        return out
+
+    def test_step_record_shape(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = self.make_out(td)
+            os.makedirs(os.path.join(out, "logs"))
+            write_file(os.path.join(out, "logs", "a.txt"), "alpha\n")
+            write_file(os.path.join(out, "logs", "b.txt"), "beta beta\n")
+            r = run_record(
+                "step", "--out", out, "--step", "versions",
+                "--verdict", "OK", "--detail", "fine",
+                "--evidence", os.path.join(out, "logs", "b.txt"),
+                "--evidence", os.path.join(out, "logs", "a.txt"))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(os.path.join(out, "records", "versions.json"),
+                      encoding="utf-8") as fh:
+                rec = json.load(fh)
+            self.assertEqual(rec["schema"], "sw-audit.record/1")
+            self.assertEqual(rec["step"], "versions")
+            self.assertEqual(rec["verdict"], "OK")
+            self.assertEqual(rec["detail"], "fine")
+            # evidence sorted by path, relative to --out, digested
+            self.assertEqual([e["path"] for e in rec["evidence"]],
+                             ["logs/a.txt", "logs/b.txt"])
+            ea = rec["evidence"][0]
+            self.assertEqual(ea["sha256"],
+                             hashlib.sha256(b"alpha\n").hexdigest())
+            self.assertEqual(ea["bytes"], len(b"alpha\n"))
+            self.assertNotIn("tools", rec)
+
+    def test_evidence_directory_and_skips(self):
+        """A directory expands recursively; paths outside --out,
+        missing paths and symlinks are skipped silently."""
+        with tempfile.TemporaryDirectory() as td:
+            out = self.make_out(td)
+            d = os.path.join(out, "logs", "dir")
+            os.makedirs(os.path.join(d, "sub"))
+            write_file(os.path.join(d, "x.txt"), "x\n")
+            write_file(os.path.join(d, "sub", "y.txt"), "y\n")
+            link = os.path.join(d, "link.txt")
+            os.symlink(os.path.join(d, "x.txt"), link)
+            outside = os.path.join(td, "outside.txt")
+            write_file(outside, "out\n")
+            r = run_record(
+                "step", "--out", out, "--step", "probe",
+                "--verdict", "FINDINGS",
+                "--evidence", d, "--evidence", outside,
+                "--evidence", os.path.join(out, "logs", "missing.txt"),
+                "--evidence", link)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(os.path.join(out, "records", "probe.json"),
+                      encoding="utf-8") as fh:
+                rec = json.load(fh)
+            self.assertEqual([e["path"] for e in rec["evidence"]],
+                             ["logs/dir/sub/y.txt", "logs/dir/x.txt"])
+
+    def test_tools_key_only_with_tool_args(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = self.make_out(td)
+            tools = [["gcc", "/usr/bin/gcc", "gcc 15.2"],
+                     ["cmake", "/usr/bin/cmake", "cmake 4.2"]]
+            args = ["step", "--out", out, "--step", "versions",
+                    "--verdict", "OK"]
+            for t in tools:
+                args += ["--tool"] + t
+            r = run_record(*args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(os.path.join(out, "records", "versions.json"),
+                      encoding="utf-8") as fh:
+                rec = json.load(fh)
+            self.assertEqual(
+                rec["tools"],
+                [{"name": n, "path": p, "version": v}
+                 for n, p, v in tools])
+
+    def test_invalid_verdict_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = self.make_out(td)
+            r = run_record("step", "--out", out, "--step", "versions",
+                           "--verdict", "MAYBE")
+            self.assertEqual(r.returncode, 2)
+            self.assertFalse(os.path.exists(
+                os.path.join(out, "records")))
+
+    def test_run_verdict_table(self):
+        cases = [
+            ({"versions": "OK", "build": "OK"}, "OK", 0, []),
+            ({"versions": "OK", "build": "FINDINGS"},
+             "FINDINGS", 1, []),
+            ({"versions": "FAIL", "build": "FINDINGS"},
+             "FAIL", 1, []),
+            ({"versions": "ERROR", "build": "OK"},
+             "ERROR", 2, []),
+            ({"versions": "OK", "build": None},
+             "ERROR", 2, ["build"]),
+        ]
+        for verdicts, want_v, want_rc, want_missing in cases:
+            with self.subTest(verdicts=verdicts):
+                with tempfile.TemporaryDirectory() as td:
+                    out = self.make_run(td, verdicts)
+                    r = run_record(
+                        "run", "--out", out, "--engine", "eng-1",
+                        "--steps", *verdicts)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    with open(os.path.join(out, "run.json"),
+                              encoding="utf-8") as fh:
+                        run = json.load(fh)
+                    self.assertEqual(run["verdict"], want_v)
+                    self.assertEqual(run["exit_code"], want_rc)
+                    self.assertEqual(run["missing_steps"], want_missing)
+
+    def test_run_order_and_tools(self):
+        tools = {"versions": [
+            {"name": "gcc", "path": "/usr/bin/gcc", "version": "gcc 15"}]}
+        with tempfile.TemporaryDirectory() as td:
+            out = self.make_run(
+                td, {"probe": "OK", "versions": "OK", "build": "OK"},
+                tools=tools)
+            r = run_record(
+                "run", "--out", out, "--engine", "eng-1",
+                "--steps", "probe", "versions", "build")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(os.path.join(out, "run.json"),
+                      encoding="utf-8") as fh:
+                run = json.load(fh)
+            self.assertEqual([s["step"] for s in run["steps"]],
+                             ["probe", "versions", "build"])
+            self.assertEqual(run["tools"], tools["versions"])
+            self.assertEqual(run["run_id"], "rid-1")
+            self.assertEqual(run["inputs"]["tree_sha256"], "a" * 64)
+            self.assertEqual(run["inputs"]["vav_sha256"], "b" * 64)
+
+    def test_run_tools_empty_without_versions_tools(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = self.make_run(td, {"versions": "OK"})
+            r = run_record("run", "--out", out, "--engine", "eng-1",
+                           "--steps", "versions")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(os.path.join(out, "run.json"),
+                      encoding="utf-8") as fh:
+                run = json.load(fh)
+            self.assertEqual(run["tools"], [])
+
+    def test_run_missing_run_id_or_inputs(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = self.make_out(td)
+            r = run_record("run", "--out", out, "--engine", "eng-1",
+                           "--steps", "versions")
+            self.assertEqual(r.returncode, 2)
+            self.assertFalse(os.path.exists(
+                os.path.join(out, "run.json")))
+        with tempfile.TemporaryDirectory() as td:
+            out = self.make_out(td)
+            write_file(os.path.join(out, "run-id"), "rid-1\n")
+            r = run_record("run", "--out", out, "--engine", "eng-1",
+                           "--steps", "versions")
+            self.assertEqual(r.returncode, 2)
+            self.assertFalse(os.path.exists(
+                os.path.join(out, "run.json")))
+
+    def test_run_malformed_record(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = self.make_run(td, {"versions": "OK"})
+            write_file(os.path.join(out, "records", "versions.json"),
+                       "not json{{{\n")
+            r = run_record("run", "--out", out, "--engine", "eng-1",
+                           "--steps", "versions")
+            self.assertEqual(r.returncode, 2)
+            self.assertFalse(os.path.exists(
+                os.path.join(out, "run.json")))
+
+    @unittest.skipUnless(jsonschema_available(),
+                         "jsonschema not installed")
+    def test_step_record_validates(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = self.make_out(td)
+            write_file(os.path.join(out, "logs", "a.txt"), "alpha\n")
+            r = run_record(
+                "step", "--out", out, "--step", "versions",
+                "--verdict", "OK",
+                "--evidence", os.path.join(out, "logs", "a.txt"),
+                "--tool", "gcc", "/usr/bin/gcc", "gcc 15")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(os.path.join(out, "records", "versions.json"),
+                      encoding="utf-8") as fh:
+                rec = json.load(fh)
+            validator = schema_validator()
+            self.assertEqual(list(validator.iter_errors(rec)), [])
+
+    @unittest.skipUnless(jsonschema_available(),
+                         "jsonschema not installed")
+    def test_run_json_validates(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = self.make_run(
+                td, {"versions": "OK", "build": "FINDINGS"})
+            r = run_record("run", "--out", out, "--engine", "eng-1",
+                           "--steps", "versions", "build")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(os.path.join(out, "run.json"),
+                      encoding="utf-8") as fh:
+                run = json.load(fh)
+            validator = schema_validator()
+            self.assertEqual(list(validator.iter_errors(run)), [])
+
+
+@unittest.skipUnless(bash_major() >= 4, "sw-audit needs bash >= 4")
+class RecordEngineTest(EngineTestCase):
+    """records/<step>.json and run.json as the engine writes them."""
+
+    def test_all_writes_run_json_and_rerun_removes_it(self):
+        """'all' on the minimal fixture leaves a valid run.json whose
+        exit_code equals the process exit code; a single-step rerun
+        removes it together with the seal."""
+        if not tools_on_path(SAMPLE_TOOLS):
+            self.skipTest("not all tools on PATH")
+        if not san_compilers_on_path():
+            self.skipTest("sanitizer compilers not on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = self.fixture_args(out, work)
+            r = self.run_engine("all", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            rj = os.path.join(out, "run.json")
+            self.assertTrue(os.path.isfile(rj))
+            with open(rj, encoding="utf-8") as fh:
+                run = json.load(fh)
+            self.assertEqual(run["schema"], "sw-audit.run/1")
+            self.assertEqual(run["exit_code"], r.returncode)
+            self.assertEqual([s["step"] for s in run["steps"]],
+                             STATUS_STEP_NAMES)
+            self.assertEqual(run["missing_steps"], [])
+            self.assertTrue(run["tools"])
+            # every evidence digest matches the file on disk
+            for rec in run["steps"]:
+                for e in rec["evidence"]:
+                    p = os.path.join(out, e["path"])
+                    self.assertTrue(os.path.isfile(p), e["path"])
+                    with open(p, "rb") as fh:
+                        self.assertEqual(
+                            hashlib.sha256(fh.read()).hexdigest(),
+                            e["sha256"], e["path"])
+                    self.assertEqual(os.path.getsize(p), e["bytes"],
+                                     e["path"])
+            if jsonschema_available():
+                validator = schema_validator()
+                self.assertEqual(
+                    list(validator.iter_errors(run)), [])
+            r = self.run_engine("provenance", *args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertFalse(os.path.exists(rj))
+            self.assertFalse(os.path.exists(
+                os.path.join(out, "sealed")))
+
+    def test_record_tools_split_keeps_empty_path(self):
+        """A RECORD_TOOLS entry 'name<TAB><TAB>version' (empty path)
+        must reach record.py as path '' and version 'version': the
+        split cannot collapse adjacent tabs the way 'read' would."""
+        common = os.path.join(ROOT, "lib", "common.sh")
+        script = (
+            "set -u; . '%s'; OUT=/tmp/rec-split-out; ENGINE_DIR='%s'; "
+            "python3() { printf '<%%s>\\n' \"$@\"; }; "
+            "RECORD_TOOLS=(\"a\"$'\\t'\"pa\"$'\\t'\"va\" "
+            "\"b\"$'\\t'$'\\t'\"vb\"); record_step versions OK ''"
+            % (common, ROOT))
+        r = subprocess.run(["bash", "-c", script], capture_output=True,
+                           text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = r.stdout.splitlines()
+        i = lines.index("<a>")
+        self.assertEqual(lines[i - 1], "<--tool>")
+        self.assertEqual(lines[i + 1], "<pa>")
+        self.assertEqual(lines[i + 2], "<va>")
+        j = lines.index("<b>")
+        self.assertEqual(lines[j + 1], "<>")
+        self.assertEqual(lines[j + 2], "<vb>")
+
+    def test_record_failure_errors_step(self):
+        """A step whose record cannot be written ends ERROR: with
+        records/ replaced by a plain file, set_status fails closed -
+        no tool gate needed, provenance needs none."""
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = self.fixture_args(out, work)
+            r = self.run_engine("provenance", *args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue(os.path.isfile(
+                os.path.join(out, "records", "provenance.json")))
+            shutil.rmtree(os.path.join(out, "records"))
+            write_file(os.path.join(out, "records"), "not a dir\n")
+            r = self.run_engine("provenance", *args)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            status = read_status(out)
+            self.assertIn("provenance", status)
+            self.assertIn("cannot write step record", status)
+
+    def test_build_rerun_clears_consumer_records(self):
+        """A build rerun removes the records of its consumers
+        (cppcheck, tidy, test, symbols) together with their status,
+        mirroring the status invalidation."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3",
+                  "cppcheck", "nm", "readelf", "clang-tidy"]
+        if not tools_on_path(needed):
+            self.skipTest("build/consumer tools not all on PATH")
+        consumers = ("cppcheck", "tidy", "test", "symbols")
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = self.fixture_args(out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            for step in consumers:
+                r = self.run_engine(step, *args)
+                self.assertTrue(
+                    os.path.isfile(
+                        os.path.join(out, "records", step + ".json")),
+                    step + r.stderr)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            for step in consumers:
+                self.assertFalse(os.path.exists(
+                    os.path.join(out, "records", step + ".json")),
+                    step)
+                self.assertFalse(os.path.exists(
+                    os.path.join(out, ".status", step)), step)
+            self.assertTrue(os.path.isfile(
+                os.path.join(out, "records", "build.json")))

@@ -22,3 +22,4 @@
 17. A reference matches only the exact tool version lines and options it was recorded with: after a tool update or a change to the sample tree the reference must be re-recorded and the diff reviewed by a person.
 18. The sanitizer summaries were byte-identical across repeated runs here, but sanitizer reports are not guaranteed deterministic in general, so a `DIFFERS` in `logs/san-summary.txt` needs a person's judgment.
 19. The recorded build environment is a fixed list (`CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, `CPPFLAGS`, `LDFLAGS`, `CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`, `LIBRARY_PATH`) plus every `CMAKE_*` variable; other environment influences on the compiler or the tests are not recorded.
+20. Step records and `run.json` carry verdicts and evidence digests only; findings and numbers still live in the text summaries.

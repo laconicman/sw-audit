@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Machine-readable records of sw-audit runs.
+
+'step' writes <out>/records/<step>.json - one step's verdict, detail
+and the digests of the evidence it produced; 'run' aggregates the step
+records of a complete 'all' invocation into <out>/run.json. Both files
+are built only from files already in <out>: nothing here runs a check
+or judges a verdict, and no timestamps are recorded.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+import tempfile
+
+SCHEMA_RECORD = "sw-audit.record/1"
+SCHEMA_RUN = "sw-audit.run/1"
+VERDICTS = ("OK", "FINDINGS", "FAIL", "ERROR")
+# worst-of order for run.json: ERROR > FAIL > FINDINGS > OK
+VERDICT_RANK = {"OK": 0, "FINDINGS": 1, "FAIL": 2, "ERROR": 3}
+
+
+class RecordError(Exception):
+    pass
+
+
+def fail(msg):
+    print(f"record.py: {msg}", file=sys.stderr)
+    return 2
+
+
+def write_json(path, obj):
+    """Atomically write obj as sorted, indented JSON with a trailing
+    newline: a temp file in the same directory, then os.replace, so a
+    failure never leaves a partial file."""
+    data = json.dumps(obj, sort_keys=True, indent=2,
+                      ensure_ascii=False) + "\n"
+    directory = os.path.dirname(path)
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".tmp-",
+                               suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def hash_file(path):
+    """-> (sha256 hex, size) of a regular file; raises RecordError on
+    any read failure."""
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                digest.update(chunk)
+                size += len(chunk)
+    except OSError as exc:
+        raise RecordError(f"cannot read evidence {path}: {exc}")
+    return digest.hexdigest(), size
+
+
+def evidence_entries(out, paths):
+    """-> evidence entries sorted by path. A path that is not absolute,
+    is a symlink, lies outside OUT or does not exist is skipped
+    silently; a directory is expanded to its regular files
+    recursively. records/ and run.json are never listed."""
+    out_real = os.path.realpath(out)
+    found = {}
+
+    def add_file(real):
+        rel = os.path.relpath(real, out_real).replace(os.sep, "/")
+        if rel == "run.json" or rel == "records" \
+                or rel.startswith("records/"):
+            return
+        if rel in found:
+            return
+        sha, size = hash_file(real)
+        found[rel] = {"path": rel, "sha256": sha, "bytes": size}
+
+    def walk_error(exc):
+        raise RecordError(f"cannot list evidence {exc.filename}: "
+                          f"{exc.strerror or exc}")
+
+    for path in paths:
+        if not os.path.isabs(path) or os.path.islink(path):
+            continue
+        real = os.path.realpath(path)
+        if real != out_real \
+                and not real.startswith(out_real + os.sep):
+            continue
+        if not os.path.exists(real):
+            continue
+        if os.path.isdir(real):
+            for dirpath, dirnames, filenames in os.walk(
+                    real, followlinks=False, onerror=walk_error):
+                dirnames[:] = [
+                    d for d in dirnames
+                    if not os.path.islink(os.path.join(dirpath, d))]
+                for name in filenames:
+                    fp = os.path.join(dirpath, name)
+                    if os.path.islink(fp) or not os.path.isfile(fp):
+                        continue
+                    add_file(fp)
+        elif os.path.isfile(real):
+            add_file(real)
+    return [found[rel] for rel in sorted(found)]
+
+
+def valid_step_name(name):
+    return name not in ("", ".", "..") and "/" not in name \
+        and "\\" not in name
+
+
+def cmd_step(args):
+    out = args.out
+    if not valid_step_name(args.step):
+        return fail(f"bad step name: {args.step!r}")
+    try:
+        entries = evidence_entries(out, args.evidence)
+        rec = {
+            "schema": SCHEMA_RECORD,
+            "step": args.step,
+            "verdict": args.verdict,
+            "detail": args.detail,
+            "evidence": entries,
+        }
+        if args.tool:
+            rec["tools"] = [
+                {"name": n, "path": p, "version": v}
+                for n, p, v in args.tool]
+        write_json(os.path.join(out, "records", args.step + ".json"),
+                   rec)
+    except (RecordError, OSError) as exc:
+        return fail(str(exc))
+    return 0
+
+
+def read_run_id(out):
+    try:
+        with open(os.path.join(out, "run-id"), encoding="utf-8") as fh:
+            run_id = fh.read().strip()
+    except OSError as exc:
+        raise RecordError(f"cannot read run-id: {exc}")
+    if not run_id:
+        raise RecordError("missing run-id")
+    return run_id
+
+
+def read_inputs(out):
+    """-> {"tree_sha256": ..., "vav_sha256": ...} from the <out>/inputs
+    lines "<name> sha256 <hex>"."""
+    found = {}
+    try:
+        with open(os.path.join(out, "inputs"), encoding="utf-8") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) == 3 and parts[1] == "sha256":
+                    found[parts[0]] = parts[2]
+    except OSError as exc:
+        raise RecordError(f"cannot read inputs: {exc}")
+    tree = found.get("tree")
+    vav = found.get("vav")
+    if not tree or not vav:
+        raise RecordError("missing inputs binding")
+    return {"tree_sha256": tree, "vav_sha256": vav}
+
+
+def read_record(out, step):
+    """-> the parsed record of <step>, or None when absent; raises
+    RecordError on a malformed record."""
+    path = os.path.join(out, "records", step + ".json")
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            rec = json.load(fh)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RecordError(f"malformed record {step}: {exc}")
+    if not isinstance(rec, dict) or rec.get("verdict") not in VERDICTS:
+        raise RecordError(f"malformed record {step}: bad verdict")
+    return rec
+
+
+def cmd_run(args):
+    out = args.out
+    for s in args.steps:
+        if not valid_step_name(s):
+            return fail(f"bad step name: {s!r}")
+    try:
+        run_id = read_run_id(out)
+        inputs = read_inputs(out)
+        steps = []
+        missing = []
+        for s in args.steps:
+            rec = read_record(out, s)
+            if rec is None:
+                missing.append(s)
+            else:
+                steps.append(rec)
+        if missing:
+            verdict = "ERROR"
+        else:
+            verdict = max((r["verdict"] for r in steps),
+                          key=lambda v: VERDICT_RANK[v],
+                          default="OK")
+        if verdict == "ERROR":
+            exit_code = 2
+        elif verdict in ("FAIL", "FINDINGS"):
+            exit_code = 1
+        else:
+            exit_code = 0
+        tools = []
+        for rec in steps:
+            if rec.get("step") == "versions":
+                tools = rec.get("tools", [])
+                break
+        obj = {
+            "schema": SCHEMA_RUN,
+            "run_id": run_id,
+            "engine": args.engine,
+            "inputs": inputs,
+            "verdict": verdict,
+            "exit_code": exit_code,
+            "steps": steps,
+            "missing_steps": missing,
+            "tools": tools,
+        }
+        write_json(os.path.join(out, "run.json"), obj)
+    except (RecordError, OSError) as exc:
+        return fail(str(exc))
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="write sw-audit step records and run.json")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("step", help="write records/<step>.json")
+    p.add_argument("--out", required=True)
+    p.add_argument("--step", required=True)
+    p.add_argument("--verdict", required=True, choices=VERDICTS)
+    p.add_argument("--detail", default="")
+    p.add_argument("--tool", nargs=3, action="append", default=[],
+                   metavar=("NAME", "PATH", "VERSION"),
+                   help="a tool line, repeatable")
+    p.add_argument("--evidence", action="append", default=[],
+                   metavar="PATH",
+                   help="an evidence path, repeatable; paths outside "
+                        "--out, missing paths and symlinks are skipped")
+    p.set_defaults(func=cmd_step)
+
+    p = sub.add_parser("run", help="write run.json of an 'all' run")
+    p.add_argument("--out", required=True)
+    p.add_argument("--engine", required=True)
+    p.add_argument("--steps", nargs="+", required=True, metavar="STEP",
+                   help="step names in canonical order")
+    p.set_defaults(func=cmd_run)
+
+    args = parser.parse_args()
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

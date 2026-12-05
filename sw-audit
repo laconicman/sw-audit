@@ -268,6 +268,9 @@ if [ "$CMD" = all ]; then
     for s in "${STATUS_STEPS[@]}"; do
         "step_$s"
     done
+    python3 "$ENGINE_DIR/tools/record.py" run --out "$OUT" \
+        --engine "$(engine_id)" --steps "${STATUS_STEPS[@]}" \
+        || die "cannot write run.json"
     # the seal marks --out as the evidence of this one 'all'
     # invocation: record/compare accept only a sealed run, and a
     # single-step rerun removes it
@@ -275,8 +278,10 @@ if [ "$CMD" = all ]; then
         || die "cannot seal --out: $OUT"
     verdict_rc
 else
-    rm -f "$OUT/sealed" 2>/dev/null
-    [ ! -e "$OUT/sealed" ] || die "cannot unseal --out: $OUT"
+    rm -f "$OUT/sealed" "$OUT/run.json" 2>/dev/null
+    if [ -e "$OUT/sealed" ] || [ -e "$OUT/run.json" ]; then
+        die "cannot unseal --out: $OUT"
+    fi
     "step_$CMD"
     step_rc "$CMD"
 fi

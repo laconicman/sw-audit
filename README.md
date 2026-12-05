@@ -21,7 +21,7 @@ The engine never derives one location from another:
 - **engine** - the directory of the `sw-audit` script. Read-only; the engine never writes there and does not `cd` there.
 - **`--tree`** - the code under verification. Must exist; never written.
 - **`--vav`** - the description folder holding `project.toml`, which must be a regular file (a symlink is rejected). Must exist; never written.
-- **`--out`** - evidence of this run: `status.txt`, `run-id`, `inputs`, `provenance.txt`, `logs/`, `sast/` (static-analysis reports), `coverage/`, `tests/`. Created if absent.
+- **`--out`** - evidence of this run: `status.txt`, `run-id`, `inputs`, `provenance.txt`, `logs/`, `sast/` (static-analysis reports), `coverage/`, `tests/`, `records/` (one JSON record per step), `run.json` (the `all` run's aggregate, see `docs/records.md`) and `sealed` (marks a complete `all` output). Created if absent.
 - **`--work`** - build products and caches. Default `$PWD/sw-audit-work`; created if absent. `<work>/tools/bin` is prepended to `PATH`, so user-installed tools land there.
 
 `--out` and `--work` must be disjoint from `--tree`, `--vav` and the engine directory and from each other, in both directions - neither may equal, contain or lie inside the other (`--tree` and `--vav` are unconstrained relative to each other). All paths are resolved to absolute form before use.
@@ -78,13 +78,16 @@ tools/check_instrumented.py  compile_commands marker-flag check
 tools/compile_tus.py     C/C++ translation units of a tree
                          (shared definition for the tools)
 tools/cppcheck_summary.py  cppcheck XML -> scoped findings summary
+tools/record.py           step records (records/<step>.json) and run.json
 tools/hardening.sh       ELF hardening facts via readelf
+schema/records.schema.json  JSON Schema of the step records and run.json
 seeded-defects-sample/  parcel-locker sample project with a defect overlay
 setup/install-tools.sh   optional tool installer (not called by the engine)
 norms/gost-r-iec-60880-2010.tsv   clause table for norm citations
 tests/                   unittest suite and the minimal fixture
 docs/limitations.md      known limitations
 docs/references.md       what a reference is; record and compare
+docs/records.md          step records and run.json
 ```
 
 Target runtime: Linux, bash 5, Python >= 3.11 (stdlib only). Tests use stdlib `unittest`.
