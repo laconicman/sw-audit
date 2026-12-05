@@ -50,16 +50,16 @@ UNLOCATED_RE = re.compile(
 FATAL_UNLOCATED_RE = re.compile(
     r"^(?P<sev>fatal error):\s*(?P<msg>.*?)"
     r"(?:\s+\[(?P<id>[^\]\s]+)\])?\s*$")
-# The safety net for diagnostic headers neither shape understood: up
-# to four "prefix:" parts (tool name, file, line, column), then at
-# most two words, then error: or warning: (so "fatal error:" and an
-# unknown "<word> error:" are caught). Only a line that starts like a
-# header counts: note: headers and indented source excerpts that
-# merely quote such a word are context.
-_HEADER_PREFIX = r"^(?:[^\s:][^:]*:\s*){0,4}"
-_SEV_TOKEN_RE = re.compile(
-    _HEADER_PREFIX + r"(?:[A-Za-z-]+ ){0,2}(?:error|warning):\s")
-_NOTE_RE = re.compile(_HEADER_PREFIX + r"note:\s")
+# The safety net for diagnostic headers neither shape understood. One
+# matcher finds the FIRST severity word at a header position: as few
+# "prefix:" parts as possible (tool name, file, line, column - at
+# most four), then at most two words, then note:, error: or warning:.
+# A note header is context whatever its message quotes; an error or
+# warning header ("cc1: fatal error: ...", "<word> error: ...") that
+# no shape parsed is counted. Indented source excerpts never match.
+_HEADER_RE = re.compile(
+    r"^(?:[^\s:][^:]*:\s*){0,4}?(?:[A-Za-z-]+ ){0,2}?"
+    r"(?P<sev>note|error|warning):\s")
 
 
 def strip_ansi(text):
@@ -121,9 +121,8 @@ def parse_diagnostics(path):
                 "sev": m.group("sev"), "msg": m.group("msg"),
                 "id": m.group("id")})
             continue
-        if _NOTE_RE.match(line):
-            continue
-        if _SEV_TOKEN_RE.match(line):
+        m = _HEADER_RE.match(line)
+        if m and m.group("sev") != "note":
             unparsed.append(line)
     return located, unlocated, unparsed, active
 

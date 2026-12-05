@@ -262,9 +262,12 @@ class IngestToolTest(unittest.TestCase):
             # an unsupported header with a tool prefix still counts
             r, _ = self.run_diag(
                 "cc1: fatal error: cannot open x\n"
-                "cppcheck: error: could not find file\n", td)
+                "cppcheck: error: could not find file\n"
+                # the message quotes 'note:'; the header is an error
+                "cc1: fatal error: note: No such file or "
+                "directory\n", td)
             self.assertEqual(r.stdout.splitlines()[4],
-                             "unparsed\t2")
+                             "unparsed\t3")
 
     def test_unparsed_after_incomplete(self):
         """Both errors at once: the detail names the incomplete
