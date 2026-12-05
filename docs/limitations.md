@@ -34,3 +34,4 @@
 29. `ingest` runs have no `scope` step: foreign pipelines publish no file lists yet.
 30. An executable run only through a wrapper script - a CTest `COMMAND` naming something other than the binary itself - counts as untested.
 31. A CTest name registered more than once, or whose JUnit cases are not all non-skipped, credits no executable: the JUnit report joins cases by bare name, so `scope` cannot tell which registration a case belongs to and fails closed - the executables count as untested.
+32. A file symlink in the tree is not a tree file: the inventory lists regular files only and every compared path is resolved physically, so a link whose target lies outside the tree is never checked - consistent with the symlink limitation the digests already carry.

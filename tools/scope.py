@@ -35,6 +35,7 @@ import argparse
 import json
 import os
 import re
+import stat
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -65,8 +66,10 @@ def rel_under(path, root_real, base):
 
 def tree_files(tree):
     """Sorted tree-relative paths of every regular C/C++ source or
-    header file under tree; .git is pruned and directory symlinks are
-    not followed (os.walk's default)."""
+    header file under tree; .git is pruned, directory symlinks are
+    not followed (os.walk's default) and file symlinks are not tree
+    files - every compared path is physical, so an alias is never
+    inventoried next to its target."""
     out = []
     for dirpath, dirnames, filenames in os.walk(tree):
         dirnames[:] = [d for d in dirnames if d != ".git"]
@@ -75,7 +78,7 @@ def tree_files(tree):
             if ext not in C_CPP_EXTS and ext not in HEADER_EXTS:
                 continue
             path = os.path.join(dirpath, fn)
-            if os.path.isfile(path):
+            if stat.S_ISREG(os.lstat(path).st_mode):
                 out.append(os.path.relpath(path, tree))
     return sorted(out)
 
@@ -319,6 +322,14 @@ def main(argv):
     if not tus:
         print("ERROR\tcannot check: cppcheck file list")
         return 0
+
+    # units are matched by physical path: a spelling through a
+    # symlinked component names the file its depfile prerequisite
+    # does
+    tree_real = os.path.realpath(tree)
+    tus = sorted({os.path.relpath(
+        os.path.realpath(os.path.join(tree, t)), tree_real)
+        for t in tus})
 
     read, missing_tu, ndep = read_files(tree, build, tus)
     if ndep == 0:

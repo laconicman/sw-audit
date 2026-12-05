@@ -4,7 +4,7 @@ The `scope` step answers the question the project description cannot answer for 
 
 ## What is compared
 
-Tree files are every regular file under `--tree` with a C/C++ source suffix or a header suffix (`.h`, `.hh`, `.hpp`, `.hxx`, `.h++`, `.ipp`, `.inl`, `.tcc`); `.git` is not descended into and directory symlinks are not followed. Three lists are computed from them, all paths tree-relative and sorted:
+Tree files are every regular file under `--tree` with a C/C++ source suffix or a header suffix (`.h`, `.hh`, `.hpp`, `.hxx`, `.h++`, `.ipp`, `.inl`, `.tcc`); a file symlink is not a tree file, `.git` is not descended into and directory symlinks are not followed. Every compared path is resolved physically, so a `--tree` or `--work` spelled through a symlinked component - or a unit listed through one - still matches its depfile. Three lists are computed from them, all paths tree-relative and sorted:
 
 - **unanalysed** - tree files outside every `analyse` directory, or not read by the analyser. "Read" means a translation unit of `<out>/sast/cppcheck-files.txt`, or a file named as a prerequisite in the compiler dependency file (`*.o.d`) of such a unit under `<work>/build/release` - the include set of the release build's compilation;
 - **uncovered** - tree files with a source suffix (headers excluded) absent from the `files` of `<out>/coverage/unit.json`, the gcovr report;

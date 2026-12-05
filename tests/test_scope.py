@@ -357,6 +357,54 @@ class ScopeToolTest(unittest.TestCase):
                            "--untested", "exe-b")
         self.assertEqual(self.verdict(r), "OK\tscope complete")
 
+    def test_file_symlink_is_not_a_tree_file(self):
+        """A symlinked header is not inventoried: the tree holds only
+        the physical target, and a depfile naming either spelling
+        reads it."""
+        self.tree_write("src/a.c")
+        self.tree_write("src/actual.h")
+        os.symlink("actual.h",
+                   os.path.join(self.tree, "src", "public.h"))
+        a = os.path.join(self.tree, "src", "a.c")
+        actual = os.path.join(self.tree, "src", "actual.h")
+        public = os.path.join(self.tree, "src", "public.h")
+        # the depfile names the alias
+        self.depfile("src/a.c", [a, public])
+        self.inputs(["src/a.c"], covered=["src/a.c"], exes=[])
+        r = self.run_scope()
+        self.assertEqual(self.verdict(r), "OK\tscope complete")
+        with open(os.path.join(self.out, "scope",
+                               "tree-files.txt")) as fh:
+            inv = fh.read()
+        self.assertIn("src/actual.h", inv)
+        self.assertNotIn("public.h", inv)
+        with open(os.path.join(self.out, "scope",
+                               "read-files.txt")) as fh:
+            self.assertIn("src/actual.h", fh.read())
+        # and the physical spelling gives the same picture
+        self.depfile("src/a.c", [a, actual])
+        r = self.run_scope()
+        self.assertEqual(self.verdict(r), "OK\tscope complete")
+
+    def test_tu_spelled_through_symlinked_dir(self):
+        """A cppcheck unit spelled through a symlinked directory
+        resolves to the physical path its depfile prerequisite
+        names."""
+        real = os.path.join(self.tree, "src", "real")
+        os.makedirs(real)
+        write_file(os.path.join(real, "a.c"), "x\n")
+        os.symlink("real", os.path.join(self.tree, "src", "alias"))
+        a = os.path.join(real, "a.c")
+        self.depfile("src/real/a.c", [a])
+        # the file list spells the unit through the alias
+        self.inputs(["src/alias/a.c"], covered=["src/real/a.c"],
+                    exes=[])
+        r = self.run_scope()
+        self.assertEqual(self.verdict(r), "OK\tscope complete")
+        with open(os.path.join(self.out, "scope",
+                               "read-files.txt")) as fh:
+            self.assertIn("src/real/a.c", fh.read())
+
     def test_output_deterministic_no_absolute_paths(self):
         self.tree_write("src/a.c")
         self.tree_write("app/x.cpp")
