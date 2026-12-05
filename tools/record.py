@@ -34,13 +34,18 @@ def fail(msg):
 def write_json(path, obj):
     """Atomically write obj as sorted, indented JSON with a trailing
     newline: a temp file in the same directory, then os.replace, so a
-    failure never leaves a partial file."""
+    failure never leaves a partial file. mkstemp makes the temp file
+    0600; the record gets 0o666 masked by the process umask instead,
+    like the text evidence."""
     data = json.dumps(obj, sort_keys=True, indent=2,
                       ensure_ascii=False) + "\n"
     directory = os.path.dirname(path)
     os.makedirs(directory, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=directory, prefix=".tmp-",
                                suffix=".json")
+    mask = os.umask(0)
+    os.umask(mask)
+    os.fchmod(fd, 0o666 & ~mask)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(data)
@@ -120,11 +125,23 @@ def valid_step_name(name):
         and "\\" not in name
 
 
+def check_records_dir(out):
+    """<out>/records must be absent or a real directory, never a
+    symlink: a symlink would let record writes and the engine's
+    record cleanup escape --out."""
+    path = os.path.join(out, "records")
+    if os.path.islink(path):
+        raise RecordError("records is a symlink")
+    if os.path.exists(path) and not os.path.isdir(path):
+        raise RecordError("records is not a directory")
+
+
 def cmd_step(args):
     out = args.out
     if not valid_step_name(args.step):
         return fail(f"bad step name: {args.step!r}")
     try:
+        check_records_dir(out)
         entries = evidence_entries(out, args.evidence)
         rec = {
             "schema": SCHEMA_RECORD,
@@ -196,6 +213,7 @@ def cmd_run(args):
         if not valid_step_name(s):
             return fail(f"bad step name: {s!r}")
     try:
+        check_records_dir(out)
         run_id = read_run_id(out)
         inputs = read_inputs(out)
         steps = []

@@ -4,13 +4,13 @@ Every step leaves a small machine-readable record, and a complete `all` run leav
 
 ## `records/<step>.json`
 
-Written by `tools/record.py step`, called from `set_status` for every verdict a step records. Fields (`schema` is `sw-audit.record/1`):
+Written by `tools/record.py step`, called from `set_status` for every verdict a step records. `records/` must be a real directory inside `--out`: a symlink is refused and the engine never deletes through one. Fields (`schema` is `sw-audit.record/1`):
 
 - `step`, `verdict` (`OK`, `FINDINGS`, `FAIL`, `ERROR`), `detail` - the same values `status.txt` shows;
 - `evidence` - the step's evidence paths resolved inside `--out` (paths outside `--out`, missing paths and symlinks are skipped, directories expand to their regular files, `records/` and `run.json` are never listed), each as `path` relative to `--out`, `sha256` and `bytes`, sorted by path; evidence under `--work`, such as the probe build directory, is outside `--out` and never listed;
 - `tools` - present only for the `versions` step: one `{name, path, version}` entry per tool line of `logs/versions.txt`.
 
-If the record cannot be written the step does not keep its verdict: the status becomes `ERROR` with detail `cannot write step record` and any stale record of that step is removed.
+If the record cannot be written the step does not keep its verdict: the status becomes `ERROR` with detail `cannot write step record` and any stale record of that step is removed. When a step cannot clear its stale evidence (`cannot clear stale evidence`), its ERROR record lists no evidence at all: the step never ran, so the leftovers are not its evidence.
 
 ## `run.json`
 

@@ -11,8 +11,9 @@ import tempfile
 import unittest
 
 from helpers import (
-    ROOT, SAMPLE_TOOLS, STATUS_STEP_NAMES, EngineTestCase, bash_major,
-    read_status, san_compilers_on_path, tools_on_path, write_file)
+    PROBE_TOOLS, ROOT, SAMPLE_TOOLS, STATUS_STEP_NAMES, EngineTestCase,
+    bash_major, read_status, san_compilers_on_path, tools_on_path,
+    write_file)
 
 RECORD = os.path.join(ROOT, "tools", "record.py")
 SCHEMA = os.path.join(ROOT, "schema", "records.schema.json")
@@ -225,6 +226,49 @@ class RecordToolsTest(unittest.TestCase):
             self.assertFalse(os.path.exists(
                 os.path.join(out, "run.json")))
 
+    def test_write_json_follows_umask(self):
+        """mkstemp makes 0600; the record gets 0o666 masked by the
+        process umask, like the text evidence does."""
+        for mask, want in ((0o027, 0o640), (0o022, 0o644)):
+            with self.subTest(umask=oct(mask)):
+                with tempfile.TemporaryDirectory() as td:
+                    out = self.make_out(td)
+                    old = os.umask(mask)
+                    try:
+                        r = run_record(
+                            "step", "--out", out, "--step",
+                            "versions", "--verdict", "OK")
+                    finally:
+                        os.umask(old)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    mode = os.stat(os.path.join(
+                        out, "records", "versions.json")
+                        ).st_mode & 0o777
+                    self.assertEqual(mode, want)
+
+    def test_records_symlink_refused(self):
+        """<out>/records as a symlink is refused by both subcommands:
+        nothing is written through it."""
+        with tempfile.TemporaryDirectory() as td:
+            out = self.make_out(td)
+            target = os.path.join(td, "target")
+            os.makedirs(target)
+            os.symlink(target, os.path.join(out, "records"))
+            r = run_record("step", "--out", out, "--step",
+                           "versions", "--verdict", "OK")
+            self.assertEqual(r.returncode, 2)
+            self.assertEqual(os.listdir(target), [])
+            write_file(os.path.join(out, "run-id"), "rid-1\n")
+            write_file(os.path.join(out, "inputs"),
+                       "tree sha256 %s\nvav sha256 %s\n"
+                       % ("a" * 64, "b" * 64))
+            r = run_record("run", "--out", out, "--engine", "e",
+                           "--steps", "versions")
+            self.assertEqual(r.returncode, 2)
+            self.assertFalse(os.path.exists(
+                os.path.join(out, "run.json")))
+            self.assertEqual(os.listdir(target), [])
+
     def test_run_prints_exit_code(self):
         """'run' prints the exit_code it wrote as one digits-only
         line on stdout, so the engine can cross-check it against
@@ -414,6 +458,63 @@ class RecordEngineTest(EngineTestCase):
                     self.assertEqual(
                         os.path.exists(os.path.join(out, "run.json")),
                         want_run)
+
+    def test_unclearable_evidence_gives_empty_record(self):
+        """When fresh_evidence cannot clear a stale path the step
+        ERRORs without running; its record must list no evidence -
+        hashing the leftovers would attribute them to a step that
+        never ran. The old summary stays on disk throughout."""
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("root can write read-only files")
+        if not tools_on_path(PROBE_TOOLS):
+            self.skipTest("probe tools not all on PATH")
+        if not san_compilers_on_path():
+            self.skipTest("sanitizer compilers not on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = self.fixture_args(out, work)
+            summary = os.path.join(out, "logs", "probe-summary.txt")
+            r = self.run_engine("probe", *args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue(os.path.isfile(summary))
+            os.remove(summary)
+            os.mkdir(summary)
+            write_file(os.path.join(summary, "stuck"), "x\n")
+            os.chmod(summary, 0o555)
+            try:
+                r = self.run_engine("probe", *args)
+            finally:
+                os.chmod(summary, 0o755)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("cannot clear stale evidence",
+                          read_status(out))
+            self.assertTrue(os.path.isdir(summary))
+            with open(os.path.join(out, "records", "probe.json"),
+                      encoding="utf-8") as fh:
+                rec = json.load(fh)
+            self.assertEqual(rec["verdict"], "ERROR")
+            self.assertEqual(rec["evidence"], [])
+
+    def test_symlinked_records_errors_step(self):
+        """records/ as a symlink: record.py refuses, set_status fails
+        closed to ERROR 'cannot write step record', and nothing is
+        written through the link."""
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            target = os.path.join(td, "target")
+            os.makedirs(target)
+            args = self.fixture_args(out, work)
+            r = self.run_engine("provenance", *args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            shutil.rmtree(os.path.join(out, "records"))
+            os.symlink(target, os.path.join(out, "records"))
+            r = self.run_engine("provenance", *args)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("cannot write step record",
+                          read_status(out))
+            self.assertEqual(os.listdir(target), [])
 
     def test_record_failure_errors_step(self):
         """A step whose record cannot be written ends ERROR: with

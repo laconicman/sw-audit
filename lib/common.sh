@@ -18,6 +18,12 @@ RELEASE_CONSUMERS=(cppcheck tidy test symbols)
 # step_versions fills it.
 RECORD_TOOLS=()
 
+# One-shot flag fresh_evidence sets when it cannot clear stale
+# evidence: the ERROR record it then writes must list no evidence at
+# all - the step never ran and hashing the leftovers would
+# misattribute them. record_step consumes and resets it.
+RECORD_NO_EVIDENCE=0
+
 if command -v sha256sum >/dev/null 2>&1; then
     SHA=(sha256sum)
 else
@@ -64,15 +70,23 @@ set_status() { # <step> <verdict> [detail]
         # keep a non-ERROR verdict
         printf '%s\t%s\t%s\n' "$step" ERROR \
             'cannot write step record' > "$OUT/.status/$step"
-        [ ! -d "$OUT/records" ] || rm -f "$OUT/records/$step.json"
+        # never delete through a symlinked records/: it would
+        # escape --out
+        if [ -d "$OUT/records" ] && [ ! -L "$OUT/records" ]; then
+            rm -f "$OUT/records/$step.json"
+        fi
     fi
     write_status
 }
 
 clear_status() { # <step> - drop its status record, its step record
     # and rebuild status.txt, so evidence produced for an old build
-    # cannot keep a stale verdict
-    rm -f "$OUT/.status/$1" "$OUT/records/$1.json"
+    # cannot keep a stale verdict; a symlinked records/ is never
+    # followed - deleting through it would escape --out
+    rm -f "$OUT/.status/$1"
+    if [ -d "$OUT/records" ] && [ ! -L "$OUT/records" ]; then
+        rm -f "$OUT/records/$1.json"
+    fi
     write_status
 }
 
@@ -82,10 +96,14 @@ record_step() { # <step> <verdict> <detail> - write the step's
     # there) and the tool lines from RECORD_TOOLS
     local step=$1 verdict=$2 detail=$3 p t n tp tv rest
     local -a args=()
-    evidence_of "$step"
-    for p in "${EVIDENCE_PATHS[@]}"; do
-        args+=(--evidence "$p")
-    done
+    if [ "$RECORD_NO_EVIDENCE" = 1 ]; then
+        RECORD_NO_EVIDENCE=0
+    else
+        evidence_of "$step"
+        for p in "${EVIDENCE_PATHS[@]}"; do
+            args+=(--evidence "$p")
+        done
+    fi
     for t in "${RECORD_TOOLS[@]}"; do
         # parameter expansion, not read: tab is IFS whitespace, so
         # 'read' would collapse adjacent tabs and shift an empty
@@ -280,6 +298,9 @@ fresh_evidence() { # <step> - remove every path evidence_of lists for
     evidence_of "$step"
     for p in "${EVIDENCE_PATHS[@]}"; do
         if ! rm -rf "$p" 2>/dev/null; then
+            # the ERROR record must not hash the leftovers: the step
+            # never ran, so its evidence is unknown, not stale-but-real
+            RECORD_NO_EVIDENCE=1
             set_status "$step" ERROR \
                 "cannot clear stale evidence: $(status_rel "$p")"
             return 1
