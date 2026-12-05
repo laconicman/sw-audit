@@ -362,7 +362,9 @@ EOF
     done
     # sources.list is replaced below, BEFORE the payload wipe: if it
     # cannot be written (read-only file), prepare fails while the
-    # previous bundle is still fully intact.
+    # previous bundle is still fully intact. The bundle dir itself may
+    # not exist yet on a first run.
+    mkdir -p "$bundle" || exit 1
     cp "$apt_state/sources.list" "$bundle/sources.list" || exit 1
     rm -rf "$bundle/debs" "$bundle/wheels" \
         "$bundle/MANIFEST" "$bundle/MANIFEST.sha256"
