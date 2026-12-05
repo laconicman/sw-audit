@@ -19,7 +19,7 @@
 
 ## Anti-patterns to Flag
 
-- Flag `eval` or unquoted expansion of anything read from `--tree` or `--vav`; the single `eval` of `tools/project_config.py` output in `sw-audit` relies on `shlex.quote` and must stay the only one.
+- Flag `eval` or unquoted expansion of anything read from `--tree` or `--vav`; the single `eval` of the `tools/project_config.py`/`tools/policy_config.py` output in `sw-audit` relies on `shlex.quote` and must stay the only one.
 - Flag `grep` patterns built from paths without escaping, and summaries that embed absolute paths, addresses or timestamps: summaries are compared byte for byte against references.
 - Flag a behaviour change in `sw-audit`, `lib/` or `steps/` with no test in `tests/` that would fail without it.
 

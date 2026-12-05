@@ -343,9 +343,18 @@ class ReferenceTest(EngineTestCase):
              os.path.join(sample, "vav", "project.toml"), "--show"],
             capture_output=True, text=True, timeout=30)
         self.assertEqual(show.returncode, 0, show.stderr)
-        expected = "project description:\n" + "".join(
+        pshow = subprocess.run(
+            ["python3",
+             os.path.join(ROOT, "tools", "policy_config.py"),
+             os.path.join(sample, "vav", "policy.toml"), "--show"],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(pshow.returncode, 0, pshow.stderr)
+        expected = ("project description:\n" + "".join(
             "  " + line
             for line in show.stdout.splitlines(keepends=True))
+            + "verifier policy:\n" + "".join(
+                "  " + line
+                for line in pshow.stdout.splitlines(keepends=True)))
         self.assertEqual(block, expected, msg)
 
     def test_reference_files_are_step_evidence(self):

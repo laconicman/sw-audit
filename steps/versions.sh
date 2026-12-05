@@ -54,6 +54,9 @@ step_versions() {
         echo 'project description:'
         python3 "$ENGINE_DIR/tools/project_config.py" "$PDESC" --show \
             | sed 's/^/  /'
+        echo 'verifier policy:'
+        python3 "$ENGINE_DIR/tools/policy_config.py" "$VDESC" --show \
+            | sed 's/^/  /'
         echo 'environment:'
         printf '  JOBS=%s\n' "$JOBS"
         printf '  SAN_CC=%s\n' "$SAN_CC"

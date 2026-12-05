@@ -45,20 +45,22 @@ class ConfigError(Exception):
     pass
 
 
-def _err(path, msg):
-    raise ConfigError(f"project description {path}: {msg}")
+def _err(path, msg, label="project description"):
+    raise ConfigError(f"{label} {path}: {msg}")
 
 
-def _rel_path(path, key, item):
+def _rel_path(path, key, item, label="project description"):
     """One plain relative path entry: string, not absolute, no empty,
-    '.' or '..' components."""
+    '.' or '..' components. label names the file kind in errors so
+    tools/policy_config.py can reuse this for policy.toml."""
     if not isinstance(item, str):
-        _err(path, f"{key}: entry {item!r} is not a string")
+        _err(path, f"{key}: entry {item!r} is not a string", label)
     if item.startswith("/"):
-        _err(path, f"{key}: '{item}' is an absolute path")
+        _err(path, f"{key}: '{item}' is an absolute path", label)
     parts = item.split("/")
     if any(part in ("", ".", "..") for part in parts):
-        _err(path, f"{key}: '{item}' is not a plain relative path")
+        _err(path, f"{key}: '{item}' is not a plain relative path",
+             label)
     return item
 
 

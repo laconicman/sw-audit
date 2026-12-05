@@ -219,6 +219,10 @@ OUT=$(abs_path "$OUT")
 WORK=$(abs_path "$WORK")
 [ -z "$FROM" ] || FROM=$(abs_path "$FROM")
 PDESC=$VAV/project.toml
+VDESC=$VAV/policy.toml
+# policy.toml is optional - an absent file is the empty policy - but a
+# symlinked one is refused like project.toml
+[ ! -L "$VDESC" ] || die "policy.toml must be a regular file: $VDESC"
 
 # --out and --work must be disjoint from --tree, --vav and the engine
 # directory and from each other, in both directions; --tree and --vav
@@ -256,7 +260,11 @@ if { [ "$CMD" = all ] || [ "$CMD" = ingest ]; } && [ -d "$OUT" ] \
 fi
 
 command -v python3 >/dev/null 2>&1 || die "python3 not found on PATH"
-cfg=$(python3 "$ENGINE_DIR/tools/project_config.py" "$PDESC") || exit 2
+# one eval of the two loaders' shlex-quoted output: project.toml is
+# required, policy.toml optional (an absent file gives empty bounds)
+cfg=$(python3 "$ENGINE_DIR/tools/project_config.py" "$PDESC" \
+    && python3 "$ENGINE_DIR/tools/policy_config.py" "$VDESC") \
+    || exit 2
 eval "$cfg"
 [ -n "${PROJECT_NAME:-}" ] || die "project description gave no name"
 
