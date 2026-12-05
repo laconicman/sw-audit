@@ -84,6 +84,20 @@ missing_tools() {
     printf '%s' "${out# }"
 }
 
+verify_bundle() { # DIR: offline-bundle integrity before installing
+    local bundle=$1
+    [ -f "$bundle/MANIFEST" ] || {
+        echo "not an offline bundle: $bundle/MANIFEST is missing" >&2; return 1; }
+    [ -f "$bundle/MANIFEST.sha256" ] || {
+        echo "warning: $bundle/MANIFEST.sha256 missing - integrity not checked" >&2
+        return 0; }
+    local -a SHA
+    if command -v sha256sum >/dev/null 2>&1; then SHA=(sha256sum); else SHA=(shasum -a 256); fi
+    ( cd "$bundle" && "${SHA[@]}" -c MANIFEST.sha256 >/dev/null ) || {
+        echo "checksum mismatch in $bundle - the bundle is corrupted in transit" >&2
+        return 1; }
+}
+
 cmd_check() {
     local t pkg missing=''
     for t in "${CHECK_TOOLS[@]}"; do
@@ -116,6 +130,7 @@ cmd_system() { # [--bundle DIR]
     if [ -n "$bundle" ]; then
         # Absolute path: the printed apt command must work from any cwd.
         bundle=$(realpath -m -- "$bundle")
+        verify_bundle "$bundle" || exit 1
         # Offline install: every .deb of the bundle in one transaction -
         # their interdependencies resolve locally, no repo lists needed.
         local debs=("$bundle"/debs/*.deb)
@@ -124,7 +139,6 @@ cmd_system() { # [--bundle DIR]
             exit 1
         fi
         if [ "$(id -u)" -eq 0 ]; then
-            # shellcheck disable=SC2086
             apt-get install -y --allow-downgrades --no-install-recommends "${debs[@]}"
         else
             # shellcheck disable=SC2086
@@ -191,6 +205,7 @@ cmd_user() { # --work DIR [--bundle DIR]: gcovr into a venv under DIR/tools
         # Offline: wheels of the bundle, no index. gcovr stays unpinned -
         # prepare downloaded the latest, like the online path does.
         bundle=$(realpath -m -- "$bundle")
+        verify_bundle "$bundle" || exit 1
         "$venv/bin/pip" install --quiet --disable-pip-version-check \
             --no-index --find-links="$bundle/wheels" gcovr || exit 1
     else
@@ -238,6 +253,11 @@ cmd_prepare() { # --bundle DIR [--astra-version VER]: offline bundle, stage 1
     pkgs="$pkgs python3-venv"
 
     # Fresh dirs: no stale .deb leftovers from a previous prepare.
+    # Guard: --bundle accepts any path; never wipe debs/wheels of a
+    # directory that was not meant as a bundle root.
+    case $bundle in
+        /|"$HOME") echo "prepare: refusing --bundle $bundle" >&2; exit 2 ;;
+    esac
     rm -rf "$bundle/debs" "$bundle/wheels"
     mkdir -p "$bundle/debs" "$bundle/wheels"
 
@@ -296,7 +316,14 @@ EOF
     local tmpv gcovr_ver='' vbin
     tmpv=$(mktemp -d) || exit 1
     if ! python3 -m venv "$tmpv/v" >/dev/null 2>&1; then
-        echo 'python3 -m venv failed - installing python3 python3-venv'
+        if command -v python3 >/dev/null 2>&1; then
+            # python3 exists but has no venv: python3-venv is missing.
+            # Installing the Astra build here could downgrade the host's
+            # interpreter - that is the user's call, not ours.
+            echo 'python3 -m venv failed - install python3-venv for this python3, then rerun' >&2
+            exit 1
+        fi
+        echo 'python3 missing - installing python3 python3-venv'
         # shellcheck disable=SC2086
         $SUDO apt-get "${apt_opts[@]}" \
             -y --allow-downgrades --no-install-recommends \
