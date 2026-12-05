@@ -12,6 +12,15 @@
 # <out>/scope/tree-files.txt, <out>/scope/read-files.txt,
 # <out>/scope/ctest-tests.json
 
+# ctest_json <build-dir> <json-out> - the registered CTest tests as
+# json-v1, stdout redirected to the evidence file. The redirect lives
+# inside the function so the file holds clean JSON: ctest's output has
+# no trailing newline and the run() log would glue '[exit N]' to the
+# last brace, breaking any extraction from the log.
+ctest_json() {
+    ctest --test-dir "$1" --show-only=json-v1 > "$2"
+}
+
 step_scope() {
     fresh_evidence scope || return
     need_tools scope ctest python3 readelf || return
@@ -22,20 +31,14 @@ step_scope() {
         return
     }
     # the registered CTest tests as json-v1: the log keeps the run()
-    # convention and its body is the JSON evidence scope.py reads
-    run_in "$bd" "$OUT/logs/scope-ctest.log" ctest --test-dir "$bd" \
-        --show-only=json-v1
+    # convention, the function's stdout is the JSON evidence
+    run_in "$bd" "$OUT/logs/scope-ctest.log" \
+        ctest_json "$bd" "$OUT/scope/ctest-tests.json"
     local crc
     crc=$(tail -1 "$OUT/logs/scope-ctest.log" \
         | sed -n 's/^\[exit \([0-9][0-9]*\)\]$/\1/p')
     if [ -n "$crc" ] && [ "$crc" != 0 ]; then
         set_status scope ERROR "ctest listing failed: exit $crc"
-        return
-    fi
-    if ! log_body "$OUT/logs/scope-ctest.log" \
-            > "$OUT/scope/ctest-tests.json"; then
-        set_status scope ERROR \
-            "cannot write $(status_rel "$OUT/scope/ctest-tests.json")"
         return
     fi
     # the release build's ELF executables, build-relative and sorted
