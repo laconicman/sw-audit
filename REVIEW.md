@@ -6,6 +6,7 @@
 - `steps/*.sh`, `lib/common.sh`: a step that could not do its work must end as `ERROR`, never as `OK` or `SKIP`. Flag any path where a missing log, a missing tool, an empty result file or a crashed tool leaves the verdict `OK`.
 - `steps/probe.sh`: a detector that does not report its probe must be `SILENT` and make the step `ERROR`. Flag changes that loosen a pattern in `PROBE_EXPECT`, or that add a detector to a later step without a probe for it.
 - `tools/project_config.py`: the project description (project.toml) is data, never code. Flag any key whose value is executed, expanded by a shell, or used as a path without rejecting absolute paths and `..` components; flag acceptance of unknown keys.
+- `steps/scope.sh`, `tools/scope.py`, `tools/policy_config.py`: flag any path where a missing input or an unreadable policy yields `OK`, a tolerance that matches by substring or glob, or policy values executed or expanded.
 - `lib/common.sh` (`dir_digest`, `git_id`, `ensure_run_id`) and `steps/provenance.sh`: flag changes that make the content digest depend on the machine (absolute paths, locale, file order, timestamps) or that let a caller override the run id.
 - `lib/reference.sh` and the `record`/`compare` commands of `sw-audit`: flag any path where compare or record writes into `--out`, treats a missing file as identical, or exits 0/1 when the basis differs. `--ref` may lie inside the engine checkout (the sample's own reference does) and must only be disjoint from `--out`.
 

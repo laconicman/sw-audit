@@ -354,7 +354,7 @@ class CliTest(EngineTestCase):
             return out
 
         steps = ("versions", "probe", "build", "cppcheck", "tidy",
-                 "test", "cov", "san", "symbols", "provenance")
+                 "test", "cov", "san", "symbols", "scope", "provenance")
         ok_records = {s: "OK" for s in steps}
         with tempfile.TemporaryDirectory() as td:
             # no status.txt at all

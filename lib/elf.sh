@@ -48,3 +48,17 @@ elf_executable() {
         *) return 1 ;;
     esac
 }
+
+# elf_executables <build-dir> - print the build-relative paths of the
+# ELF executables a build produced, sorted: regular files with the
+# owner execute bit outside CMakeFiles/, classified by
+# elf_executable. Shared by the symbols step and the scope step.
+elf_executables() {
+    local bd=$1 rel
+    while IFS= read -r rel; do
+        [ -n "$rel" ] && elf_executable "$bd/$rel" \
+            && printf '%s\n' "$rel"
+    done < <(cd "$bd" 2>/dev/null && find . -type d -name CMakeFiles \
+        -prune -o -type f -perm -u+x -print \
+        | sed 's|^\./||' | LC_ALL=C sort)
+}

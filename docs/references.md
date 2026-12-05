@@ -10,12 +10,12 @@ A **reference** is the set of deterministic summaries of one finished run of `sw
 `sw-audit record --out DIR --ref DIR` writes `basis.txt` plus the summaries themselves. The basis pins the run to:
 
 - the tool lines of `logs/versions.txt` as `name<TAB>version` (the path column is dropped - where a tool lives is not part of what it reports);
-- the `project description:` and `environment:` blocks of `versions.txt` verbatim, except the `JOBS=` line (parallelism must not change results and depends on the machine); the `environment:` block includes the fixed build-environment list (`BUILD_ENV_VARS` in `config/tools.sh`) and every `CMAKE_*` variable, so compiler and CMake inputs inherited from the caller's environment are part of the basis;
+- the `project description:`, `verifier policy:` and `environment:` blocks of `versions.txt` verbatim, except the `JOBS=` line (parallelism must not change results and depends on the machine); the `environment:` block includes the fixed build-environment list (`BUILD_ENV_VARS` in `config/tools.sh`) and every `CMAKE_*` variable, so compiler and CMake inputs inherited from the caller's environment are part of the basis;
 - the `tree`/`vav` digests recorded in the run's `inputs`.
 
 Excluded on purpose: the date line, `uname`, the os-release lines, the run id and the engine identity - the reference is committed in the engine's repository, so its commit can never equal the commit of the run that produced it; `compare` is the check on the engine.
 
-The compared files (`REFERENCE_FILES` in `lib/common.sh`) are `status.txt`, the probe/build-warnings/cppcheck/tidy/test/san/symbols summaries and `coverage/summary.txt` - the deterministic output of a complete run.
+The compared files (`REFERENCE_FILES` in `lib/common.sh`) are `status.txt`, the probe/build-warnings/cppcheck/tidy/test/san/symbols/scope summaries and `coverage/summary.txt` - the deterministic output of a complete run.
 
 ## Recording and comparing
 

@@ -28,3 +28,8 @@
 23. `ingest` supports only the `diagnostics-text` and `junit` report formats; other pipelines' outputs need a new format in `tools/ingest.py` first.
 24. `ingest` trusts the foreign report as given: nothing proves the detectors behind it fired, ran on this tree, or ran at all - the verdict judges the report's contents only.
 25. `--from` must not change while `ingest` runs: the provenance step detects a change (the `from` digest differs) and ends `ERROR`, but a file swapped and swapped back in between is not detected.
+26. The scope step's read set is the compiler's include set of the release build - the files the `*.o.d` dependency files name - which can differ from what cppcheck's own preprocessor read; clang-tidy is not checked separately (its audit unit list comes from the same compile database and `analyse` directories).
+27. A policy entry that names a directory tolerates every file under it, including files added under it later; the tolerated files are each listed in `logs/scope-summary.txt`, so the widening is visible - but only to a reader of the reference.
+28. Generators other than CMake's Makefile generator, or compilers that leave no `*.o.d` dependency files, give `scope ERROR`: without them the read set cannot be proven.
+29. `ingest` runs have no `scope` step: foreign pipelines publish no file lists yet.
+30. An executable run only through a wrapper script - a CTest `COMMAND` naming something other than the binary itself - counts as untested.

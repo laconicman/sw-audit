@@ -8,9 +8,9 @@ A verification engine for C and C++ source trees. It is given a tree under verif
 sw-audit all --tree DIR --vav DIR --out DIR [--work DIR]
 ```
 
-`all` runs every step in order - `versions`, `probe`, `build`, `cppcheck`, `tidy`, `test`, `cov`, `san`, `symbols`, `provenance` - then reports the overall verdict. A single step can also be run on its own (`sw-audit versions ...`, `sw-audit probe ...`, ...); it continues an existing `--out` so evidence of one run can be built up step by step. `all` requires `--out` to be absent or empty - evidence of two runs is never mixed.
+`all` runs every step in order - `versions`, `probe`, `build`, `cppcheck`, `tidy`, `test`, `cov`, `san`, `symbols`, `scope`, `provenance` - then reports the overall verdict. A single step can also be run on its own (`sw-audit versions ...`, `sw-audit probe ...`, ...); it continues an existing `--out` so evidence of one run can be built up step by step. `all` requires `--out` to be absent or empty - evidence of two runs is never mixed.
 
-The dynamic steps expect a CMake/CTest project: `build` configures and compiles the tree in Release, `test` runs its CTest suite, `cov` repeats the build with coverage flags and collects a gcovr report for the `analyse` directories, `san` repeats it under the sanitizers. The static steps read the release build's `compile_commands.json`: `cppcheck` analyses every translation unit of the build - whole-program checks need the callers - and reports the findings located in the `analyse` directories, `tidy` runs clang-tidy over the tree's translation units - with the tree's own `.clang-tidy` when it has one, plus an audit run over the `analyse` directories with the engine's check set - and `symbols` lists the defined code symbols and hardening facts of every ELF executable the build produced. `cppcheck`, `tidy`, `test` and `symbols` all verify that the release build belongs to the current run before reading it, and `build` invalidates their evidence and verdicts. Each step removes its own build directory under `<work>/build/` first.
+The dynamic steps expect a CMake/CTest project: `build` configures and compiles the tree in Release, `test` runs its CTest suite, `cov` repeats the build with coverage flags and collects a gcovr report for the `analyse` directories, `san` repeats it under the sanitizers. The static steps read the release build's `compile_commands.json`: `cppcheck` analyses every translation unit of the build - whole-program checks need the callers - and reports the findings located in the `analyse` directories, `tidy` runs clang-tidy over the tree's translation units - with the tree's own `.clang-tidy` when it has one, plus an audit run over the `analyse` directories with the engine's check set - and `symbols` lists the defined code symbols and hardening facts of every ELF executable the build produced. `scope` compares the tree's C/C++ files with what the build's tools saw - analysed, covered, tested - against the optional bounds of `policy.toml` (see `docs/scope.md`). `cppcheck`, `tidy`, `test`, `symbols` and `scope` all verify that the release build belongs to the current run before reading it, and `build` invalidates their evidence and verdicts. Each step removes its own build directory under `<work>/build/` first.
 
 Two commands are not steps: `record` saves the deterministic summaries of a finished run as a **reference** - the engine's own regression evidence, tied to the exact tool versions, options and inputs it was recorded with - and `compare` diffs a finished run against one (see `docs/references.md`). Both take only `--out` and `--ref` and never write into `--out`.
 
@@ -23,7 +23,7 @@ The engine never derives one location from another:
 - **engine** - the directory of the `sw-audit` script. Read-only; the engine never writes there and does not `cd` there.
 - **`--tree`** - the code under verification. Must exist; never written.
 - **`--vav`** - the description folder holding `project.toml`, which must be a regular file (a symlink is rejected). Must exist; never written.
-- **`--out`** - evidence of this run: `status.txt`, `run-id`, `inputs`, `provenance.txt`, `logs/`, `sast/` (static-analysis reports), `coverage/`, `tests/`, `records/` (one JSON record per step), `run.json` (the `all` run's aggregate, see `docs/records.md`) and `sealed` (marks a complete `all` output). Created if absent.
+- **`--out`** - evidence of this run: `status.txt`, `run-id`, `inputs`, `provenance.txt`, `logs/`, `sast/` (static-analysis reports), `coverage/`, `tests/`, `scope/` (the scope step's file lists and ctest listing), `records/` (one JSON record per step), `run.json` (the `all` run's aggregate, see `docs/records.md`) and `sealed` (marks a complete `all` output). Created if absent.
 - **`--work`** - build products and caches. Default `$PWD/sw-audit-work`; created if absent. `<work>/tools/bin` is prepended to `PATH`, so user-installed tools land there.
 - **`--from`** - the foreign report folder of `ingest`: must exist, never written, disjoint from `--out` in both directions. Ingest only; `--work` is not used by it.
 
@@ -73,10 +73,13 @@ steps/test.sh            CTest run of the release build, JUnit summary
 steps/cov.sh             coverage build, gcovr report and summary
 steps/san.sh             sanitizer build and test run, report summary
 steps/symbols.sh         ELF executables: code symbols, hardening facts
+steps/scope.sh           tree files vs what the tools saw, policy bounds
 steps/provenance.sh      run id, engine and tree/vav identities
 config/tools.sh          tool arguments and environment knobs
 probe/p_*.c, p_move.cpp  the eight probes
 tools/project_config.py  project.toml loader (Python >= 3.11, stdlib only)
+tools/policy_config.py   policy.toml loader (Python >= 3.11, stdlib only)
+tools/scope.py           tree files vs what the tools saw, set arithmetic
 tools/junit_summary.py   JUnit totals and per-test verdicts
 tools/ingest.py          foreign CI report -> verdict, metrics, summary
 tools/cov_summary.py     gcovr JSON -> coverage summary

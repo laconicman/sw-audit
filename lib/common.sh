@@ -5,12 +5,12 @@
 
 # The canonical step order, also the order of lines in status.txt.
 STATUS_STEPS=(versions probe build cppcheck tidy test cov san symbols
-    provenance)
+    scope provenance)
 
 # The steps that consume <work>/build/release: each verifies the run
 # stamp before reading it, and step_build invalidates the evidence and
 # the status record of all of them.
-RELEASE_CONSUMERS=(cppcheck tidy test symbols)
+RELEASE_CONSUMERS=(cppcheck tidy test symbols scope)
 
 # Tool lines the versions step collected for its record, one
 # "name<TAB>path<TAB>version" element each; set_status turns them into
@@ -278,7 +278,8 @@ status_rel() { # <path> - a status-detail-safe label for a path under
 REFERENCE_FILES=(status.txt logs/probe-summary.txt
     logs/build-warnings.txt logs/cppcheck-summary.txt
     logs/tidy-summary.txt logs/test-summary.txt coverage/summary.txt
-    logs/san-summary.txt logs/symbols-summary.txt)
+    logs/san-summary.txt logs/symbols-summary.txt
+    logs/scope-summary.txt)
 
 evidence_of() { # <step> - fill EVIDENCE_PATHS with the evidence paths
     # the step owns; the step's own fresh_evidence call and build's
@@ -309,6 +310,8 @@ evidence_of() { # <step> - fill EVIDENCE_PATHS with the evidence paths
             "$OUT/logs/san-summary.txt" "$OUT/tests/san.xml") ;;
         symbols) EVIDENCE_PATHS=("$OUT/logs/symbols" \
             "$OUT/logs/symbols-summary.txt") ;;
+        scope) EVIDENCE_PATHS=("$OUT/logs/scope-ctest.log" \
+            "$OUT/logs/scope-summary.txt" "$OUT/scope") ;;
         provenance) EVIDENCE_PATHS=("$OUT/provenance.txt") ;;
         # an ingest check owns its copied report and summary under
         # $OUT/ingest/<check>/

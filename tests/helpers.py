@@ -212,13 +212,14 @@ def sample_vav_text(analyse, cmake_args=None):
 # test_helper_lists_match_common_sh in tests/test_reference.py keeps
 # them equal to STATUS_STEPS and REFERENCE_FILES in lib/common.sh
 STATUS_STEP_NAMES = ["versions", "probe", "build", "cppcheck", "tidy",
-                     "test", "cov", "san", "symbols", "provenance"]
+                     "test", "cov", "san", "symbols", "scope",
+                     "provenance"]
 REFERENCE_FILES = ["status.txt", "logs/probe-summary.txt",
                    "logs/build-warnings.txt",
                    "logs/cppcheck-summary.txt",
                    "logs/tidy-summary.txt", "logs/test-summary.txt",
                    "coverage/summary.txt", "logs/san-summary.txt",
-                   "logs/symbols-summary.txt"]
+                   "logs/symbols-summary.txt", "logs/scope-summary.txt"]
 
 
 def make_run_out(td, sub="out"):
@@ -255,6 +256,10 @@ SAN_CXX\t/usr/bin/g++\tg++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0
 project description:
   name = minimal
   analyse = ["src"]
+verifier policy:
+  unanalysed = []
+  uncovered = []
+  untested = []
 environment:
   JOBS=4
   SAN_CC=gcc
@@ -297,6 +302,7 @@ vav sha256 %s
         "coverage/summary.txt": "coverage summary\nline coverage 100%%\n",
         "logs/san-summary.txt": "san summary\nclean\n",
         "logs/symbols-summary.txt": "symbols summary\n9 executables\n",
+        "logs/scope-summary.txt": "scope summary\ntree files: 1\n",
     }
     for rel, text in summaries.items():
         write_file(os.path.join(out, rel), text)

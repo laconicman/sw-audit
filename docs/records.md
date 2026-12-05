@@ -9,7 +9,7 @@ Written by `tools/record.py step`, called from `set_status` for every verdict a 
 - `step`, `verdict` (`OK`, `FINDINGS`, `FAIL`, `ERROR`), `detail` - the same values `status.txt` shows;
 - `evidence` - the step's evidence paths resolved inside `--out` (paths outside `--out`, missing paths and symlinks are skipped, directories expand to their regular files, `records/` and `run.json` are never listed), each as `path` relative to `--out`, `sha256` and `bytes`, sorted by path; evidence under `--work`, such as the probe build directory, is outside `--out` and never listed;
 - `tools` - present only for the `versions` step: one `{name, path, version}` entry per tool line of `logs/versions.txt`;
-- `metrics` - present only when the step reported numbers: an object of non-negative integers (`findings_located`/`findings_unlocated`/`incomplete` for a `diagnostics-text` ingest check, `tests`/`failures`/`errors`/`skipped` for a `junit` one).
+- `metrics` - present only when the step reported numbers: an object of non-negative integers (`findings_located`/`findings_unlocated`/`incomplete`/`unparsed` for a `diagnostics-text` ingest check, `tests`/`failures`/`errors`/`skipped` for a `junit` one, `unanalysed`/`unanalysed_beyond`/`uncovered`/`uncovered_beyond`/`untested`/`untested_beyond`/`tree_files` for `scope`).
 
 If the record cannot be written the step does not keep its verdict: the status becomes `ERROR` with detail `cannot write step record` and any stale record of that step is removed. When a step cannot clear its stale evidence (`cannot clear stale evidence`), its ERROR record lists no evidence at all: the step never ran, so the leftovers are not its evidence.
 

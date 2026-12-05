@@ -19,12 +19,7 @@ step_symbols() {
     # ELF executables (lib/elf.sh classifier) outside CMakeFiles/,
     # paths relative to the build dir, sorted.
     local -a bins=()
-    local rel
-    while IFS= read -r rel; do
-        [ -n "$rel" ] && elf_executable "$bd/$rel" && bins+=("$rel")
-    done < <(cd "$bd" 2>/dev/null && find . -type d -name CMakeFiles \
-        -prune -o -type f -perm -u+x -print \
-        | sed 's|^\./||' | LC_ALL=C sort)
+    mapfile -t bins < <(elf_executables "$bd")
     if [ ${#bins[@]} -eq 0 ]; then
         set_status symbols ERROR 'no executables in the release build'
         return

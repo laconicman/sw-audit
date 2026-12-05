@@ -62,6 +62,7 @@ class SampleCliTest(unittest.TestCase):
         self.assertEqual(lines.get("cov"), "OK")
         self.assertEqual(lines.get("san"), "FAIL")
         self.assertEqual(lines.get("symbols"), "OK")
+        self.assertEqual(lines.get("scope"), "OK")
 
     def test_overlay_static_defects_visible(self):
         """Every seeded static defect (S01-S10, see
@@ -153,6 +154,7 @@ class SampleCliTest(unittest.TestCase):
                     "logs/cppcheck-summary.txt",
                     "logs/tidy-summary.txt",
                     "logs/symbols-summary.txt",
+                    "logs/scope-summary.txt",
                     "sast/cppcheck-files.txt", "sast/tidy-files.txt"):
             with open(os.path.join(out, rel), encoding="utf-8") as fh:
                 new = fh.read()
@@ -168,6 +170,16 @@ class SampleCliTest(unittest.TestCase):
         os.makedirs(vav)
         write_file(os.path.join(vav, "project.toml"),
                    sample_vav_text(["src", "include"]))
+        # analyse covers src+include only, so everything under app/,
+        # defects/ and tests/ is outside the reported scope: the
+        # policy tolerates it all, and locker-app is the product
+        # binary no CTest test runs
+        write_file(os.path.join(vav, "policy.toml"), """\
+[scope]
+unanalysed = ["app", "defects", "tests"]
+uncovered = ["app", "defects", "tests"]
+untested = ["locker-app"]
+""")
         r, out = self.run_sample("off", SAMPLE_TREE, vav)
         self.assertEqual(r.returncode, 0, r.stderr + read_status(out))
         for verdict in self.status_lines(out).values():
@@ -220,6 +232,14 @@ class SampleCliTest(unittest.TestCase):
         write_file(os.path.join(vav, "project.toml"),
                    sample_vav_text(["src", "include", "defects"],
                                    ["-DLOCKER_DEFECTS=ON"]))
+        # same scope picture as the committed sample: app/ and tests/
+        # are compiled but outside analyse, locker-app runs no test
+        write_file(os.path.join(vav, "policy.toml"), """\
+[scope]
+unanalysed = ["app", "tests"]
+uncovered = ["app", "tests"]
+untested = ["locker-app"]
+""")
         # a failing test is a failed run, not a missing one: 'all'
         # exits 1, test and cov both FAIL (coverage is still measured),
         # and no step reports ERROR
