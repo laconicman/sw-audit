@@ -238,11 +238,13 @@ tidy_bin() { # first clang-tidy candidate found on PATH
 
 cppcheck_supports() { # <option> -> 0 when the installed cppcheck
     # accepts the option. There is no capability query: probe by
-    # running 'cppcheck <option>' with no files and reading stderr -
+    # running 'cppcheck <option>' with no files and reading the output -
     # 'unrecognized command line option' means unsupported, anything
     # else (e.g. 'no C or C++ source files found') means it parsed.
+    # Both streams are merged: cppcheck 2.10 prints the error to stdout,
+    # newer versions to stderr.
     local err
-    err=$(cppcheck "$1" 2>&1 >/dev/null) || true
+    err=$(cppcheck "$1" 2>&1) || true
     case $err in
         *unrecognized\ command\ line\ option*) return 1 ;;
     esac
