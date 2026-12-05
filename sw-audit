@@ -268,15 +268,21 @@ if [ "$CMD" = all ]; then
     for s in "${STATUS_STEPS[@]}"; do
         "step_$s"
     done
-    python3 "$ENGINE_DIR/tools/record.py" run --out "$OUT" \
-        --engine "$(engine_id)" --steps "${STATUS_STEPS[@]}" \
+    # run.json's exit_code and the status verdict must agree before
+    # --out is sealed: the seal marks --out as the evidence of this
+    # one 'all' invocation (record/compare accept only a sealed run,
+    # and a single-step rerun removes it), and seal_run drops
+    # run.json instead of sealing when the two disagree
+    run_json_rc=$(python3 "$ENGINE_DIR/tools/record.py" run --out "$OUT" \
+        --engine "$(engine_id)" --steps "${STATUS_STEPS[@]}") \
         || die "cannot write run.json"
-    # the seal marks --out as the evidence of this one 'all'
-    # invocation: record/compare accept only a sealed run, and a
-    # single-step rerun removes it
-    : > "$OUT/sealed" 2>/dev/null \
-        || die "cannot seal --out: $OUT"
-    verdict_rc
+    seal_run "$run_json_rc"
+    src=$?
+    case $src in
+        3) die "run.json disagrees with status.txt" ;;
+        4) die "cannot seal --out: $OUT" ;;
+        *) exit "$src" ;;
+    esac
 else
     rm -f "$OUT/sealed" "$OUT/run.json" 2>/dev/null
     if [ -e "$OUT/sealed" ] || [ -e "$OUT/run.json" ]; then

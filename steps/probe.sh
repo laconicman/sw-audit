@@ -34,10 +34,10 @@ PROBE_EXPECT=(
 )
 
 step_probe() {
-    need_tools probe gcc "$SAN_CC" cppcheck gcovr clang-tidy gcov \
-        python3 timeout || return
     # No stale evidence: a resumed --out must never supply an old hit.
     fresh_evidence probe || return
+    need_tools probe gcc "$SAN_CC" cppcheck gcovr clang-tidy gcov \
+        python3 timeout || return
     local PB
     PB=$(work_subdir probe) || {
         set_status probe ERROR "$(status_rel "$WORK/probe") leaves --work"

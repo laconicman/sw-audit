@@ -235,6 +235,9 @@ def cmd_run(args):
             "tools": tools,
         }
         write_json(os.path.join(out, "run.json"), obj)
+        # the engine cross-checks this against the status verdict
+        # before sealing --out; stdout carries digits only
+        print(exit_code)
     except (RecordError, OSError) as exc:
         return fail(str(exc))
     return 0

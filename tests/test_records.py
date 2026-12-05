@@ -225,6 +225,23 @@ class RecordToolsTest(unittest.TestCase):
             self.assertFalse(os.path.exists(
                 os.path.join(out, "run.json")))
 
+    def test_run_prints_exit_code(self):
+        """'run' prints the exit_code it wrote as one digits-only
+        line on stdout, so the engine can cross-check it against
+        the status verdict before sealing."""
+        with tempfile.TemporaryDirectory() as td:
+            out = self.make_run(td, {"versions": "OK"})
+            r = run_record("run", "--out", out, "--engine", "e",
+                           "--steps", "versions")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "0\n")
+        with tempfile.TemporaryDirectory() as td:
+            out = self.make_run(td, {"versions": None})
+            r = run_record("run", "--out", out, "--engine", "e",
+                           "--steps", "versions")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, "2\n")
+
     def test_run_malformed_record(self):
         with tempfile.TemporaryDirectory() as td:
             out = self.make_run(td, {"versions": "OK"})
@@ -341,6 +358,62 @@ class RecordEngineTest(EngineTestCase):
         j = lines.index("<b>")
         self.assertEqual(lines[j + 1], "<>")
         self.assertEqual(lines[j + 2], "<vb>")
+
+    def test_seal_run_checks_agreement(self):
+        """seal_run seals --out and returns the status verdict's rc
+        when run.json's exit_code agrees; on disagreement it drops
+        run.json unsealed (3), and returns 4 when the seal cannot be
+        written. This covers the compare-and-seal 'all' runs before
+        verdict_rc: a live disagreement cannot be forced without a
+        test hook in the engine."""
+        common = os.path.join(ROOT, "lib", "common.sh")
+
+        def fixture(td, verdicts, head, sealed_dir=False):
+            out = os.path.join(td, "out")
+            lines = [head]
+            for s in STATUS_STEP_NAMES:
+                v = verdicts.get(s, "OK")
+                write_file(os.path.join(out, ".status", s),
+                           "%s\t%s\t\n" % (s, v))
+                lines.append("%-10s %s \n" % (s, v))
+            write_file(os.path.join(out, "status.txt"), "".join(lines))
+            write_file(os.path.join(out, "run.json"), "{}\n")
+            if sealed_dir:
+                os.makedirs(os.path.join(out, "sealed"))
+            return out
+
+        def call_seal(out, json_rc):
+            script = ("set -u; . '%s'; OUT='%s'; seal_run %s; "
+                      "echo \"$?\"" % (common, out, json_rc))
+            r = subprocess.run(["bash", "-c", script],
+                               capture_output=True, text=True,
+                               timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return r.stdout.strip()
+
+        cases = [
+            # (verdicts, status head, json rc, sealed-is-dir,
+            #  want rc, want sealed, want run.json)
+            ({}, "OK\n", 0, False, "0", True, True),
+            ({}, "OK\n", 1, False, "3", False, False),
+            ({"tidy": "FINDINGS"}, "OK\n", 1, False,
+             "1", True, True),
+            ({"tidy": "FINDINGS"}, "OK\n", 0, False,
+             "3", False, False),
+            ({}, "OK\n", 0, True, "4", False, True),
+        ]
+        for i, (verdicts, head, jrc, sdir, want_rc,
+                want_sealed, want_run) in enumerate(cases):
+            with self.subTest(case=i):
+                with tempfile.TemporaryDirectory() as td:
+                    out = fixture(td, verdicts, head, sdir)
+                    self.assertEqual(call_seal(out, jrc), want_rc)
+                    sealed = os.path.join(out, "sealed")
+                    self.assertEqual(os.path.isfile(sealed),
+                                     want_sealed)
+                    self.assertEqual(
+                        os.path.exists(os.path.join(out, "run.json")),
+                        want_run)
 
     def test_record_failure_errors_step(self):
         """A step whose record cannot be written ends ERROR: with

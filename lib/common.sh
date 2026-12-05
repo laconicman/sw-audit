@@ -130,6 +130,23 @@ verdict_rc() { # ERROR -> 2, FAIL or any FINDINGS -> 1; fails closed:
     return 0
 }
 
+seal_run() { # <run.json exit_code> - run.json is built from the step
+    # records while the verdict comes from the status records; the
+    # two must agree before --out is sealed, so a damaged file cannot
+    # ship. Returns the status verdict's rc (0/1/2) with the seal
+    # written on agreement; on disagreement run.json is dropped,
+    # nothing is sealed and 3 is returned; 4 when the seal itself
+    # cannot be written.
+    local json_rc=$1 status_rc=0
+    verdict_rc || status_rc=$?
+    if [ "$json_rc" != "$status_rc" ]; then
+        rm -f "$OUT/run.json"
+        return 3
+    fi
+    : > "$OUT/sealed" 2>/dev/null || return 4
+    return "$status_rc"
+}
+
 tidy_bin() { # first clang-tidy candidate found on PATH
     local c
     for c in "${CLANG_TIDY_CANDIDATES[@]}"; do

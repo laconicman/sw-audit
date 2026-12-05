@@ -7,7 +7,7 @@ Every step leaves a small machine-readable record, and a complete `all` run leav
 Written by `tools/record.py step`, called from `set_status` for every verdict a step records. Fields (`schema` is `sw-audit.record/1`):
 
 - `step`, `verdict` (`OK`, `FINDINGS`, `FAIL`, `ERROR`), `detail` - the same values `status.txt` shows;
-- `evidence` - the step's evidence paths resolved inside `--out` (paths outside `--out`, missing paths and symlinks are skipped, directories expand to their regular files, `records/` and `run.json` are never listed), each as `path` relative to `--out`, `sha256` and `bytes`, sorted by path;
+- `evidence` - the step's evidence paths resolved inside `--out` (paths outside `--out`, missing paths and symlinks are skipped, directories expand to their regular files, `records/` and `run.json` are never listed), each as `path` relative to `--out`, `sha256` and `bytes`, sorted by path; evidence under `--work`, such as the probe build directory, is outside `--out` and never listed;
 - `tools` - present only for the `versions` step: one `{name, path, version}` entry per tool line of `logs/versions.txt`.
 
 If the record cannot be written the step does not keep its verdict: the status becomes `ERROR` with detail `cannot write step record` and any stale record of that step is removed.
@@ -26,6 +26,8 @@ Written by `tools/record.py run` at the end of `all`, before the run is sealed. 
 - `tools` - the `tools` array of the `versions` record, `[]` when absent.
 
 `run.json` exists only for a complete `all` run: any single-step command removes it together with `sealed`, because the rerun's record would no longer describe the whole run. `record`/`compare` do not read or copy either file - they are not part of `REFERENCE_FILES`.
+
+`run.json` is built from the step records while the verdict comes from the status records, so before sealing `all` cross-checks `exit_code` against the status verdict: on disagreement `run.json` is removed, nothing is sealed and the run exits 2.
 
 Deliberately absent in this version: findings, metrics and numbers (they still live in the text summaries), and per-step tools other than the `versions` step's list.
 

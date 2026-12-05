@@ -1,5 +1,6 @@
 """versions and probe step CLI tests."""
 
+import json
 import os
 import shutil
 import tempfile
@@ -7,7 +8,7 @@ import unittest
 
 from helpers import (
     EngineTestCase, FIXTURE_TREE, FIXTURE_VAV, PROBE_TOOLS,
-    VERSIONS_TOOLS, bash_major, io_args, read_status,
+    VERSIONS_TOOLS, bash_major, io_args, path_without, read_status,
     san_compilers_on_path, snapshot, tools_on_path, write_shim)
 
 
@@ -148,6 +149,39 @@ class VersionsProbeTest(EngineTestCase):
                     self.assertEqual(verdict, "fired", ln)
             self.assertTrue(saw_san)
             self.assertIn("silent detectors", read_status(out))
+
+    def test_probe_missing_tool_clears_evidence(self):
+        """A probe rerun that fails need_tools must not keep the
+        previous run's evidence: fresh_evidence runs first, so the
+        ERROR record lists no stale probe-summary.txt."""
+        if not tools_on_path(PROBE_TOOLS):
+            self.skipTest("probe tools not all on PATH")
+        if not san_compilers_on_path():
+            self.skipTest("sanitizer compilers not on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = self.fixture_args(out, work)
+            summary_path = os.path.join(out, "logs", "probe-summary.txt")
+            r = self.run_engine("probe", *args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue(os.path.exists(summary_path))
+            shim = path_without(td, {"gcovr"})
+            env = dict(os.environ, PATH=shim)
+            r = self.run_engine("probe", *args, env=env)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            status = read_status(out)
+            self.assertIn("probe", status)
+            self.assertIn("ERROR", status)
+            self.assertIn("missing tools:", status)
+            self.assertFalse(os.path.exists(summary_path))
+            with open(os.path.join(out, "records", "probe.json"),
+                      encoding="utf-8") as fh:
+                rec = json.load(fh)
+            self.assertEqual(rec["verdict"], "ERROR")
+            self.assertNotIn(
+                "logs/probe-summary.txt",
+                [e["path"] for e in rec["evidence"]])
 
     def test_probe_runs_in_work_dir(self):
         """Built probe binaries run inside --work with core dumps off:
