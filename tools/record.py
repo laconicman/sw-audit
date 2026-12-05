@@ -13,7 +13,6 @@ import hashlib
 import json
 import os
 import sys
-import tempfile
 
 SCHEMA_RECORD = "sw-audit.record/1"
 SCHEMA_RUN = "sw-audit.run/1"
@@ -34,18 +33,16 @@ def fail(msg):
 def write_json(path, obj):
     """Atomically write obj as sorted, indented JSON with a trailing
     newline: a temp file in the same directory, then os.replace, so a
-    failure never leaves a partial file. mkstemp makes the temp file
-    0600; the record gets 0o666 masked by the process umask instead,
-    like the text evidence."""
+    failure never leaves a partial file. The temp file is created
+    with mode 0666 like a shell redirection, so the kernel applies the
+    umask or the directory's default ACL exactly as it does for the
+    text evidence."""
     data = json.dumps(obj, sort_keys=True, indent=2,
                       ensure_ascii=False) + "\n"
     directory = os.path.dirname(path)
     os.makedirs(directory, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".tmp-",
-                               suffix=".json")
-    mask = os.umask(0)
-    os.umask(mask)
-    os.fchmod(fd, 0o666 & ~mask)
+    tmp = os.path.join(directory, f".tmp-{os.getpid()}.json")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(data)
