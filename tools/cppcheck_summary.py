@@ -34,6 +34,11 @@ INCOMPLETE_IDS = {"syntaxError", "internalError",
                   "preprocessorErrorDirective", "noValidConfiguration",
                   "missingInclude", "toomanyconfigs"}
 
+# cppcheck's checkersReport error is metadata about the run, not a
+# finding; ingest's diagnostics-text format gives it the same
+# treatment
+CHECKERS_REPORT_ID = "checkersReport"
+
 SEVERITY_ORDER = ["error", "warning", "style", "performance",
                   "portability", "information"]
 
@@ -101,7 +106,7 @@ def collect(xml_path, tree, prefixes):
         if _local(err.tag) != "error":
             continue
         eid = err.get("id") or ""
-        if eid == "checkersReport":
+        if eid == CHECKERS_REPORT_ID:
             if active is None:
                 active = err.get("msg") or ""
             continue

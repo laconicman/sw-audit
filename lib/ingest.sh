@@ -29,12 +29,14 @@ ingest_one() { # <check> <format> <report> - judge one foreign report
         set_status "$check" ERROR "report leaves --from: $report"
         return
     fi
+    # copy the resolved path that was validated, not $src again:
+    # a symlink swapped in between cannot redirect the copy
     dst=$OUT/ingest/$check
     # the copy lives under report/ so a foreign file literally named
     # summary.txt cannot collide with the generated summary.txt
     copied=$dst/report/${report##*/}
     if ! mkdir -p "$dst/report" 2>/dev/null \
-        || ! cp -- "$src" "$copied" 2>/dev/null; then
+        || ! cp -- "$real" "$copied" 2>/dev/null; then
         set_status "$check" ERROR "cannot copy report: $report"
         return
     fi

@@ -6,7 +6,7 @@
 sw-audit ingest --tree DIR --vav DIR --from DIR --out DIR
 ```
 
-`--from` is the foreign report folder: it must exist, is never written, and `--out` must be disjoint from it in both directions. `--work` is not used by `ingest` (the flag is a usage error) and `--out` must be absent or empty, exactly as for `all`. `--tree` and `--vav` are still required: `project.toml` describes the run and `inputs` binds all three digests - `tree`, `vav` and `from` - so a later command on the same `--out` with different inputs is refused.
+`--from` is the foreign report folder: it must exist, is never written, and `--out` must be disjoint from it in both directions. `--from` must not change while `ingest` runs: the provenance step detects a change (the `from` digest differs) and ends `ERROR`, but a file swapped and swapped back in between is not detected. `--work` is not used by `ingest` (the flag is a usage error) and `--out` must be absent or empty, exactly as for `all`. `--tree` and `--vav` are still required: `project.toml` describes the run and `inputs` binds all three digests - `tree`, `vav` and `from` - so a later command on the same `--out` with different inputs is refused.
 
 ## The `[[ingest]]` entries
 
@@ -32,13 +32,14 @@ Before the first check, `<out>/logs/ingest-config.txt` gets the `project_config.
 
 ## Formats and verdicts
 
-**`diagnostics-text`** - the `file:line[:col]: severity: message [id]` text that `cppcheck --template=gcc`, GCC and clang-tidy print. Located findings and unlocated `severity: message [id]` lines are both counted; `note:` lines and everything else are context. ANSI escapes are stripped first. Verdicts:
+**`diagnostics-text`** - the `file:line[:col]: severity: message [id]` text that `cppcheck --template=gcc`, GCC and clang-tidy print, including `fatal error` diagnostics and drive-letter paths (`C:\...`, `C:/...`). Located findings and unlocated `severity: message [id]` lines are both counted; the unlocated shape accepts every severity, with the `[id]` required except for `fatal error`. `note:` lines and everything else are context. cppcheck's `checkersReport` line is metadata, not a finding: it is excluded from the counts and lands in the summary's `active checkers:` line instead. ANSI escapes are stripped first. Verdicts:
 
-- `ERROR` "analysis incomplete: \<ids\> (\<n\> diagnostics)" when any finding's id is in the incomplete set shared with `cppcheck_summary.py`;
+- `ERROR` "analysis incomplete: \<ids\> (\<n\> diagnostics)" when any finding is a fatal error or its id is in the incomplete set shared with `cppcheck_summary.py` (a fatal error without an id is named `fatal-error` in the id list);
+- `ERROR` "\<n\> diagnostic-like lines not understood" when a line that still looks like a diagnostic - it carries a `fatal error:`, `error:` or `warning:` severity token - matches neither shape, so a diagnostic is never silently dropped; when both apply the detail names the incomplete analysis first, then "; \<n\> not understood";
 - else `FINDINGS` "\<n\> findings (\<m\> without a location)" when anything was found;
 - else `OK` "no diagnostics".
 
-Metrics: `findings_located`, `findings_unlocated`, `incomplete`.
+Metrics: `findings_located`, `findings_unlocated`, `incomplete`, `unparsed`.
 
 **`junit`** - a JUnit XML test report, parsed by `junit_summary.py`'s own logic. Verdicts:
 

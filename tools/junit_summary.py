@@ -27,24 +27,38 @@ def summarize(path):
         if _local(case.tag) != "testcase":
             continue
         name = case.get("name") or "?"
-        verdict = "passed"
-        # ctest marks DISABLED tests with status="disabled" and no
-        # skipped element - they did not run, so count them skipped
-        if case.get("status") == "disabled":
-            verdict = "skipped"
-            skipped += 1
+        has_failure = has_error = has_skipped = False
         for child in case:
             kind = _local(child.tag)
             if kind == "failure":
-                verdict = "failed"
-                failures += 1
+                has_failure = True
             elif kind == "error":
-                verdict = "error"
-                errors += 1
-            elif kind == "skipped" and verdict == "passed":
-                verdict = "skipped"
-                skipped += 1
+                has_error = True
+            elif kind == "skipped":
+                has_skipped = True
+        # one verdict per case, error > failure > skipped > passed,
+        # and exactly one counter per case however many outcome
+        # children it carries. ctest marks DISABLED tests
+        # status="disabled" and no outcome child; GoogleTest marks
+        # disabled tests status="notrun" (result="suppressed") -
+        # none of them ran, so they count as skipped
+        if has_error:
+            verdict = "error"
+        elif has_failure:
+            verdict = "failed"
+        elif (has_skipped or case.get("status") in ("disabled",
+                                                    "notrun")
+              or case.get("result") == "suppressed"):
+            verdict = "skipped"
+        else:
+            verdict = "passed"
         tests += 1
+        if verdict == "error":
+            errors += 1
+        elif verdict == "failed":
+            failures += 1
+        elif verdict == "skipped":
+            skipped += 1
         rows.append((name, verdict))
     rows.sort()
     return tests, failures, errors, skipped, rows

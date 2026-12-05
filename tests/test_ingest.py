@@ -62,7 +62,7 @@ class IngestToolTest(unittest.TestCase):
             self.assertEqual(
                 r.stdout.splitlines()[1:],
                 ["findings_located\t2", "findings_unlocated\t2",
-                 "incomplete\t0"])
+                 "incomplete\t0", "unparsed\t0"])
             text = slurp(summary)
             self.assertIn("findings_located: 2", text)
             self.assertIn("findings_unlocated: 2", text)
@@ -73,7 +73,7 @@ class IngestToolTest(unittest.TestCase):
 
     def test_context_lines_ignored(self):
         with tempfile.TemporaryDirectory() as td:
-            r, _ = self.run_diag(
+            r, summary = self.run_diag(
                 "Checking 1 file ...\n"
                 "note: a note is context\n"
                 "src/a.c:4:5: note: still context\n"
@@ -84,7 +84,9 @@ class IngestToolTest(unittest.TestCase):
             self.assertEqual(
                 r.stdout.splitlines()[1:],
                 ["findings_located\t0", "findings_unlocated\t0",
-                 "incomplete\t0"])
+                 "incomplete\t0", "unparsed\t0"])
+            self.assertIn("active checkers: not reported",
+                          slurp(summary))
 
     def test_ansi_stripped(self):
         with tempfile.TemporaryDirectory() as td:
@@ -117,6 +119,147 @@ class IngestToolTest(unittest.TestCase):
                 "ERROR\tanalysis incomplete: syntaxError "
                 "(1 diagnostics)")
             self.assertEqual(r.stdout.splitlines()[3], "incomplete\t1")
+
+    def test_fatal_error_located_and_unlocated(self):
+        """fatal error is a finding AND incomplete, located or not;
+        an id-less one is named fatal-error in the detail."""
+        with tempfile.TemporaryDirectory() as td:
+            r, summary = self.run_diag(
+                "app.c:1:10: fatal error: missing.h: No such file "
+                "or directory\n"
+                "compilation terminated.\n"
+                "fatal error: 'other.h' file not found\n", td)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(
+                r.stdout.splitlines()[0],
+                "ERROR\tanalysis incomplete: fatal-error "
+                "(2 diagnostics)")
+            self.assertEqual(
+                r.stdout.splitlines()[1:],
+                ["findings_located\t1", "findings_unlocated\t1",
+                 "incomplete\t2", "unparsed\t0"])
+            text = slurp(summary)
+            self.assertIn("app.c:1:10: fatal error: missing.h: No "
+                          "such file or directory", text)
+            self.assertIn("1 x fatal error: 'other.h' file not "
+                          "found", text)
+        with tempfile.TemporaryDirectory() as td:
+            # a fatal error carrying an id names that id instead
+            r, _ = self.run_diag(
+                "fatal error: stopped [fatalId]\n", td)
+            self.assertEqual(
+                r.stdout.splitlines()[0],
+                "ERROR\tanalysis incomplete: fatalId "
+                "(1 diagnostics)")
+
+    def test_drive_letter_paths_located(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, summary = self.run_diag(
+                "C:\\src\\app.c:9:2: warning: win [winId]\n"
+                "C:/src/app.c:9: warning: fwd\n", td)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(
+                r.stdout.splitlines()[0],
+                "FINDINGS\t2 findings (0 without a location)")
+            self.assertEqual(r.stdout.splitlines()[1],
+                             "findings_located\t2")
+            text = slurp(summary)
+            self.assertIn("C:\\src\\app.c:9:2: warning: win "
+                          "[winId]", text)
+            self.assertIn("C:/src/app.c:9: warning: fwd", text)
+
+    def test_unlocated_all_severities(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, _ = self.run_diag(
+                "information: meta [i1]\n"
+                "style: s [i2]\n"
+                "performance: p [i3]\n"
+                "portability: q [i4]\n", td)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(
+                r.stdout.splitlines()[0],
+                "FINDINGS\t4 findings (4 without a location)")
+            self.assertEqual(r.stdout.splitlines()[2],
+                             "findings_unlocated\t4")
+        with tempfile.TemporaryDirectory() as td:
+            # the [id] stays required for non-fatal severities; a
+            # warning without one falls to the unparsed safety net
+            r, _ = self.run_diag("warning: no id here\n", td)
+            self.assertEqual(
+                r.stdout.splitlines()[0],
+                "ERROR\t1 diagnostic-like lines not understood")
+
+    def test_checkers_report_is_metadata(self):
+        line = ("nofile:0:0: information: Active checkers: 5/975 "
+                "[checkersReport]\n")
+        with tempfile.TemporaryDirectory() as td:
+            r, summary = self.run_diag(line, td)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.splitlines()[0],
+                             "OK\tno diagnostics")
+            self.assertEqual(
+                r.stdout.splitlines()[1:],
+                ["findings_located\t0", "findings_unlocated\t0",
+                 "incomplete\t0", "unparsed\t0"])
+            self.assertIn("active checkers: 5/975",
+                          slurp(summary))
+        with tempfile.TemporaryDirectory() as td:
+            r, summary = self.run_diag(
+                line + "a.c:1:1: warning: x [w]\n", td)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(
+                r.stdout.splitlines()[0],
+                "FINDINGS\t1 findings (0 without a location)")
+            text = slurp(summary)
+            self.assertIn("active checkers: 5/975", text)
+            self.assertIn("a.c:1:1: warning: x [w]", text)
+
+    def test_unparsed_diagnostic_like_lines(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, summary = self.run_diag(
+                "error: too many errors emitted, stopping now\n"
+                "a.c:1:1: strange error: boom\n"
+                # ordinary noise must NOT be counted
+                "2061 warnings generated.\n"
+                "Suppressed 1201 warnings (1201 in non-user "
+                "code).\n"
+                "findings: 1\n", td)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(
+                r.stdout.splitlines()[0],
+                "ERROR\t2 diagnostic-like lines not understood")
+            self.assertEqual(r.stdout.splitlines()[4],
+                             "unparsed\t2")
+            text = slurp(summary)
+            self.assertIn("diagnostic-like lines not "
+                          "understood:\n"
+                          "  error: too many errors emitted, "
+                          "stopping now\n"
+                          "  a.c:1:1: strange error: boom\n",
+                          text)
+            self.assertNotIn("2061 warnings generated.",
+                             text.split(
+                                 "diagnostic-like lines not "
+                                 "understood:")[1])
+
+    def test_unparsed_after_incomplete(self):
+        """Both errors at once: the detail names the incomplete
+        analysis first, then the unparsed count."""
+        with tempfile.TemporaryDirectory() as td:
+            r, _ = self.run_diag(
+                "src/a.c:1:1: error: syntax error [syntaxError]\n"
+                "error: too many errors emitted, stopping now\n",
+                td)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(
+                r.stdout.splitlines()[0],
+                "ERROR\tanalysis incomplete: syntaxError "
+                "(1 diagnostics); 1 diagnostic-like lines not "
+                "understood")
+            self.assertEqual(r.stdout.splitlines()[3],
+                             "incomplete\t1")
+            self.assertEqual(r.stdout.splitlines()[4],
+                             "unparsed\t1")
 
     def test_unlocated_incomplete_counted(self):
         with tempfile.TemporaryDirectory() as td:
@@ -178,6 +321,29 @@ class IngestToolTest(unittest.TestCase):
             self.assertEqual(
                 r.stdout.splitlines()[0],
                 "FAIL\t1 failures, 1 errors of 3 tests")
+
+    def test_junit_notrun_counts_skipped(self):
+        """GoogleTest's disabled-test shape (status="notrun",
+        result="suppressed") is skipped, not passed."""
+        with tempfile.TemporaryDirectory() as td:
+            xml = os.path.join(td, "unit.xml")
+            write_file(xml, """<?xml version="1.0" ?>
+<testsuite name="u" tests="2" failures="0" errors="0" skipped="1">
+  <testcase name="on" time="0.1"/>
+  <testcase name="off" time="0" status="notrun"
+            result="suppressed"/>
+</testsuite>
+""")
+            r = run_ingest_tool("junit", xml,
+                                "--summary",
+                                os.path.join(td, "s.txt"))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.splitlines()[0],
+                             "OK\t2 tests, 1 skipped")
+            self.assertEqual(r.stdout.splitlines()[4],
+                             "skipped\t1")
+            self.assertIn("off skipped",
+                          slurp(os.path.join(td, "s.txt")))
 
     def test_junit_zero_tests(self):
         with tempfile.TemporaryDirectory() as td:
@@ -336,7 +502,7 @@ class IngestEngineTest(EngineTestCase):
         self.assertEqual(
             rec_a["metrics"],
             {"findings_located": 3, "findings_unlocated": 2,
-             "incomplete": 0})
+             "incomplete": 0, "unparsed": 0})
         rec_b = self.read_record(out, "static-b")
         self.assertEqual(rec_b["verdict"], "ERROR")
         self.assertEqual(

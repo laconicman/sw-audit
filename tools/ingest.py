@@ -21,7 +21,8 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from cppcheck_summary import INCOMPLETE_IDS  # noqa: E402
+from cppcheck_summary import (  # noqa: E402
+    CHECKERS_REPORT_ID, INCOMPLETE_IDS)
 import junit_summary  # noqa: E402
 
 VERDICTS = ("OK", "FINDINGS", "FAIL", "ERROR")
@@ -29,30 +30,57 @@ VERDICTS = ("OK", "FINDINGS", "FAIL", "ERROR")
 _ANSI_RE = re.compile(
     r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 
-# file:line[:col]: severity: message [id] - the located diagnostic
+# file:line[:col]: severity: message [id] - the located diagnostic;
+# the file may carry a drive letter (C:\... or C:/...) and the
+# severity may be the two-word "fatal error"
 LOCATED_RE = re.compile(
-    r"^(?P<file>[^:\s][^:]*):(?P<line>\d+):"
+    r"^(?P<file>[A-Za-z]:[\\/][^:]*|[^:\s][^:]*):(?P<line>\d+):"
     r"(?:(?P<col>\d+):)?\s*"
-    r"(?P<sev>error|warning|style|performance|portability|"
-    r"information):\s*(?P<msg>.*?)(?:\s+\[(?P<id>[^\]\s]+)\])?\s*$")
+    r"(?P<sev>fatal error|error|warning|style|performance|"
+    r"portability|information):\s*(?P<msg>.*?)(?:\s+\[(?P<id>[^\]\s]+)\])?\s*$")
 # severity: message [id] - a diagnostic with a check id but no
-# file:line; it must be counted, never dropped
+# file:line; it must be counted, never dropped. Every located
+# severity is accepted; the [id] stays required
 UNLOCATED_RE = re.compile(
-    r"^(?P<sev>error|warning):\s*(?P<msg>.*?)\s+"
+    r"^(?P<sev>error|warning|style|performance|portability|"
+    r"information):\s*(?P<msg>.*?)\s+"
     r"\[(?P<id>[^\]\s]+)\]\s*$")
-
-SEVERITIES = ("error", "warning", "style", "performance",
-              "portability", "information")
+# fatal error: message [id] - a fatal diagnostic stops the analysis;
+# it is a finding and incomplete, with or without a check id
+FATAL_UNLOCATED_RE = re.compile(
+    r"^(?P<sev>fatal error):\s*(?P<msg>.*?)"
+    r"(?:\s+\[(?P<id>[^\]\s]+)\])?\s*$")
+# a severity token (fatal error:, error: or warning:) preceded by
+# start of line, whitespace or ':' and followed by whitespace - the
+# safety net for diagnostic-looking lines neither shape understood
+_SEV_TOKEN_RE = re.compile(
+    r"(?:^|[\s:])(?:fatal error|error|warning):\s")
 
 
 def strip_ansi(text):
     return _ANSI_RE.sub("", text)
 
 
+def _checkers_text(msg):
+    """'Active checkers: 5/975' -> '5/975' (the same trimming
+    cppcheck_summary.py applies); the raw message when the prefix
+    is absent."""
+    msg = msg or ""
+    pos = msg.find("Active checkers")
+    if pos >= 0:
+        text = msg[pos + len("Active checkers"):].lstrip(" :")
+        if text:
+            return text
+    return msg
+
+
 def parse_diagnostics(path):
-    """-> (located, unlocated): lists of finding dicts. Every line is
-    context unless it matches a diagnostic shape; 'note:' lines and
-    everything else are ignored."""
+    """-> (located, unlocated, unparsed, active_checkers): lists of
+    finding dicts, the diagnostic-looking lines neither shape
+    understood, and the checkersReport text or None. Every line is
+    context unless it matches a diagnostic shape or the severity
+    token safety net; 'note:' lines and everything else are
+    ignored."""
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
             text = fh.read()
@@ -60,9 +88,15 @@ def parse_diagnostics(path):
         raise ValueError(f"cannot read {path}: {exc}")
     located = []
     unlocated = []
+    unparsed = []
+    active = None
     for line in strip_ansi(text).splitlines():
         m = LOCATED_RE.match(line)
         if m:
+            if m.group("id") == CHECKERS_REPORT_ID:
+                if active is None:
+                    active = _checkers_text(m.group("msg"))
+                continue
             located.append({
                 "file": m.group("file"),
                 "line": int(m.group("line")),
@@ -71,13 +105,20 @@ def parse_diagnostics(path):
                 "msg": m.group("msg"),
                 "id": m.group("id")})
             continue
-        m = UNLOCATED_RE.match(line)
+        m = UNLOCATED_RE.match(line) or FATAL_UNLOCATED_RE.match(line)
         if m:
+            if m.group("id") == CHECKERS_REPORT_ID:
+                if active is None:
+                    active = _checkers_text(m.group("msg"))
+                continue
             unlocated.append({
                 "file": None, "line": 0, "col": None,
                 "sev": m.group("sev"), "msg": m.group("msg"),
                 "id": m.group("id")})
-    return located, unlocated
+            continue
+        if _SEV_TOKEN_RE.search(line):
+            unparsed.append(line)
+    return located, unlocated, unparsed, active
 
 
 def finding_key(f):
@@ -111,22 +152,34 @@ def unlocated_groups(unlocated):
 
 def cmd_diagnostics(path, summary_path):
     try:
-        located, unlocated = parse_diagnostics(path)
+        located, unlocated, unparsed, active = \
+            parse_diagnostics(path)
     except ValueError as exc:
         print(f"ingest.py: {exc}", file=sys.stderr)
         return 1
     findings = located + unlocated
+    # a fatal error stopped the analysis wherever it appeared; an
+    # id-less one is named by the token fatal-error in the detail
     incomplete = [f for f in findings
-                  if (f["id"] or "") in INCOMPLETE_IDS]
+                  if f["sev"] == "fatal error"
+                  or (f["id"] or "") in INCOMPLETE_IDS]
     n_loc = len(located)
     n_unl = len(unlocated)
     n_inc = len(incomplete)
+    n_unp = len(unparsed)
 
-    if n_inc:
-        ids = sorted({f["id"] for f in incomplete})
+    if n_inc or n_unp:
         verdict = "ERROR"
-        detail = ("analysis incomplete: " + ", ".join(ids)
-                  + f" ({n_inc} diagnostics)")
+        detail = ""
+        if n_inc:
+            ids = sorted({f["id"] or "fatal-error"
+                          for f in incomplete})
+            detail = ("analysis incomplete: " + ", ".join(ids)
+                      + f" ({n_inc} diagnostics)")
+        if n_unp:
+            tail = (f"{n_unp} diagnostic-like lines not "
+                    "understood")
+            detail = f"{detail}; {tail}" if detail else tail
     elif findings:
         verdict = "FINDINGS"
         detail = (f"{len(findings)} findings ({n_unl} without a "
@@ -137,9 +190,11 @@ def cmd_diagnostics(path, summary_path):
 
     metrics = [("findings_located", n_loc),
                ("findings_unlocated", n_unl),
-               ("incomplete", n_inc)]
+               ("incomplete", n_inc),
+               ("unparsed", n_unp)]
 
     lines = [f"{name}: {value}" for name, value in metrics]
+    lines.append(f"active checkers: {active if active else 'not reported'}")
     lines.append("incomplete analysis:")
     if incomplete:
         for f in sorted(
@@ -168,6 +223,12 @@ def cmd_diagnostics(path, summary_path):
             if fid:
                 line += f" [{fid}]"
             lines.append("  " + line)
+    else:
+        lines.append("  none")
+    lines.append("diagnostic-like lines not understood:")
+    if unparsed:
+        for ln in unparsed:
+            lines.append("  " + ln)
     else:
         lines.append("  none")
     _write_summary(summary_path, "\n".join(lines) + "\n")

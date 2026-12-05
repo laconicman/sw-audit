@@ -323,6 +323,49 @@ class JunitSummaryTest(unittest.TestCase):
             self.assertEqual(r.returncode, 1)
             self.assertTrue(r.stderr.strip())
 
+    def test_one_verdict_per_case(self):
+        """A case with several outcome children counts once:
+        error beats failure beats skipped."""
+        with tempfile.TemporaryDirectory() as td:
+            xml = os.path.join(td, "unit.xml")
+            write_file(xml, """<?xml version="1.0" ?>
+<testsuite name="u">
+  <testcase name="a"><failure/><failure/></testcase>
+  <testcase name="b"><error/><failure/></testcase>
+  <testcase name="c"><skipped/><failure/></testcase>
+</testsuite>
+""")
+            r = self.run_tool(xml)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            lines = r.stdout.splitlines()
+            self.assertEqual(
+                lines[0],
+                "tests 3, failures 2, errors 1, skipped 0")
+            self.assertEqual(
+                lines[1:], ["a failed", "b error", "c failed"])
+            r = subprocess.run(
+                ["python3", self.TOOL, "--totals", xml],
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.stdout, "3 2 1 0\n")
+
+    def test_notrun_and_suppressed_count_skipped(self):
+        """GoogleTest disabled tests: status="notrun" (and/or
+        result="suppressed") with no outcome child is skipped."""
+        with tempfile.TemporaryDirectory() as td:
+            xml = os.path.join(td, "unit.xml")
+            write_file(xml, """<?xml version="1.0" ?>
+<testsuite name="u">
+  <testcase name="off" status="notrun" result="suppressed"/>
+  <testcase name="on"/>
+</testsuite>
+""")
+            r = self.run_tool(xml)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            lines = r.stdout.splitlines()
+            self.assertEqual(
+                lines[0], "tests 2, failures 0, errors 0, skipped 1")
+            self.assertEqual(lines[1:], ["off skipped", "on passed"])
+
 class CovSummaryTest(unittest.TestCase):
     """tools/cov_summary.py: per-file and total coverage figures plus
     the never-executed lists; no absolute paths or timestamps."""

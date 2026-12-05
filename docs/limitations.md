@@ -27,3 +27,4 @@
 22. With `diagnostics-text` an empty report cannot be told from an analysis that never ran or read no files: both give `OK` "no diagnostics".
 23. `ingest` supports only the `diagnostics-text` and `junit` report formats; other pipelines' outputs need a new format in `tools/ingest.py` first.
 24. `ingest` trusts the foreign report as given: nothing proves the detectors behind it fired, ran on this tree, or ran at all - the verdict judges the report's contents only.
+25. `--from` must not change while `ingest` runs: the provenance step detects a change (the `from` digest differs) and ends `ERROR`, but a file swapped and swapped back in between is not detected.
