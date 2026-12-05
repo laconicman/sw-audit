@@ -254,19 +254,17 @@ cmd_prepare() { # --bundle DIR [--astra-version VER]: offline bundle, stage 1
 
     # Only the Astra repos named here are used; the host's own sources
     # stay untouched (SourceParts=-). Lists and cache live in a temp
-    # dir, so the whole download step can run without root.
-    # $bundle itself may not exist yet: the payload wipe (which used to
-    # create it) now runs only after the interpreter check below.
-    mkdir -p "$bundle" || exit 1
-    cat > "$bundle/sources.list" <<EOF || exit 1
+    # dir, so the whole download step can run without root. The list
+    # itself lives in apt_state until every check below has passed:
+    # a rejected prepare must leave a previous bundle byte-identical,
+    # including its sources.list (it is covered by MANIFEST.sha256).
+    apt_state=$(mktemp -d) || exit 1
+    trap 'rm -rf "$apt_state"' EXIT
+    cat > "$apt_state/sources.list" <<EOF || exit 1
 # Astra Linux $astra_version frozen repositories (снято install-tools.sh prepare).
 deb [trusted=yes] $astra_repo/main-repository 1.8_x86-64 main contrib non-free
 deb [trusted=yes] $astra_repo/extended-repository 1.8_x86-64 main contrib non-free non-free-firmware
 EOF
-    # apt_state is deliberately not local: the EXIT trap fires after this
-    # function returned, when locals are already out of scope.
-    apt_state=$(mktemp -d) || exit 1
-    trap 'rm -rf "$apt_state"' EXIT
     # Astra repacks base libraries (libc6 & co) with own patches and its
     # packages require exactly those builds; in a vanilla debian:12 the
     # installed Debian libc6 is "newer" and apt refuses the downgrade.
@@ -280,7 +278,7 @@ Pin: origin $astra_host
 Pin-Priority: 1001
 EOF
     local apt_opts=(
-        -o "Dir::Etc::SourceList=$bundle/sources.list"
+        -o "Dir::Etc::SourceList=$apt_state/sources.list"
         -o "Dir::Etc::SourceParts=-"
         -o "Dir::Etc::Preferences=$apt_state/astra.pref"
         -o "Dir::State::Lists=$apt_state/lists"
@@ -340,17 +338,34 @@ EOF
     case $bundle in
         /|"$HOME") echo "prepare: refusing --bundle $bundle" >&2; exit 2 ;;
     esac
-    local d
+    # Whatever is about to be rm -rf'd must either be absent or look
+    # like a previous bundle of ours: directories for the payload,
+    # regular files for the manifests. A same-named file or directory
+    # of another kind is not ours to delete.
+    local d f
     for d in debs wheels; do
+        if [ -e "$bundle/$d" ] && [ ! -d "$bundle/$d" ]; then
+            echo "prepare: $bundle/$d exists and is not a directory - refusing" >&2
+            exit 2
+        fi
         if [ -d "$bundle/$d" ] && [ -n "$(ls -A "$bundle/$d" 2>/dev/null)" ] \
             && [ ! -f "$bundle/MANIFEST" ]; then
             echo "prepare: $bundle/$d is not empty and $bundle has no MANIFEST - refusing to wipe it" >&2
             exit 2
         fi
     done
+    for f in MANIFEST MANIFEST.sha256; do
+        if [ -e "$bundle/$f" ] && [ ! -f "$bundle/$f" ]; then
+            echo "prepare: $bundle/$f exists and is not a file - refusing" >&2
+            exit 2
+        fi
+    done
     rm -rf "$bundle/debs" "$bundle/wheels" \
         "$bundle/MANIFEST" "$bundle/MANIFEST.sha256"
     mkdir -p "$bundle/debs" "$bundle/wheels"
+    # Now that validation passed the bundle may be touched: the repo
+    # list joins the payload and is covered by the checksums below.
+    cp "$apt_state/sources.list" "$bundle/sources.list" || exit 1
 
     echo "== apt: скачивание .deb (замыкание зависимостей)"
     # An empty dpkg status makes apt fetch the FULL dependency closure:
