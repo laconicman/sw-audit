@@ -52,6 +52,25 @@ Every command a step runs is logged with the command as the first line and `[exi
 
 When a needed tool is missing the affected step records `ERROR` (the run exits 2; under `all` the remaining steps still run) and the engine suggests `setup/install-tools.sh` - a separate utility the engine never calls: `check` reports present/missing tools with their Debian/Ubuntu packages, `system` apt-installs them (prints the command when not root), `user --work DIR` installs gcovr into a venv under `<work>/tools` (needs network). The engine itself never touches the network.
 
+## Offline install
+
+On a machine without network access, install in two stages. Stage 1, on any connected Linux x86_64 host (a `debian:12` container with the Astra frozen repos works - Astra 1.8.x userland is Debian 12):
+
+```bash
+setup/install-tools.sh prepare --bundle offline-bundle --astra-version 1.8.3
+```
+
+This downloads into `offline-bundle/` everything the engine needs: `debs/` - the full `.deb` closure of every tool's package from the Astra `1.8_x86-64` frozen repositories (`sources.list` inside the bundle records which repos were used; the host's own apt sources are not touched), and `wheels/` - the latest gcovr and its dependencies for pip. `MANIFEST` lists the Astra version, tool list and package versions; `MANIFEST.sha256` covers the payload. The prepare step needs network; `sudo` is requested only to install `python3-venv` for the pip download - the `.deb` download itself runs unprivileged against user-writable apt state.
+
+Stage 2, on the offline Astra target, from the unpacked repo root:
+
+```bash
+setup/install-tools.sh system --bundle offline-bundle   # apt install of debs/
+setup/install-tools.sh user --work <work> --bundle offline-bundle  # gcovr wheels -> <work>/tools
+```
+
+`system --bundle` is the only step needing root (`sudo`); `user` works as the calling user. If the client insists on strictly Astra-vendored packages, skip the `user` step: the bundle's `debs/` already carry the distro `gcovr` (5.2 on Astra 1.8.x) and `cppcheck` (2.10) - note the cov step then uses gcovr 5.2, whose `--json-pretty` support should be verified on the target; the wheels path installs the latest gcovr instead.
+
 ## Layout
 
 ```

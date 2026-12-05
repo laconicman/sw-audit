@@ -5,15 +5,24 @@
 # does.
 #
 # usage: install-tools.sh check
-#        install-tools.sh system
-#        install-tools.sh user --work DIR
+#        install-tools.sh system [--bundle DIR]
+#        install-tools.sh user --work DIR [--bundle DIR]
+#        install-tools.sh prepare --bundle DIR [--astra-version VER]
 #
 #   check    report present/missing tools and the Debian/Ubuntu package
 #            that provides each missing one
 #   system   apt-get install the missing tools; when not root, print the
-#            exact command instead of running it
-#   user     install gcovr into a venv under <work>/tools (needs network);
-#            nothing else is installed this way
+#            exact command instead of running it. With --bundle, install
+#            every .deb from the offline bundle instead (offline target)
+#   user     install gcovr into a venv under <work>/tools; with --bundle,
+#            from the bundle's wheels without the network
+#   prepare  stage 1 of the offline install: download the .deb closure of
+#            all tools plus gcovr wheels into <bundle> (default
+#            offline-bundle/ next to the repo). Needs network; apt runs
+#            against the Astra frozen repos named by --astra-version
+#            (default ${ASTRA_VERSION:-1.8.3}), the host's own sources
+#            are not touched. sudo is needed only to install
+#            python3-venv for the pip step.
 set -uo pipefail
 
 # The tool list is the engine's own: REQUIRED_TOOLS plus clang-tidy,
@@ -49,6 +58,7 @@ pkg_for() { # Debian/Ubuntu package providing a tool
         cppcheck) echo cppcheck ;;
         clang-tidy) echo clang-tidy ;;
         gcovr) echo gcovr ;;
+        git) echo git ;;
         *) echo '?' ;;
     esac
 }
@@ -93,7 +103,36 @@ cmd_check() {
     return 0
 }
 
-cmd_system() {
+cmd_system() { # [--bundle DIR]
+    local bundle=''
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --bundle) [ $# -ge 2 ] || { echo 'system: --bundle needs a value' >&2; exit 2; }
+                      bundle=$2; shift 2 ;;
+            --bundle=*) bundle=${1#--bundle=}; shift ;;
+            *) echo "system: unknown argument $1" >&2; exit 2 ;;
+        esac
+    done
+    if [ -n "$bundle" ]; then
+        # Absolute path: the printed apt command must work from any cwd.
+        bundle=$(realpath -m -- "$bundle")
+        # Offline install: every .deb of the bundle in one transaction -
+        # their interdependencies resolve locally, no repo lists needed.
+        local debs=("$bundle"/debs/*.deb)
+        if [ ! -e "${debs[0]}" ]; then
+            echo "system: no .deb files in $bundle/debs - run prepare first" >&2
+            exit 1
+        fi
+        if [ "$(id -u)" -eq 0 ]; then
+            # shellcheck disable=SC2086
+            apt-get install -y --allow-downgrades --no-install-recommends "${debs[@]}"
+        else
+            # shellcheck disable=SC2086
+            echo "not root - run this command yourself:"
+            echo "  apt-get install -y --allow-downgrades --no-install-recommends ${debs[*]}"
+        fi
+        return 0
+    fi
     local t pkgs='' seen=' '
     for t in $(missing_tools); do
         local pkg
@@ -119,13 +158,16 @@ cmd_system() {
     fi
 }
 
-cmd_user() { # --work DIR: gcovr into a venv under DIR/tools
-    local work=''
+cmd_user() { # --work DIR [--bundle DIR]: gcovr into a venv under DIR/tools
+    local work='' bundle=''
     while [ $# -gt 0 ]; do
         case $1 in
             --work) [ $# -ge 2 ] || { echo 'user: --work needs a value' >&2; exit 2; }
                     work=$2; shift 2 ;;
             --work=*) work=${1#--work=}; shift ;;
+            --bundle) [ $# -ge 2 ] || { echo 'user: --bundle needs a value' >&2; exit 2; }
+                      bundle=$2; shift 2 ;;
+            --bundle=*) bundle=${1#--bundle=}; shift ;;
             *) echo "user: unknown argument $1" >&2; exit 2 ;;
         esac
     done
@@ -145,18 +187,171 @@ cmd_user() { # --work DIR: gcovr into a venv under DIR/tools
         "$venv/bin/python" "$venv/get-pip.py" --quiet || exit 1
         rm -f "$venv/get-pip.py"
     fi
-    "$venv/bin/pip" install --quiet --disable-pip-version-check gcovr || exit 1
+    if [ -n "$bundle" ]; then
+        # Offline: wheels of the bundle, no index. gcovr stays unpinned -
+        # prepare downloaded the latest, like the online path does.
+        bundle=$(realpath -m -- "$bundle")
+        "$venv/bin/pip" install --quiet --disable-pip-version-check \
+            --no-index --find-links="$bundle/wheels" gcovr || exit 1
+    else
+        "$venv/bin/pip" install --quiet --disable-pip-version-check gcovr || exit 1
+    fi
     mkdir -p "$bindir"
     ln -sf "$venv/bin/gcovr" "$bindir/gcovr"
     echo "installed: $bindir/gcovr"
 }
 
+cmd_prepare() { # --bundle DIR [--astra-version VER]: offline bundle, stage 1
+    local bundle='' astra_version=${ASTRA_VERSION:-1.8.3}
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --bundle) [ $# -ge 2 ] || { echo 'prepare: --bundle needs a value' >&2; exit 2; }
+                      bundle=$2; shift 2 ;;
+            --bundle=*) bundle=${1#--bundle=}; shift ;;
+            --astra-version) [ $# -ge 2 ] || { echo 'prepare: --astra-version needs a value' >&2; exit 2; }
+                             astra_version=$2; shift 2 ;;
+            --astra-version=*) astra_version=${1#--astra-version=}; shift ;;
+            *) echo "prepare: unknown argument $1" >&2; exit 2 ;;
+        esac
+    done
+    [ -n "$bundle" ] || bundle="$SCRIPT_DIR/../offline-bundle"
+    bundle=$(realpath -m -- "$bundle")
+    local repo_root=$SCRIPT_DIR/.. astra_repo
+    astra_repo="https://download.astralinux.ru/astra/frozen/1.8_x86-64/$astra_version"
+    local SUDO=''
+    [ "$(id -u)" -eq 0 ] || SUDO=sudo
+
+    # Package set: every tool the engine may call (not only the missing
+    # ones - the bundle must be complete whatever this host has), plus
+    # git (provenance of checkout trees) and python3-venv (the `user`
+    # step's venv on the target). gcovr's deb comes along too: it is the
+    # Astra-vendored fallback if the client insists on distro packages;
+    # `user --bundle` still installs the newer wheel on top.
+    local t pkgs='' seen=' ' pkg
+    for t in "${CHECK_TOOLS[@]}" git; do
+        pkg=$(pkg_for "$t")
+        case $seen in
+            *" $pkg "*) ;;
+            *) pkgs="$pkgs $pkg"; seen="$seen$pkg " ;;
+        esac
+    done
+    pkgs="$pkgs python3-venv"
+
+    # Fresh dirs: no stale .deb leftovers from a previous prepare.
+    rm -rf "$bundle/debs" "$bundle/wheels"
+    mkdir -p "$bundle/debs" "$bundle/wheels"
+
+    # Only the Astra repos named here are used; the host's own sources
+    # stay untouched (SourceParts=-). Lists and cache live in a temp
+    # dir, so the whole download step can run without root.
+    cat > "$bundle/sources.list" <<EOF
+# Astra Linux $astra_version frozen repositories (снято install-tools.sh prepare).
+deb [trusted=yes] $astra_repo/main-repository 1.8_x86-64 main contrib non-free
+deb [trusted=yes] $astra_repo/extended-repository 1.8_x86-64 main contrib non-free non-free-firmware
+EOF
+    # apt_state is deliberately not local: the EXIT trap fires after this
+    # function returned, when locals are already out of scope.
+    apt_state=$(mktemp -d) || exit 1
+    trap 'rm -rf "$apt_state"' EXIT
+    # Astra repacks base libraries (libc6 & co) with own patches and its
+    # packages require exactly those builds; in a vanilla debian:12 the
+    # installed Debian libc6 is "newer" and apt refuses the downgrade.
+    # Pinning the repo host + --allow-downgrades converges the prepare
+    # env to the Astra userland the bundle targets.
+    local astra_host=${astra_repo#*://}
+    astra_host=${astra_host%%/*}
+    cat > "$apt_state/astra.pref" <<EOF
+Package: *
+Pin: origin $astra_host
+Pin-Priority: 1001
+EOF
+    local apt_opts=(
+        -o "Dir::Etc::SourceList=$bundle/sources.list"
+        -o "Dir::Etc::SourceParts=-"
+        -o "Dir::Etc::Preferences=$apt_state/astra.pref"
+        -o "Dir::State::Lists=$apt_state/lists"
+        -o "Dir::Cache=$apt_state/cache"
+    )
+    mkdir -p "$apt_state/lists/partial" "$apt_state/cache/archives/partial" || exit 1
+    # The _apt sandbox user must be able to write partial downloads.
+    chmod -R a+rwX "$apt_state" || exit 1
+
+    echo "== apt: репозитории Astra $astra_version"
+    apt-get "${apt_opts[@]}" update -qq || exit 1
+    echo "== apt: скачивание .deb (замыкание зависимостей)"
+    # An empty dpkg status makes apt fetch the FULL dependency closure:
+    # with the real status, packages already present on this machine
+    # would be skipped - and the target may not have them.
+    : > "$apt_state/status"
+    # shellcheck disable=SC2086
+    apt-get "${apt_opts[@]}" \
+        -o "Dir::State::status=$apt_state/status" \
+        -o "Dir::Cache::Archives=$bundle/debs" \
+        -y --allow-downgrades --download-only --no-install-recommends \
+        install $pkgs || exit 1
+    rm -rf "$bundle/debs/partial"
+
+    # pip download needs a working venv; python3-venv may be absent -
+    # this is the only step that asks for sudo.
+    local tmpv gcovr_ver='' vbin
+    tmpv=$(mktemp -d) || exit 1
+    if ! python3 -m venv "$tmpv/v" >/dev/null 2>&1; then
+        echo 'python3 -m venv failed - installing python3 python3-venv'
+        # shellcheck disable=SC2086
+        $SUDO apt-get "${apt_opts[@]}" \
+            -y --allow-downgrades --no-install-recommends \
+            install python3 python3-venv || exit 1
+        python3 -m venv "$tmpv/v" >/dev/null 2>&1 || exit 1
+    fi
+    vbin="$tmpv/v/bin"
+    echo "== pip download gcovr (latest)"
+    "$vbin/pip" download --quiet --disable-pip-version-check \
+        gcovr -d "$bundle/wheels" || exit 1
+    # The target installs exactly this way - verify the wheels now.
+    "$vbin/pip" install --quiet --disable-pip-version-check \
+        --no-index --find-links="$bundle/wheels" gcovr || exit 1
+    gcovr_ver=$("$vbin/gcovr" --version 2>/dev/null | head -1 | awk '{print $2}')
+    rm -rf "$tmpv"
+
+    {
+        echo "# sw-audit offline bundle"
+        echo "prepared: $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+        echo "astra_version: $astra_version"
+        echo "astra_repo: $astra_repo"
+        echo "engine_version: $(cat "$repo_root/VERSION" 2>/dev/null || echo '?')"
+        echo "tools: ${CHECK_TOOLS[*]}"
+        echo "gcovr: ${gcovr_ver:-unknown}"
+        echo "packages:"
+        local d
+        for d in "$bundle"/debs/*.deb; do
+            [ -f "$d" ] || continue
+            dpkg-deb -f "$d" Package Version 2>/dev/null | paste -sd' ' - \
+                | sed "s|^|  |"
+        done
+    } > "$bundle/MANIFEST"
+
+    if command -v sha256sum >/dev/null 2>&1; then SHA=(sha256sum); else SHA=(shasum -a 256); fi
+    ( cd "$bundle" && shopt -s nullglob && \
+        "${SHA[@]}" sources.list MANIFEST debs/*.deb wheels/* \
+        > MANIFEST.sha256 ) || exit 1
+
+    # apt/python3-venv under sudo may leave root-owned files in the repo.
+    $SUDO chown -R "$(id -u):$(id -g)" "$bundle" 2>/dev/null || true
+
+    echo "== готово: $bundle"
+    du -sh "$bundle" 2>/dev/null || true
+    echo "Дальше: перенести каталог на целевую машину и выполнить"
+    echo "  setup/install-tools.sh system --bundle $bundle"
+    echo "  setup/install-tools.sh user --work <work> --bundle $bundle"
+}
+
 case ${1:-} in
     check) cmd_check ;;
-    system) cmd_system ;;
+    system) shift; cmd_system "$@" ;;
     user) shift; cmd_user "$@" ;;
+    prepare) shift; cmd_prepare "$@" ;;
     *)
-        echo 'usage: install-tools.sh check | system | user --work DIR' >&2
+        echo 'usage: install-tools.sh check | system [--bundle DIR] | user --work DIR [--bundle DIR] | prepare --bundle DIR [--astra-version VER]' >&2
         exit 2
         ;;
 esac

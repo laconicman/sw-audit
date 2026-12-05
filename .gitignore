@@ -1,4 +1,5 @@
 sw-audit-work/
 __pycache__/
 .venv/
+offline-bundle/
 .DS_Store
