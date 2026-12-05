@@ -242,6 +242,30 @@ class IngestToolTest(unittest.TestCase):
                                  "diagnostic-like lines not "
                                  "understood:")[1])
 
+    def test_quoted_severity_in_context_is_not_unparsed(self):
+        """A note header or an indented source excerpt that merely
+        quotes 'warning:' or 'error:' is context, not a diagnostic."""
+        with tempfile.TemporaryDirectory() as td:
+            r, _ = self.run_diag(
+                "a.c:3:9: note: '#pragma message: API warning: "
+                "legacy mode enabled'\n"
+                "a.c:3: note: API error: old\n"
+                "    3 | #pragma message(\"API warning: legacy "
+                "mode enabled\")\n"
+                "      |         ^~~~~~~\n", td)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.splitlines()[0],
+                             "OK\tno diagnostics")
+            self.assertEqual(r.stdout.splitlines()[4],
+                             "unparsed\t0")
+        with tempfile.TemporaryDirectory() as td:
+            # an unsupported header with a tool prefix still counts
+            r, _ = self.run_diag(
+                "cc1: fatal error: cannot open x\n"
+                "cppcheck: error: could not find file\n", td)
+            self.assertEqual(r.stdout.splitlines()[4],
+                             "unparsed\t2")
+
     def test_unparsed_after_incomplete(self):
         """Both errors at once: the detail names the incomplete
         analysis first, then the unparsed count."""

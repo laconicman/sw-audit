@@ -50,11 +50,16 @@ UNLOCATED_RE = re.compile(
 FATAL_UNLOCATED_RE = re.compile(
     r"^(?P<sev>fatal error):\s*(?P<msg>.*?)"
     r"(?:\s+\[(?P<id>[^\]\s]+)\])?\s*$")
-# a severity token (fatal error:, error: or warning:) preceded by
-# start of line, whitespace or ':' and followed by whitespace - the
-# safety net for diagnostic-looking lines neither shape understood
+# The safety net for diagnostic headers neither shape understood: up
+# to four "prefix:" parts (tool name, file, line, column), then at
+# most two words, then error: or warning: (so "fatal error:" and an
+# unknown "<word> error:" are caught). Only a line that starts like a
+# header counts: note: headers and indented source excerpts that
+# merely quote such a word are context.
+_HEADER_PREFIX = r"^(?:[^\s:][^:]*:\s*){0,4}"
 _SEV_TOKEN_RE = re.compile(
-    r"(?:^|[\s:])(?:fatal error|error|warning):\s")
+    _HEADER_PREFIX + r"(?:[A-Za-z-]+ ){0,2}(?:error|warning):\s")
+_NOTE_RE = re.compile(_HEADER_PREFIX + r"note:\s")
 
 
 def strip_ansi(text):
@@ -116,7 +121,9 @@ def parse_diagnostics(path):
                 "sev": m.group("sev"), "msg": m.group("msg"),
                 "id": m.group("id")})
             continue
-        if _SEV_TOKEN_RE.search(line):
+        if _NOTE_RE.match(line):
+            continue
+        if _SEV_TOKEN_RE.match(line):
             unparsed.append(line)
     return located, unlocated, unparsed, active
 
