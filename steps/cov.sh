@@ -12,6 +12,9 @@
 
 step_cov() {
     fresh_evidence cov || return
+    # scope reads this step's coverage report: its verdict is stale
+    # the moment the evidence is replaced
+    invalidate_steps scope
     need_tools cov cmake make gcc g++ ctest gcovr gcov python3 || return
     work_subdir build/cov >/dev/null || {
         set_status cov ERROR \

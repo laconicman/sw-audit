@@ -9,6 +9,9 @@
 
 step_test() {
     fresh_evidence test || return
+    # scope reads this step's JUnit report: its verdict is stale the
+    # moment the evidence is replaced
+    invalidate_steps scope
     need_tools test ctest python3 || return
     require_release_build test || return
     local bd=$WORK/build/release

@@ -17,11 +17,7 @@ step_build() {
     }
     # a rebuild invalidates the evidence and verdict of every step
     # that consumes the release build
-    local c
-    for c in "${RELEASE_CONSUMERS[@]}"; do
-        clear_status "$c"
-        fresh_evidence "$c" || true
-    done
+    invalidate_steps "${RELEASE_CONSUMERS[@]}"
     cmake_build release build-release-configure.log build-release.log \
         Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON || {
         local err

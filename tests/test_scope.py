@@ -463,6 +463,31 @@ uncovered = ["src/orphan.c"]
         self.assertIn("verifier policy", r.stderr)
         self.assertFalse(os.path.exists(out))
 
+    def test_producer_rerun_drops_scope(self):
+        """cppcheck, test and cov each feed scope: rerunning one
+        alone drops scope's status row, record and evidence; a
+        following scope run restores them."""
+        r, out, work = self.fixture_all("producers", FIXTURE_TREE,
+                                        FIXTURE_VAV)
+        self.assertEqual(r.returncode, 0, r.stderr + read_status(out))
+        args = ("--tree", FIXTURE_TREE, "--vav", FIXTURE_VAV,
+                "--out", out, "--work", work)
+        for step in ("cppcheck", "test", "cov"):
+            with self.subTest(producer=step):
+                r = self.run_engine(step, *args)
+                self.assertIn(r.returncode, (0, 1),
+                              step + r.stderr + read_status(out))
+                self.assertNotIn("scope", self.status_lines(out))
+                self.assertFalse(os.path.exists(
+                    os.path.join(out, "records", "scope.json")))
+                self.assertFalse(os.path.exists(
+                    os.path.join(out, "logs", "scope-summary.txt")))
+                r = self.run_engine("scope", *args)
+                self.assertEqual(r.returncode, 0,
+                                 r.stderr + read_status(out))
+                self.assertEqual(
+                    self.status_lines(out).get("scope"), "OK")
+
     def test_scope_single_step_rerun(self):
         """sw-audit scope on a finished --out reruns just the step and
         drops run.json and sealed like any single-step rerun."""

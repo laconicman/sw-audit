@@ -12,6 +12,12 @@ STATUS_STEPS=(versions probe build cppcheck tidy test cov san symbols
 # the status record of all of them.
 RELEASE_CONSUMERS=(cppcheck tidy test symbols scope)
 
+# The steps whose evidence the scope step reads - its file list, the
+# coverage report and the JUnit report. Each of them invalidates
+# scope's status, record and evidence at its start, so a rerun cannot
+# leave scope's verdict describing inputs that are gone.
+SCOPE_INPUTS=(cppcheck test cov)
+
 # Tool lines the versions step collected for its record, one
 # "name<TAB>path<TAB>version" element each; set_status turns them into
 # --tool arguments of tools/record.py and empties the array. Only
@@ -94,6 +100,17 @@ clear_status() { # <step> - drop its status record, its step record
         rm -f "$OUT/records/$1.json"
     fi
     write_status
+}
+
+invalidate_steps() { # <step>... - drop each step's status record,
+    # step record and evidence, the way step_build retires the
+    # release build's consumers; a dependent's verdict must not
+    # outlive the inputs it was computed from
+    local c
+    for c in "$@"; do
+        clear_status "$c"
+        fresh_evidence "$c" || true
+    done
 }
 
 record_step() { # <step> <verdict> <detail> - write the step's
