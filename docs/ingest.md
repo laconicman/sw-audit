@@ -15,9 +15,10 @@ Which reports to read is data in `project.toml`, not code:
 ```toml
 [[ingest]]
 check = "static-a"                 # ^[a-z0-9][a-z0-9-]*$, unique, not an engine step name
-format = "diagnostics-text"        # or "junit"
+format = "diagnostics-text"        # diagnostics-text, junit, cobertura or llvm-cov-text
 report = "reports/a/report.txt"    # plain path relative to --from
 tools = "reports/a/tools.tsv"      # optional; plain path relative to --from
+same_as = "cov-a"                  # optional; coverage checks only, see below
 ```
 
 Each entry becomes one check of the run, in file order, followed by `provenance`; the run's `status.txt`, records and `run.json` look exactly like an `all` run's. `check` must match `^[a-z0-9][a-z0-9-]*$`, be unique within the list, and not be a reserved name: the engine's step names `versions`, `probe`, `build`, `cppcheck`, `tidy`, `test`, `cov`, `san`, `symbols`, `scope`, `criteria`, `provenance`, or the commands `all`, `record`, `compare`, `ingest`. An absent or empty `ingest` key makes the command exit 2 ("project.toml has no [[ingest]] entries").
@@ -28,7 +29,8 @@ For each entry the engine:
 2. copies it to `<out>/ingest/<check>/report/<basename>` - under `report/` so a foreign file literally named `summary.txt` cannot collide with the generated one - so the evidence package is self-contained (a copy failure is `ERROR`);
 3. when the entry declares `tools`, resolves, copies and parses the tool identity file under the same rules - see "Tool identity" below; any failure here is an `ERROR` of the check and the report is not judged;
 4. runs `tools/ingest.py <format> <copy> --summary <out>/ingest/<check>/summary.txt`, which prints `<VERDICT>\t<detail>` then `<metric>\t<integer>` lines; a non-zero exit or malformed output is `ERROR` "cannot read report";
-5. records the verdict through `set_status`, passing the metrics to the record's `metrics` object and the parsed identity lines to its `tools` array.
+5. when a coverage entry declares `same_as` and its verdict is `OK`, compares its coverage totals with the named earlier check's record - see "Two reports of one measurement" below;
+6. records the verdict through `set_status`, passing the metrics to the record's `metrics` object and the parsed identity lines to its `tools` array.
 
 Before the first check, `<out>/logs/ingest-config.txt` gets the `project_config.py --show` output - what was asked for is part of the evidence.
 
@@ -51,6 +53,15 @@ Metrics: `findings_located`, `findings_unlocated`, `incomplete`, `unparsed`.
 
 Metrics: `tests`, `failures`, `errors`, `skipped`.
 
+**`cobertura`** - a Cobertura XML coverage report. The totals are the root `<coverage>` element's attributes as published: `lines-covered` and `lines-valid` are required non-negative integers with covered <= valid; `branches-covered` and `branches-valid` are optional but must come as a pair. The `<line>` elements are not summed - the root attributes are the producer's statement, taken as given. XML is parsed at the same guard level as `junit`; a `DOCTYPE` with an external identifier only is accepted and never fetched, while one with an internal subset or any entity declaration is rejected. Verdicts:
+
+- `ERROR` "no lines in the report" when `lines-valid` is 0;
+- else `OK` "lines \<c\>/\<t\>[, branches \<c\>/\<t\>]" - the `cov` step's detail shape; no FINDINGS/FAIL, thresholds are the `criteria` step's business.
+
+Metrics: `lines_covered`, `lines_total`, and `branches_covered`, `branches_total` when the report carries them.
+
+**`llvm-cov-text`** - the table `llvm-cov report` prints, parsed by header rather than fixed positions: the header line starts with `Filename` and its columns - separated by runs of two or more spaces - come in groups `<Thing>`, `Missed <Thing>` and a percent column (`Cover` or `Executed`) for Thing in Regions, Functions, Lines and Branches; any group may be absent (older llvm-cov has no Branches) but Lines must be present. Totals come from the `TOTAL` row: total is the `<Thing>` column, covered is total minus `Missed <Thing>`; the percent columns are ignored (a `-` there is normal at a zero total). `warning:` lines before the header are counted and quoted in the summary; ANSI escapes are stripped first. Anything preventing exactly one header and exactly one `TOTAL` row with the header's column count is a parse failure. Verdicts and metrics are the same shape as `cobertura`, plus `functions_covered`/`functions_total` when the table has a Functions group and `warnings` (0 when none); Regions are not recorded.
+
 An unknown format argument to `tools/ingest.py` is a usage error (exit 2); an unreadable or malformed report exits 1, which the engine turns into the check's `ERROR`.
 
 ## Tool identity
@@ -68,10 +79,27 @@ An `[[ingest]]` entry may declare `tools = "<path>"`, a plain path relative to `
 
 The failures are the check's `ERROR`, judged in order and ending it before the report is read: `tool identity missing: <path>` (absent or not a regular file), `tool identity leaves --from: <path>` (the physical path escapes `--from`, symlinks included), `cannot copy tool identity: <path>`, `cannot read tool identity: <path>` (the parser's rejection). What this does not give: the identity is the producer's declaration, copied and hashed with the run and bound by the `from` digest - the engine does not check that the named tool produced the report, and the declaration carries no variant, configuration or checksum fields yet. Without `tools` a check carries no identity at all (see `docs/limitations.md`).
 
+## Two reports of one measurement
+
+ГОСТ Р МЭК 60880-2010, 8.2.1 «План верификации», п. 8.2.1.7
+(paraphrase: the verification plan must define the objective evidence needed to confirm the extent of testing - this report is that evidence)
+
+Two entries may publish the same coverage measurement twice - say, a Cobertura XML from one job and an `llvm-cov report` table from another. A coverage-format entry may declare `same_as = "<check>"` naming an **earlier** coverage-format entry; `project.toml` rejects the key on any other format, a target that is later, unknown, itself or not a coverage check, and the declaration is part of `logs/ingest-config.txt` like the rest of the asked-for configuration.
+
+After the check's own report is judged `OK`, the engine compares its coverage totals - `lines`, `branches`, `functions`, covered and total - with the named check's record (`records/<check>.json`, read by `tools/ingest.py compare-coverage`, never by shell arithmetic on parsed text). Two published numbers for one measurement that disagree are not objective evidence of either: the engine reports the disagreement and does not pick one. The outcomes for the declaring check:
+
+- all pairs in common equal: stays `OK`, the detail gains `; same as <check>` and `summary.txt` gains `same as <check>: yes`;
+- any pair differs: `ERROR` "disagrees with \<check\>: lines \<c\>/\<t\> vs \<c\>/\<t\>[, ...]" listing every differing pair in the fixed order lines, branches, functions, own value first; `summary.txt` gains `same as <check>: no - <the same list>`;
+- the named check has no record metrics (it ended `ERROR`): `ERROR` "cannot compare with \<check\>";
+- no metric pair in common (unreachable with the mandatory lines pair, but the check fails closed): `ERROR` "nothing to compare with \<check\>";
+- in the last two cases `summary.txt` gains `same as <check>: no`.
+
+In every case the declaring check keeps its measured metrics on the record - they are real measurements; the `ERROR` is about consistency, and a verdict was reached on them. The named check's own verdict is never changed. An `ERROR` verdict of the declaring check is not compared at all: there is no measurement to stand behind. `same_as` compares totals only - two reports that agree in totals but differ per file pass (see `docs/limitations.md`).
+
 ## What lands in `--out`
 
 `inputs` gains a third line, `from sha256 <hex>` (the `--from` digest), and `run.json`'s `inputs` gains `from_sha256`. `provenance.txt` gains a `from sha256` line with the same mid-run drift check as tree and vav. Each check's record carries the report copy and `summary.txt` as evidence plus its `metrics`, and the `tools` copy when the entry declares one; a check whose tools were parsed also carries the `tools` array. `run.json` is written and cross-checked against `status.txt` exactly as for `all` - but **`sealed` is never written**: an ingest output is not a reference, and `record`/`compare` refuse it. For the same reason no step command or `all` may run on an ingest `--out` ("--out holds an ingest run; use a new --out"), and `ingest` itself only ever starts in an absent or empty `--out`.
 
 ## What it deliberately does not do yet
 
-The engine judges the reports as given; it does not re-run the detectors, does not verify that the foreign pipeline ran what `project.toml` claims, and supports only the two formats above. See `docs/limitations.md`.
+The engine judges the reports as given; it does not re-run the detectors, does not verify that the foreign pipeline ran what `project.toml` claims, and supports only the four formats above. `same_as` compares published totals only, not per-file detail, and the `criteria` step is not part of an ingest run - ingested coverage numbers are recorded and cross-checked but never thresholded. See `docs/limitations.md`.

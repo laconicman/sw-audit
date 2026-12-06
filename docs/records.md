@@ -25,6 +25,8 @@ Written by `tools/record.py step`, called from `set_status` for every verdict a 
   | `criteria` | `criteria_set`, `criteria_met`, `criteria_unmet` (only on `OK`/`FAIL`; an `ERROR` "cannot evaluate" records none) |
   | ingest `diagnostics-text` check | `findings_located`, `findings_unlocated`, `incomplete`, `unparsed` |
   | ingest `junit` check | `tests`, `failures`, `errors`, `skipped` |
+  | ingest `cobertura` check | `lines_covered`, `lines_total`, `branches_covered`, `branches_total` (the branch pair only when the report carries it) |
+  | ingest `llvm-cov-text` check | `lines_covered`, `lines_total`, `branches_covered`, `branches_total`, `functions_covered`, `functions_total`, `warnings` (the branch and function pairs only when the table has them) |
 
   `versions` and `provenance` carry no metrics.
 

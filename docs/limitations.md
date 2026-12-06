@@ -25,7 +25,7 @@
 20. Step records and `run.json` carry verdicts, evidence digests and count metrics; individual findings still live in the text summaries.
 21. An ingested check carries tool identity only when its `[[ingest]]` entry declares `tools`: the declaration is the producer's own, copied and hashed with the run but not verified - nothing proves the named tools produced the report, and the declaration has no variant, configuration or checksum fields. Without `tools` the record has `metrics` but no `tools` entries.
 22. With `diagnostics-text` an empty report cannot be told from an analysis that never ran or read no files: both give `OK` "no diagnostics".
-23. `ingest` supports only the `diagnostics-text` and `junit` report formats; other pipelines' outputs need a new format in `tools/ingest.py` first.
+23. `ingest` supports only the `diagnostics-text`, `junit`, `cobertura` and `llvm-cov-text` report formats; other pipelines' outputs need a new format in `tools/ingest.py` first.
 24. `ingest` trusts the foreign report as given: nothing proves the detectors behind it fired, ran on this tree, or ran at all - the verdict judges the report's contents only.
 25. `--from` must not change while `ingest` runs: the provenance step detects a change (the `from` digest differs) and ends `ERROR`, but a file swapped and swapped back in between is not detected.
 26. The scope step's read set is the compiler's include set of the release build - the files the `*.o.d` dependency files name - which can differ from what cppcheck's own preprocessor read; clang-tidy is not checked separately (its audit unit list comes from the same compile database and `analyse` directories).
@@ -38,4 +38,7 @@
 33. Criteria are evaluated on the coverage totals over the `analyse` directories only: there are no per-module or per-file criteria.
 34. There is no exclusion register for uncovered points: a criterion below 100 is the only way to tolerate them today.
 35. Criteria are evaluated even when the tests failed in the coverage build - a `cov` FAIL still carries metrics, and the `cov` verdict itself reports the test failures.
-36. `ingest` runs have no `criteria` step: `ingest` has no coverage format yet.
+36. `ingest` runs have no `criteria` step: ingested coverage checks record their totals and `same_as` can cross-check two reports of one measurement, but no threshold is applied to them - the `criteria` step is part of `all` runs only.
+37. For `cobertura` the recorded totals are the root element's `lines-*`/`branches-*` attributes as the producer published them, not recomputed from the `<line>` elements: a report whose attributes disagree with its own lines is taken at its word.
+38. For `llvm-cov-text` the Regions group is parsed for column alignment but not recorded: only lines, branches and functions reach the metrics.
+39. `same_as` compares the coverage totals only: two reports that agree in the lines/branches/functions totals but differ per file or per function pass the comparison.
