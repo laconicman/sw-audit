@@ -146,7 +146,9 @@ def tool_entry(line):
         text = line.encode("utf-8", "surrogateescape").decode("utf-8")
     except UnicodeError:
         raise RecordError(f"tool line is not UTF-8: {line!r}")
-    fields = text.split("\t")
+    # the first two tabs separate the fields; a version that itself
+    # holds a tab stays whole, as it does in logs/versions.txt
+    fields = text.split("\t", 2)
     if len(fields) != 3:
         raise RecordError(f"bad tool line: {line!r}")
     return {"name": fields[0], "path": fields[1],

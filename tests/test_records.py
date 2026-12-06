@@ -163,13 +163,12 @@ class RecordToolsTest(unittest.TestCase):
                   "version": "--tool"}])
 
     def test_bad_tool_line_fails(self):
-        """A payload that is not exactly three tab-separated fields,
-        or whose bytes are not UTF-8, fails the record - the text is
+        """A payload with fewer than three tab-separated fields, or
+        whose bytes are not UTF-8, fails the record - the text is
         never altered to fit."""
         with tempfile.TemporaryDirectory() as td:
             out = self.make_out(td)
-            for payload in ("a\tb", "a\tb\tc\td", "no-tabs",
-                            "a\tb\t\udcff"):
+            for payload in ("a\tb", "no-tabs", "a\tb\t\udcff"):
                 with self.subTest(payload=payload):
                     r = run_record(
                         "step", "--out", out, "--step", "versions",
@@ -179,6 +178,22 @@ class RecordToolsTest(unittest.TestCase):
                     self.assertIn("tool line", r.stderr)
             self.assertFalse(os.path.exists(
                 os.path.join(out, "records", "versions.json")))
+
+    def test_tool_line_version_keeps_tabs(self):
+        """Only the first two tabs separate fields: a version holding
+        a tab stays whole."""
+        with tempfile.TemporaryDirectory() as td:
+            out = self.make_out(td)
+            r = run_record(
+                "step", "--out", out, "--step", "versions",
+                "--verdict", "OK", "--tool-line=a\tb\tc\td")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(os.path.join(out, "records", "versions.json"),
+                      encoding="utf-8") as fh:
+                rec = json.load(fh)
+            self.assertEqual(
+                rec["tools"],
+                [{"name": "a", "path": "b", "version": "c\td"}])
 
     def test_invalid_verdict_writes_nothing(self):
         with tempfile.TemporaryDirectory() as td:
