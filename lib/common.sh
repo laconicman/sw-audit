@@ -24,10 +24,10 @@ SCOPE_INPUTS=(cppcheck test cov)
 # step_versions fills it.
 RECORD_TOOLS=()
 
-# Metric lines an ingest check collected for its record, one
+# Metric lines a step collected for its record, one
 # "name<TAB>value" element each; set_status turns them into --metric
-# arguments of tools/record.py and empties the array. Only the ingest
-# checks fill it.
+# arguments of tools/record.py and empties the array. record_metrics
+# validates and fills it; only measured paths fill it.
 RECORD_METRICS=()
 
 # One-shot flag fresh_evidence sets when it cannot clear stale
@@ -111,6 +111,26 @@ invalidate_steps() { # <step>... - drop each step's status record,
         clear_status "$c"
         fresh_evidence "$c" || true
     done
+}
+
+record_metrics() { # reads "name<TAB>non-negative-int" lines on stdin
+    # and fills RECORD_METRICS for the next set_status; a malformed
+    # line or a duplicate name returns 1 and leaves RECORD_METRICS
+    # untouched, so the caller can ERROR without half a metric set.
+    # Call it only where the numbers were actually measured, right
+    # before the verdict's set_status.
+    local -a mm=()
+    local line name seen=' '
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        [[ $line =~ ^[a-z][a-z0-9_]*$'\t'[0-9]+$ ]] || return 1
+        name=${line%%$'\t'*}
+        [[ $seen == *" $name "* ]] && return 1
+        seen+="$name "
+        mm+=("$line")
+    done
+    RECORD_METRICS=("${mm[@]}")
+    return 0
 }
 
 record_step() { # <step> <verdict> <detail> - write the step's

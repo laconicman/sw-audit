@@ -13,8 +13,8 @@
 
 ingest_one() { # <check> <format> <report> - judge one foreign report
     local check=$1 format=$2 report=$3
-    local src real dst copied out vline verdict detail ok=1 m
-    local -a lines=() metrics=()
+    local src real dst copied out vline verdict detail
+    local -a lines=()
     RECORD_METRICS=()
     src=$FROM/$report
     if [ ! -f "$src" ]; then
@@ -61,20 +61,9 @@ ingest_one() { # <check> <format> <report> - judge one foreign report
         *) set_status "$check" ERROR "cannot read report: $report"
             return ;;
     esac
-    for m in "${lines[@]:1}"; do
-        [ -n "$m" ] || continue
-        if [[ ! $m =~ ^[a-z][a-z0-9_]*$'\t'[0-9]+$ ]]; then
-            ok=0
-            break
-        fi
-        metrics+=("${m%%$'\t'*}"$'\t'"${m#*$'\t'}")
-    done
-    if [ "$ok" = 0 ]; then
+    if ! record_metrics < <(printf '%s\n' "${lines[@]:1}"); then
         set_status "$check" ERROR "cannot read report: $report"
         return
-    fi
-    if [ "${#metrics[@]}" -gt 0 ]; then
-        RECORD_METRICS=("${metrics[@]}")
     fi
     set_status "$check" "$verdict" "$detail"
 }

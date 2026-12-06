@@ -56,8 +56,8 @@ step_scope() {
         args+=(--untested "$a")
     done
     for e in "${exes[@]}"; do args+=(--exe "$e"); done
-    local out vline verdict detail ok=1 m
-    local -a lines=() metrics=()
+    local out vline verdict detail
+    local -a lines=()
     RECORD_METRICS=()
     if ! out=$(python3 "$ENGINE_DIR/tools/scope.py" "${args[@]}"); then
         set_status scope ERROR "cannot check scope"
@@ -79,20 +79,9 @@ step_scope() {
         *) set_status scope ERROR "cannot check scope"
             return ;;
     esac
-    for m in "${lines[@]:1}"; do
-        [ -n "$m" ] || continue
-        if [[ ! $m =~ ^[a-z][a-z0-9_]*$'\t'[0-9]+$ ]]; then
-            ok=0
-            break
-        fi
-        metrics+=("${m%%$'\t'*}"$'\t'"${m#*$'\t'}")
-    done
-    if [ "$ok" = 0 ]; then
+    if ! record_metrics < <(printf '%s\n' "${lines[@]:1}"); then
         set_status scope ERROR "cannot check scope"
         return
-    fi
-    if [ "${#metrics[@]}" -gt 0 ]; then
-        RECORD_METRICS=("${metrics[@]}")
     fi
     set_status scope "$verdict" "$detail"
 }
