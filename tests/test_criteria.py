@@ -184,6 +184,28 @@ class CriteriaToolTest(unittest.TestCase):
         self.assertEqual(r.stdout.splitlines()[0],
                          "OK\tcriteria met: 1 of 1")
 
+    def test_error_cov_record_is_no_measurement(self):
+        """An ERROR cov record's metrics are not a measurement - cov
+        records totals and then may still ERROR. With a criterion set
+        the metric cannot evaluate; without, every line reads 'no
+        measurement, no criterion' and the verdict is OK 'no criterion
+        set'."""
+        self.write_cov(self.metrics(), verdict="ERROR")
+        self.write_policy("[criteria.coverage]\nlines = 60\n")
+        r = self.run_tool()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[0],
+                         "ERROR\tcannot evaluate: coverage lines")
+        self.assertIn("coverage lines: no measurement, criterion >= "
+                      "60 %: cannot evaluate", self.summary())
+        self.write_policy("")
+        r = self.run_tool()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[0],
+                         "OK\tno criterion set")
+        self.assertEqual(self.summary().count("no measurement, "
+                                               "no criterion"), 3)
+
     def test_verdict_details(self):
         self.write_cov(self.metrics())
         self.write_policy("[criteria.coverage]\n"

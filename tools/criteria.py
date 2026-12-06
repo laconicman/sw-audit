@@ -16,12 +16,13 @@ most important)
 A criterion is met exactly when covered*100 >= target*total, computed
 on Decimal arithmetic taken from the policy value - never a float
 comparison. The displayed percent is covered*10000//total truncated
-to two decimals, so 99.999 % never prints as 100.00. A metric without
-a measurement (absent cov record, no metrics, or a missing pair) and
-no criterion is reported as such; with a criterion it cannot be
-evaluated and the verdict is ERROR. A cov verdict of FAIL still has
-metrics: they are evaluated - the cov step's own verdict already says
-the tests failed.
+to two decimals, so 99.999 % never prints as 100.00. A metric counts
+as measured only from a cov record whose verdict is OK or FAIL; a
+metric without a measurement (absent cov record, any other verdict,
+no metrics, or a missing pair) and no criterion is reported as such;
+with a criterion it cannot be evaluated and the verdict is ERROR. A
+cov verdict of FAIL still has metrics: they are evaluated - the cov
+step's own verdict already says the tests failed.
 
 Prints "<VERDICT>\t<detail>" then "<metric>\t<int>" lines - metrics
 only on OK and FAIL - and exits 0 when a verdict was reached, 2 on
@@ -41,13 +42,17 @@ import policy_config  # noqa: E402
 
 def _cov_metrics(path):
     """-> the metrics object of <out>/records/cov.json, or None when
-    the record is absent, unreadable or carries no metrics."""
+    the record is absent, unreadable, carries no metrics, or its
+    verdict is not OK or FAIL - an ERROR record's totals are not a
+    measurement."""
     try:
         with open(path, encoding="utf-8") as fh:
             rec = json.load(fh)
     except (OSError, ValueError):
         return None
     if not isinstance(rec, dict):
+        return None
+    if rec.get("verdict") not in ("OK", "FAIL"):
         return None
     metrics = rec.get("metrics")
     return metrics if isinstance(metrics, dict) else None

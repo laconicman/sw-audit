@@ -27,7 +27,7 @@ The key set is closed: top level only `scope` and `criteria`, inside `criteria` 
 
 A criterion is evaluated on the totals of the coverage report over the `analyse` directories - the `lines_*`, `branches_*` and `functions_*` metrics of `<out>/records/cov.json`, the same numbers the `cov` step's summary prints. There are no per-module or per-file criteria. A tool's own threshold flag (`gcovr --fail-under-line` and the like) is not used and is not an acceptance criterion: the engine compares the report's totals with the policy's numbers itself. A `cov` verdict of `FAIL` - the tests failed in the coverage build - still carries metrics, and they are evaluated: the `cov` step's own verdict already says the tests failed.
 
-A metric counts as measured only when the cov record exists, carries `metrics`, and holds both `*_covered` and `*_total` of that metric as non-negative integers. `covered == total == 0` is a measurement of zero, not a missing one.
+A metric counts as measured only when the cov record's verdict is `OK` or `FAIL`, the record carries `metrics`, and it holds both `*_covered` and `*_total` of that metric as non-negative integers — the cov step records its totals and then may still ERROR ('no tests ran in the coverage build'), and those totals are not a measurement. `covered == total == 0` is a measurement of zero, not a missing one.
 
 ## Evaluation and the summary
 
@@ -47,7 +47,7 @@ The possible line shapes are `C/T (P.PP %), criterion >= V %: met|not met`, `C/T
 
 ## Verdicts
 
-- `ERROR` "cannot evaluate: coverage lines, coverage branches" - the metrics that could not be evaluated, in fixed order: no cov record, no metrics, a missing pair, or `total == 0`, each with a criterion set;
+- `ERROR` "cannot evaluate: coverage lines, coverage branches" - the metrics that could not be evaluated, in fixed order: no cov record or a cov verdict that is not `OK`/`FAIL`, no metrics, a missing pair, or `total == 0`, each with a criterion set;
 - `FAIL` "criteria not met: N of M" - at least one set criterion measured below its target;
 - `OK` "criteria met: N of M" - every set criterion met;
 - `OK` "no criterion set" - nothing configured; the measurements are still listed.
