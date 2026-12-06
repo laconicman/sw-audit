@@ -1,6 +1,8 @@
 """End-to-end CLI tests on the seeded-defects sample."""
 
+import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -121,6 +123,33 @@ class SampleCliTest(unittest.TestCase):
         # no absolute paths or addresses leak into the summary
         self.assertNotIn(self.td.name, summary)
         self.assertNotIn("0x", summary.replace("0xADDR", ""))
+
+    def test_overlay_metrics(self):
+        """The step records carry the contract metrics on real
+        numbers: build warnings > 0, cppcheck findings equal the
+        detail's count, test counts sum sensibly."""
+        _, out = self.run_sample("overlay", SAMPLE_TREE, SAMPLE_VAV)
+
+        def rec(name):
+            with open(os.path.join(out, "records", name + ".json"),
+                      encoding="utf-8") as fh:
+                return json.load(fh)
+
+        build = rec("build")
+        self.assertGreater(build["metrics"]["warnings"], 0)
+        cpp = rec("cppcheck")
+        with open(os.path.join(out, "status.txt"),
+                  encoding="utf-8") as fh:
+            status = fh.read()
+        m = re.search(
+            r"^cppcheck\s+FINDINGS\s+findings in scope: (\d+)",
+            status, re.M)
+        self.assertIsNotNone(m)
+        self.assertEqual(cpp["metrics"]["findings"], int(m.group(1)))
+        t = rec("test")["metrics"]
+        self.assertGreater(t["tests"], 0)
+        self.assertGreaterEqual(
+            t["tests"], t["failures"] + t["errors"] + t["skipped"])
 
     def test_overlay_coverage_gaps_visible(self):
         _, out = self.run_sample("overlay", SAMPLE_TREE, SAMPLE_VAV)
