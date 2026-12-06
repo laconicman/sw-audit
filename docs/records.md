@@ -9,7 +9,23 @@ Written by `tools/record.py step`, called from `set_status` for every verdict a 
 - `step`, `verdict` (`OK`, `FINDINGS`, `FAIL`, `ERROR`), `detail` - the same values `status.txt` shows;
 - `evidence` - the step's evidence paths resolved inside `--out` (paths outside `--out`, missing paths and symlinks are skipped, directories expand to their regular files, `records/` and `run.json` are never listed), each as `path` relative to `--out`, `sha256` and `bytes`, sorted by path; evidence under `--work`, such as the probe build directory, is outside `--out` and never listed;
 - `tools` - present only for the `versions` step: one `{name, path, version}` entry per tool line of `logs/versions.txt`;
-- `metrics` - present only when the step reported numbers: an object of non-negative integers (`findings_located`/`findings_unlocated`/`incomplete`/`unparsed` for a `diagnostics-text` ingest check, `tests`/`failures`/`errors`/`skipped` for a `junit` one, `unanalysed`/`unanalysed_beyond`/`uncovered`/`uncovered_beyond`/`untested`/`untested_beyond`/`tree_files` for `scope`).
+- `metrics` - present only when the step measured numbers and reached a verdict on them; a step that could not measure (missing tool, failed build, unreadable report) records none. An object of non-negative integers; the names are a stable contract per step:
+
+  | step | metrics |
+  |---|---|
+  | `probe` | `detectors`, `fired`, `off`, `silent` |
+  | `build` | `warnings`, `warnings_outside` |
+  | `cppcheck` | `findings`, `findings_outside`, `files` |
+  | `tidy` | `diagnostics`, `units` |
+  | `test` | `tests`, `failures`, `errors`, `skipped` |
+  | `cov` | `tests`, `failures`, `errors`, `skipped`, `functions_covered`, `functions_total`, `lines_covered`, `lines_total`, `branches_covered`, `branches_total` |
+  | `san` | `tests`, `failures`, `errors`, `skipped`, `sanitizer_reports` |
+  | `symbols` | `executables`, `unhardened` |
+  | `scope` | `unanalysed`, `unanalysed_beyond`, `uncovered`, `uncovered_beyond`, `untested`, `untested_beyond`, `tree_files` |
+  | ingest `diagnostics-text` check | `findings_located`, `findings_unlocated`, `incomplete`, `unparsed` |
+  | ingest `junit` check | `tests`, `failures`, `errors`, `skipped` |
+
+  `versions` and `provenance` carry no metrics.
 
 If the record cannot be written the step does not keep its verdict: the status becomes `ERROR` with detail `cannot write step record` and any stale record of that step is removed. When a step cannot clear its stale evidence (`cannot clear stale evidence`), its ERROR record lists no evidence at all: the step never ran, so the leftovers are not its evidence.
 
@@ -30,7 +46,7 @@ Written by `tools/record.py run` at the end of `all`, before the run is sealed. 
 
 `run.json` is built from the step records while the verdict comes from the status records, so before sealing `all` cross-checks `exit_code` against the status verdict: on disagreement `run.json` is removed, nothing is sealed and the run exits 2.
 
-Deliberately absent in this version: findings (they still live in the text summaries) and per-step tools other than the `versions` step's list; `metrics` appears only on ingest checks, which have no tool identity to report.
+Deliberately absent in this version: findings (they still live in the text summaries) and per-step tools other than the `versions` step's list.
 
 The JSON Schema is `schema/records.schema.json` (draft 2020-12, one self-contained file covering both); the engine does not validate at run time.
 
