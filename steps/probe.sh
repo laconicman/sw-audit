@@ -7,7 +7,10 @@
 #
 # Builds under <work>/probe, logs under <out>/logs/probe/, summary at
 # <out>/logs/probe-summary.txt. A detector that stays silent makes the
-# step ERROR.
+# step ERROR. Three of the sanitizer probes abort on purpose - exit
+# 134 in logs/probe/san-<probe>.log is the detector firing, not a
+# failure; run_in suppresses the shell's job-death notices so they do
+# not look like an engine crash.
 
 # Expected detector hits: <probe>|<detector>|<log>|<fixed string>, where
 # <log> is the prefix of the run log under <out>/logs/probe/ the

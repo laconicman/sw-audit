@@ -503,10 +503,14 @@ bind_inputs() { # an --out is bound to the tree+vav digests it was
 
 run_in() { # <dir> <log> <cmd...> - run the command in <dir> with core
     # dumps off, logged with the run() convention; for built probe/test
-    # binaries that must never run in the caller's directory
+    # binaries that must never run in the caller's directory. The
+    # subshell's stderr goes to /dev/null: a command that dies by
+    # signal (the sanitizer probes abort by design) makes bash print a
+    # "Aborted (core dumped)" notice on it, while the command's own
+    # stderr already lands in the log through run's "$@" 2>&1.
     local dir=$1 log=$2
     shift 2
-    (cd "$dir" 2>/dev/null && ulimit -c 0 && run "$log" "$@")
+    (cd "$dir" 2>/dev/null && ulimit -c 0 && run "$log" "$@") 2>/dev/null
 }
 
 git_ro() { # read-only git: no optional locks, no fsmonitor hook, no

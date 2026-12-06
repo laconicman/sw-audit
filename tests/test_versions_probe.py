@@ -210,3 +210,27 @@ class VersionsProbeTest(EngineTestCase):
                     for fn in fns if fn.endswith(".gcda")]
             self.assertTrue(gcda, "no .gcda under --work")
 
+    def test_probe_run_has_no_abort_noise(self):
+        """The sanitizer probes abort by design; run_in keeps the
+        shell's job-death notices off the engine's stderr while the
+        reports themselves still land in the run logs."""
+        if not tools_on_path(PROBE_TOOLS):
+            self.skipTest("probe tools not all on PATH")
+        if not san_compilers_on_path():
+            self.skipTest("sanitizer compilers not on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            r = self.run_engine(
+                "probe", *self.fixture_args(out, work))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotIn("Aborted", r.stderr)
+            self.assertNotIn("core dumped", r.stderr)
+            # nothing of the command's own output was lost: the
+            # sanitizer reports are still in the run logs
+            for probe in ("p_oob", "p_leak", "p_uaf"):
+                with open(os.path.join(
+                        out, "logs", "probe", "san-%s.log" % probe),
+                        encoding="utf-8") as fh:
+                    self.assertIn("Sanitizer", fh.read())
+
