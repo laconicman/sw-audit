@@ -8,7 +8,7 @@ Written by `tools/record.py step`, called from `set_status` for every verdict a 
 
 - `step`, `verdict` (`OK`, `FINDINGS`, `FAIL`, `ERROR`), `detail` - the same values `status.txt` shows;
 - `evidence` - the step's evidence paths resolved inside `--out` (paths outside `--out`, missing paths and symlinks are skipped, directories expand to their regular files, `records/` and `run.json` are never listed), each as `path` relative to `--out`, `sha256` and `bytes`, sorted by path; evidence under `--work`, such as the probe build directory, is outside `--out` and never listed;
-- `tools` - present only for the `versions` step: one `{name, path, version}` entry per tool line of `logs/versions.txt`;
+- `tools` - `{name, path, version}` entries: the `versions` step's tool lines of `logs/versions.txt`, or an ingest check's declared `tools` file parsed by `tools/ingest.py tools-tsv` (the producer's declaration, copied under `ingest/<check>/tools/`); absent otherwise;
 - `metrics` - present only when the step measured numbers and reached a verdict on them; a step that could not measure (missing tool, failed build, unreadable report) records none. An object of non-negative integers; the names are a stable contract per step:
 
   | step | metrics |
@@ -47,7 +47,7 @@ Written by `tools/record.py run` at the end of `all`, before the run is sealed. 
 
 `run.json` is built from the step records while the verdict comes from the status records, so before sealing `all` cross-checks `exit_code` against the status verdict: on disagreement `run.json` is removed, nothing is sealed and the run exits 2.
 
-Deliberately absent in this version: findings (they still live in the text summaries) and per-step tools other than the `versions` step's list.
+Deliberately absent in this version: findings (they still live in the text summaries) and per-step tools other than the `versions` step's list and an ingest check's declared identity.
 
 The JSON Schema is `schema/records.schema.json` (draft 2020-12, one self-contained file covering both); the engine does not validate at run time.
 

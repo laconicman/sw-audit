@@ -23,7 +23,7 @@
 18. The sanitizer summaries were byte-identical across repeated runs here, but sanitizer reports are not guaranteed deterministic in general, so a `DIFFERS` in `logs/san-summary.txt` needs a person's judgment.
 19. The recorded build environment is a fixed list (`CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, `CPPFLAGS`, `LDFLAGS`, `CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`, `LIBRARY_PATH`) plus every `CMAKE_*` variable; other environment influences on the compiler or the tests are not recorded.
 20. Step records and `run.json` carry verdicts, evidence digests and count metrics; individual findings still live in the text summaries.
-21. An ingested check carries no tool identity: the foreign reports give none, so its record has `metrics` but no `tools` entries - unlike `versions`, nothing proves which detector produced the report.
+21. An ingested check carries tool identity only when its `[[ingest]]` entry declares `tools`: the declaration is the producer's own, copied and hashed with the run but not verified - nothing proves the named tools produced the report, and the declaration has no variant, configuration or checksum fields. Without `tools` the record has `metrics` but no `tools` entries.
 22. With `diagnostics-text` an empty report cannot be told from an analysis that never ran or read no files: both give `OK` "no diagnostics".
 23. `ingest` supports only the `diagnostics-text` and `junit` report formats; other pipelines' outputs need a new format in `tools/ingest.py` first.
 24. `ingest` trusts the foreign report as given: nothing proves the detectors behind it fired, ran on this tree, or ran at all - the verdict judges the report's contents only.

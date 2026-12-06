@@ -102,7 +102,7 @@ tools/policy_config.py   policy.toml loader (Python >= 3.11, stdlib only)
 tools/scope.py           tree files vs what the tools saw, set arithmetic
 tools/criteria.py        coverage criteria vs the cov totals
 tools/junit_summary.py   JUnit totals and per-test verdicts
-tools/ingest.py          foreign CI report -> verdict, metrics, summary
+tools/ingest.py          foreign CI report -> verdict, metrics, summary; tools-tsv -> validated tool lines
 tools/cov_summary.py     gcovr JSON -> coverage summary
 tools/cov_unexecuted.py  zero-count lines of a gcovr JSON report
 tools/check_instrumented.py  compile_commands marker-flag check
