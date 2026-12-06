@@ -160,13 +160,16 @@ def collect(xml_path, tree, prefixes):
 
 
 def main(argv):
-    verdict_mode = False
-    if argv and argv[0] == "--verdict":
-        verdict_mode = True
+    verdict_mode = metrics_mode = False
+    while argv and argv[0] in ("--verdict", "--metrics"):
+        if argv[0] == "--verdict":
+            verdict_mode = True
+        else:
+            metrics_mode = True
         argv = argv[1:]
     if len(argv) < 4:
-        print("usage: cppcheck_summary.py [--verdict] <xml> <tree> "
-              "<files> <prefix>...", file=sys.stderr)
+        print("usage: cppcheck_summary.py [--verdict|--metrics] "
+              "<xml> <tree> <files> <prefix>...", file=sys.stderr)
         return 2
     xml_path, tree, files_path = argv[0], argv[1], argv[2]
     prefixes = [os.path.normpath(p) + os.sep for p in argv[3:]]
@@ -186,6 +189,12 @@ def main(argv):
     if verdict_mode:
         ids = ",".join(sorted(incomplete_in)) or "-"
         print(f"{len(findings)} {ids}")
+        return 0
+
+    if metrics_mode:
+        print(f"findings\t{len(findings)}")
+        print(f"findings_outside\t{outside}")
+        print(f"files\t{n_files}")
         return 0
 
     findings.sort(key=lambda r: (r[0], r[1], r[2], r[4]))

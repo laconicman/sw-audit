@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Coverage report summary for sw-audit (gcovr JSON).
 
-Usage: cov_summary.py <unit.json> <gcovr-version> <gcov-version>
+Usage: cov_summary.py [--metrics] <unit.json> <gcovr-version>
+<gcov-version>
+
+--metrics prints the totals as "name<TAB>int" lines instead of the
+human report; the numbers come from the same computation either way.
 
 Per file and in total: functions, lines, branches "covered/total" and
 branches excluding those marked exceptional (throw) by gcov. Then
@@ -33,20 +37,26 @@ def _branch_stats(lines):
 
 
 def main():
-    if len(sys.argv) != 4:
+    args = sys.argv[1:]
+    metrics_mode = args[:1] == ["--metrics"]
+    if metrics_mode:
+        args = args[1:]
+    if len(args) != 3:
         print(
-            "usage: cov_summary.py <json> <gcovr-version> <gcov-version>",
+            "usage: cov_summary.py [--metrics] <json> <gcovr-version> "
+            "<gcov-version>",
             file=sys.stderr,
         )
         return 2
     try:
-        with open(sys.argv[1], "r", encoding="utf-8") as fh:
+        with open(args[0], "r", encoding="utf-8") as fh:
             data = json.load(fh)
     except (OSError, ValueError) as exc:
-        print(f"cannot read {sys.argv[1]}: {exc}", file=sys.stderr)
+        print(f"cannot read {args[0]}: {exc}", file=sys.stderr)
         return 1
 
-    print(f"{sys.argv[2]}, {sys.argv[3]}")
+    if not metrics_mode:
+        print(f"{args[1]}, {args[2]}")
 
     files = data.get("files") or []
     rows = []
@@ -81,6 +91,15 @@ def main():
                 never_lines.append((name, ln.get("line_number", 0)))
         for num in untaken_set:
             untaken.append((name, num))
+
+    if metrics_mode:
+        print(f"functions_covered\t{tot['f'][1]}")
+        print(f"functions_total\t{tot['f'][0]}")
+        print(f"lines_covered\t{tot['l'][1]}")
+        print(f"lines_total\t{tot['l'][0]}")
+        print(f"branches_covered\t{tot['b'][1]}")
+        print(f"branches_total\t{tot['b'][0]}")
+        return 0
 
     width = max([len("file")] + [len(r[0]) for r in rows]) + 2
     header = (

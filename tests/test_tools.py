@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -372,11 +373,13 @@ class CovSummaryTest(unittest.TestCase):
 
     TOOL = os.path.join(ROOT, "tools", "cov_summary.py")
 
-    def run_tool(self, json_path, *versions):
-        return subprocess.run(
-            ["python3", self.TOOL, json_path,
-             *(versions or ("gcovr 8.8", "gcov 13.2"))],
-            capture_output=True, text=True, timeout=30)
+    def run_tool(self, json_path, *versions, metrics=False):
+        args = ["python3", self.TOOL]
+        if metrics:
+            args.append("--metrics")
+        args += [json_path, *(versions or ("gcovr 8.8", "gcov 13.2"))]
+        return subprocess.run(args, capture_output=True, text=True,
+                              timeout=30)
 
     def test_summary_content(self):
         import json
@@ -410,6 +413,42 @@ class CovSummaryTest(unittest.TestCase):
             self.assertIn("  src/a.c:9", out)
             self.assertIn("lines with untaken branches:", out)
             self.assertIn("total", out)
+
+    def test_metrics_match_total_row(self):
+        """--metrics prints the total row's covered/total figures as
+        name<TAB>int lines."""
+        import json
+        with tempfile.TemporaryDirectory() as td:
+            report = os.path.join(td, "unit.json")
+            with open(report, "w", encoding="utf-8") as fh:
+                json.dump({"files": [{
+                    "file": "src/a.c",
+                    "functions": [
+                        {"name": "used_fn", "lineno": 3,
+                         "execution_count": 2},
+                        {"name": "dead_fn", "lineno": 9,
+                         "execution_count": 0},
+                    ],
+                    "lines": [
+                        {"line_number": 3, "count": 2},
+                        {"line_number": 4, "count": 0,
+                         "branches": [{"count": 0, "throw": False},
+                                      {"count": 5, "throw": False}]},
+                        {"line_number": 9, "count": 0},
+                    ]}]}, fh)
+            human = self.run_tool(report)
+            self.assertEqual(human.returncode, 0, human.stderr)
+            total = re.search(r"^total\s+(\d+)/(\d+)\s+(\d+)/(\d+)"
+                              r"\s+(\d+)/(\d+)", human.stdout, re.M)
+            self.assertIsNotNone(total)
+            r = self.run_tool(report, metrics=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(
+                r.stdout,
+                "functions_covered\t%s\nfunctions_total\t%s\n"
+                "lines_covered\t%s\nlines_total\t%s\n"
+                "branches_covered\t%s\nbranches_total\t%s\n"
+                % total.groups())
 
     def test_no_files(self):
         import json
@@ -524,10 +563,13 @@ class CppcheckSummaryTest(unittest.TestCase):
 </results>
 """
 
-    def run_tool(self, xml, tree, files, *prefixes, verdict=False):
+    def run_tool(self, xml, tree, files, *prefixes, verdict=False,
+                 metrics=False):
         args = ["python3", self.TOOL]
         if verdict:
             args.append("--verdict")
+        if metrics:
+            args.append("--metrics")
         args += [xml, tree, files, *prefixes]
         return subprocess.run(args, capture_output=True, text=True,
                               timeout=30)
@@ -564,6 +606,34 @@ class CppcheckSummaryTest(unittest.TestCase):
             self.assertEqual(
                 r.stdout.strip(),
                 "2 noValidConfiguration,syntaxError")
+
+    def test_metrics_match_human_summary(self):
+        """--metrics prints the same counts the human summary does:
+        findings in scope, findings outside scope, files analysed."""
+        with tempfile.TemporaryDirectory() as td:
+            tree = os.path.join(td, "tree")
+            os.makedirs(tree)
+            scope = os.path.join(tree, "src")
+            xml = os.path.join(td, "r.xml")
+            write_file(xml, self.XML.format(tree=tree))
+            files = os.path.join(td, "files.txt")
+            write_file(files, "src/a.c\nsrc/bad.c\n")
+            human = self.run_tool(xml, tree, files, scope + "/")
+            self.assertEqual(human.returncode, 0, human.stderr)
+            m_files = re.search(r"files analysed: (\d+)", human.stdout)
+            m_scope = re.search(
+                r"findings in scope: (\d+), outside scope: (\d+)",
+                human.stdout)
+            self.assertIsNotNone(m_files)
+            self.assertIsNotNone(m_scope)
+            r = self.run_tool(xml, tree, files, scope + "/",
+                              metrics=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(
+                r.stdout,
+                "findings\t%s\nfindings_outside\t%s\nfiles\t%s\n"
+                % (m_scope.group(1), m_scope.group(2),
+                   m_files.group(1)))
 
     def test_incomplete_outside_scope_listed_not_error(self):
         """An incomplete-analysis id on a file outside the analyse
