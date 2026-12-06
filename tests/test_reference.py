@@ -37,7 +37,8 @@ class ReferenceTest(EngineTestCase):
             self.assertIn(ref, r.stdout)
             r = self.compare(out, ref)
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-            self.assertIn("10 of 10 identical", r.stdout)
+            self.assertIn(f"{len(REFERENCE_FILES)} of "
+                          f"{len(REFERENCE_FILES)} identical", r.stdout)
             self.assertEqual(snapshot(out), before)
             got = sorted(
                 os.path.relpath(os.path.join(d, f), ref)
@@ -55,7 +56,8 @@ class ReferenceTest(EngineTestCase):
             self.assertIn("DIFFERS   logs/tidy-summary.txt", r.stdout)
             self.assertIn("-0 diagnostics", r.stdout)
             self.assertIn("+1 diagnostics", r.stdout)
-            self.assertIn("9 of 10 identical", r.stdout)
+            self.assertIn(f"{len(REFERENCE_FILES) - 1} of "
+                          f"{len(REFERENCE_FILES)} identical", r.stdout)
             self.assertNotIn(td, r.stdout)
             self.assertNotIn(td, r.stderr)
 

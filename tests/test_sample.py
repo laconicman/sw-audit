@@ -65,6 +65,7 @@ class SampleCliTest(unittest.TestCase):
         self.assertEqual(lines.get("san"), "FAIL")
         self.assertEqual(lines.get("symbols"), "OK")
         self.assertEqual(lines.get("scope"), "OK")
+        self.assertEqual(lines.get("criteria"), "FAIL")
 
     def test_overlay_static_defects_visible(self):
         """Every seeded static defect (S01-S10, see
@@ -184,6 +185,7 @@ class SampleCliTest(unittest.TestCase):
                     "logs/tidy-summary.txt",
                     "logs/symbols-summary.txt",
                     "logs/scope-summary.txt",
+                    "logs/criteria-summary.txt",
                     "sast/cppcheck-files.txt", "sast/tidy-files.txt"):
             with open(os.path.join(out, rel), encoding="utf-8") as fh:
                 new = fh.read()

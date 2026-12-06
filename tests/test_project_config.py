@@ -250,6 +250,10 @@ class ConfigTest(unittest.TestCase):
             # reserved: engine steps and commands
             '[[ingest]]\ncheck = "versions"\nformat = "junit"\n'
             'report = "r"\n',
+            '[[ingest]]\ncheck = "scope"\nformat = "junit"\n'
+            'report = "r"\n',
+            '[[ingest]]\ncheck = "criteria"\nformat = "junit"\n'
+            'report = "r"\n',
             '[[ingest]]\ncheck = "provenance"\nformat = "junit"\n'
             'report = "r"\n',
             '[[ingest]]\ncheck = "all"\nformat = "junit"\n'

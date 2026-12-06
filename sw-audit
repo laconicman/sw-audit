@@ -15,8 +15,9 @@
 #   --from  foreign report folder of ingest - must exist, never written
 #
 # Commands: all (every step, then the overall verdict), the steps
-# versions, probe, build, cppcheck, tidy, test, cov, san, symbols and
-# provenance, ingest which judges the foreign reports --from holds as
+# versions, probe, build, cppcheck, tidy, test, cov, san, symbols,
+# scope, criteria and provenance, ingest which judges the foreign
+# reports --from holds as
 # project.toml's [[ingest]] entries describe, and record/compare which
 # work on a finished run's --out and a reference directory instead of
 # a tree. Exit codes: 0 clean,
@@ -57,6 +58,8 @@ commands:
   cov           build with coverage, run tests, collect gcovr report
   san           build with sanitizers, run tests under them
   symbols       symbols and hardening facts of built executables
+  scope         tree files vs what the tools saw, policy bounds
+  criteria      coverage criteria of the verifier policy
   provenance    record run id, engine and tree/vav identities
   ingest        judge the foreign reports --from holds, as the
                 [[ingest]] entries of project.toml describe them

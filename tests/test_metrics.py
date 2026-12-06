@@ -89,6 +89,7 @@ EXPECTED = {
     "scope": {"unanalysed", "unanalysed_beyond", "uncovered",
               "uncovered_beyond", "untested", "untested_beyond",
               "tree_files"},
+    "criteria": {"criteria_set", "criteria_met", "criteria_unmet"},
 }
 NO_METRICS = {"versions", "provenance"}
 

@@ -213,13 +213,14 @@ def sample_vav_text(analyse, cmake_args=None):
 # them equal to STATUS_STEPS and REFERENCE_FILES in lib/common.sh
 STATUS_STEP_NAMES = ["versions", "probe", "build", "cppcheck", "tidy",
                      "test", "cov", "san", "symbols", "scope",
-                     "provenance"]
+                     "criteria", "provenance"]
 REFERENCE_FILES = ["status.txt", "logs/probe-summary.txt",
                    "logs/build-warnings.txt",
                    "logs/cppcheck-summary.txt",
                    "logs/tidy-summary.txt", "logs/test-summary.txt",
                    "coverage/summary.txt", "logs/san-summary.txt",
-                   "logs/symbols-summary.txt", "logs/scope-summary.txt"]
+                   "logs/symbols-summary.txt", "logs/scope-summary.txt",
+                   "logs/criteria-summary.txt"]
 
 
 def make_run_out(td, sub="out"):
@@ -260,6 +261,9 @@ verifier policy:
   unanalysed = []
   uncovered = []
   untested = []
+  criteria.coverage.lines = not set
+  criteria.coverage.branches = not set
+  criteria.coverage.functions = not set
 environment:
   JOBS=4
   SAN_CC=gcc
@@ -303,6 +307,8 @@ vav sha256 %s
         "logs/san-summary.txt": "san summary\nclean\n",
         "logs/symbols-summary.txt": "symbols summary\n9 executables\n",
         "logs/scope-summary.txt": "scope summary\ntree files: 1\n",
+        "logs/criteria-summary.txt":
+            "criteria summary\nno criterion set\n",
     }
     for rel, text in summaries.items():
         write_file(os.path.join(out, rel), text)
