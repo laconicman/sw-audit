@@ -70,14 +70,42 @@ step_cov() {
         set_status cov ERROR "problems:${bad}"
         return
     fi
-    if ! junit_totals "$OUT/coverage/tests.xml" \
-        || [ "$JUNIT_TESTS" -eq 0 ] \
+    # coverage numbers from the same computation as summary.txt
+    local covmet cov_lc cov_lt cov_bc cov_bt
+    covmet=$(python3 "$ENGINE_DIR/tools/cov_summary.py" --metrics \
+        "$OUT/coverage/unit.json" \
+        "$(gcovr --version 2>/dev/null | head -1)" \
+        "$(gcov --version 2>/dev/null | head -1)" 2>/dev/null) || {
+        set_status cov ERROR "summary tool failed: cov_summary.py"
+        return
+    }
+    cov_lc=$(printf '%s\n' "$covmet" | sed -n 's/^lines_covered\t//p')
+    cov_lt=$(printf '%s\n' "$covmet" | sed -n 's/^lines_total\t//p')
+    cov_bc=$(printf '%s\n' "$covmet" | sed -n 's/^branches_covered\t//p')
+    cov_bt=$(printf '%s\n' "$covmet" | sed -n 's/^branches_total\t//p')
+    if [ -z "$cov_lc" ] || [ -z "$cov_lt" ] \
+        || [ -z "$cov_bc" ] || [ -z "$cov_bt" ]; then
+        set_status cov ERROR "summary tool failed: cov_summary.py"
+        return
+    fi
+    local junit_ok=0
+    junit_totals "$OUT/coverage/tests.xml" && junit_ok=1
+    if [ "$junit_ok" = 1 ]; then
+        if ! record_metrics < <({ printf '%s\n' "$covmet"
+            printf 'tests\t%s\nfailures\t%s\nerrors\t%s\nskipped\t%s\n' \
+                "$JUNIT_TESTS" "$JUNIT_FAILURES" "$JUNIT_ERRORS" \
+                "$JUNIT_SKIPPED"; }); then
+            set_status cov ERROR 'cannot record metrics'
+            return
+        fi
+    fi
+    if [ "$junit_ok" = 0 ] || [ "$JUNIT_TESTS" -eq 0 ] \
         || [ "$JUNIT_SKIPPED" -eq "$JUNIT_TESTS" ]; then
         set_status cov ERROR 'no tests ran in the coverage build'
     elif [ "$(tail -1 "$OUT/logs/cov-test.log")" != '[exit 0]' ] \
         || [ "$((JUNIT_FAILURES + JUNIT_ERRORS))" -gt 0 ]; then
         set_status cov FAIL 'tests failed in the coverage build'
     else
-        set_status cov OK
+        set_status cov OK "lines $cov_lc/$cov_lt, branches $cov_bc/$cov_bt"
     fi
 }

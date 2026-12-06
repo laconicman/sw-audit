@@ -61,7 +61,7 @@ step_symbols() {
         set_status symbols ERROR "tool failed:$badtools"
         return
     fi
-    local gaps=''
+    local gaps='' unh=0
     for b2 in "${bins[@]}"; do
         facts=$(log_body "$OUT/logs/symbols/$b2/hardening.log" \
             | grep -E '^(pie|relro|nx): ')
@@ -72,12 +72,20 @@ step_symbols() {
             && miss="$miss relro"
         printf '%s\n' "$facts" | grep '^nx: no$' >/dev/null \
             && miss="$miss nx"
-        [ -n "$miss" ] && gaps="$gaps $b2(${miss# })"
+        if [ -n "$miss" ]; then
+            gaps="$gaps $b2(${miss# })"
+            unh=$((unh + 1))
+        fi
     done
+    if ! record_metrics < <(printf 'executables\t%s\nunhardened\t%s\n' \
+            "${#bins[@]}" "$unh"); then
+        set_status symbols ERROR 'cannot record metrics'
+        return
+    fi
     if [ -n "$gaps" ]; then
         set_status symbols FINDINGS "missing hardening:$gaps"
     else
-        set_status symbols OK
+        set_status symbols OK "${#bins[@]} executables"
     fi
 }
 

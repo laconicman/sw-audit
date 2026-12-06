@@ -135,6 +135,11 @@ print(json.dumps({"Checks": sys.argv[1],
         [ -f "$lg" ] || continue
         w=$((w + $(tidy_diag_lines "$lg" | grep -c .)))
     done
+    if ! record_metrics < <(printf 'diagnostics\t%s\nunits\t%s\n' \
+            "$w" "${#audit_tus[@]}"); then
+        set_status tidy ERROR 'cannot record metrics'
+        return
+    fi
     if [ "$w" -gt 0 ]; then
         set_status tidy FINDINGS "clang-tidy diagnostics: $w"
     else

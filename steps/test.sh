@@ -35,6 +35,12 @@ step_test() {
         set_status test ERROR 'no junit report or unreadable'
         return
     fi
+    if ! record_metrics < <(printf 'tests\t%s\nfailures\t%s\nerrors\t%s\nskipped\t%s\n' \
+            "$JUNIT_TESTS" "$JUNIT_FAILURES" "$JUNIT_ERRORS" \
+            "$JUNIT_SKIPPED"); then
+        set_status test ERROR 'cannot record metrics'
+        return
+    fi
     local crc
     crc=$(tail -1 "$OUT/logs/test.log" \
         | sed -n 's/^\[exit \([0-9][0-9]*\)\]$/\1/p')
@@ -42,12 +48,12 @@ step_test() {
         set_status test ERROR 'no tests'
     elif [ "$((JUNIT_FAILURES + JUNIT_ERRORS))" -gt 0 ]; then
         set_status test FAIL \
-            "test failures: $((JUNIT_FAILURES + JUNIT_ERRORS))"
+            "test failures: $((JUNIT_FAILURES + JUNIT_ERRORS)) of $JUNIT_TESTS tests"
     elif [ "$JUNIT_SKIPPED" = "$JUNIT_TESTS" ]; then
         set_status test ERROR 'tests did not run'
     elif [ -n "$crc" ] && [ "$crc" != 0 ]; then
         set_status test FAIL "ctest exited $crc"
     else
-        set_status test OK
+        set_status test OK "$JUNIT_TESTS tests, $JUNIT_SKIPPED skipped"
     fi
 }

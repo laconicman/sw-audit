@@ -39,13 +39,24 @@ step_san() {
     run_in "$bd" "$OUT/logs/san-test.log" env "${SAN_ENV[@]}" \
         ctest --test-dir "$bd" --output-on-failure \
         --timeout "$SAN_TIMEOUT" --output-junit "$OUT/tests/san.xml"
-    san_summary > "$OUT/logs/san-summary.txt" || {
+    # the report entries feed both the summary and the metric count
+    local san_entries sanrep
+    san_entries=$(san_report_entries)
+    san_summary "$san_entries" > "$OUT/logs/san-summary.txt" || {
         set_status san ERROR \
             "cannot write $(status_rel "$OUT/logs/san-summary.txt")"
         return
     }
     if ! junit_totals "$OUT/tests/san.xml"; then
         set_status san ERROR 'no junit report or unreadable'
+        return
+    fi
+    sanrep=$(printf '%s\n' "$san_entries" \
+        | grep -c '^  [^[:space:]]' || true)
+    if ! record_metrics < <(printf 'tests\t%s\nfailures\t%s\nerrors\t%s\nskipped\t%s\nsanitizer_reports\t%s\n' \
+            "$JUNIT_TESTS" "$JUNIT_FAILURES" "$JUNIT_ERRORS" \
+            "$JUNIT_SKIPPED" "$sanrep"); then
+        set_status san ERROR 'cannot record metrics'
         return
     fi
     if [ "$JUNIT_TESTS" -eq 0 ]; then
@@ -56,29 +67,20 @@ step_san() {
         || grep -qE 'Sanitizer:|runtime error:' "$OUT/logs/san-test.log"; then
         set_status san FAIL 'test failure or sanitizer report'
     else
-        set_status san OK
+        set_status san OK "$JUNIT_TESTS tests, $JUNIT_SKIPPED skipped"
     fi
 }
 
-# san_summary - flags, environment, junit totals and the de-duplicated
-# sanitizer reports of the san test log; locations are made relative to
-# the tree or work dir and addresses normalised, so the summary has no
-# absolute paths or addresses
-san_summary() {
+# san_report_entries - the de-duplicated sanitizer reports of the san
+# test log, one "  kind" (+ optional "    loc") block each; locations
+# are made relative to the tree or work dir and addresses normalised,
+# so the entries have no absolute paths or addresses. Shared by
+# san_summary and the sanitizer_reports metric.
+san_report_entries() {
     local tsed rsed
     tsed=$(esc_re "$TREE")
     rsed=$(esc_re "$WORK")
-    {
-        echo "flags: $SAN_FLAGS"
-        printf 'environment: %s\n' "${SAN_ENV[*]}"
-        if [ -f "$OUT/tests/san.xml" ]; then
-            python3 "$ENGINE_DIR/tools/junit_summary.py" "$OUT/tests/san.xml" \
-                2>/dev/null | head -1
-        else
-            echo 'tests 0, failures 0, errors 0, skipped 0'
-        fi
-        echo 'sanitizer reports:'
-        awk -v tree="$TREE/" -v root="$WORK/" '
+    awk -v tree="$TREE/" -v root="$WORK/" '
             function choose_loc(  i) {
                 bestloc = ""
                 for (i = 1; i <= nlocs; i++) {
@@ -155,5 +157,25 @@ san_summary() {
             END { flush() }
         ' < <(strip_ansi < "$OUT/logs/san-test.log") 2>/dev/null \
             | sed -E "s|$tsed/||g; s|$rsed/||g"
+}
+
+# san_summary <report-entries> - flags, environment, junit totals and
+# the de-duplicated sanitizer reports of the san test log; locations
+# are made relative to the tree or work dir and addresses normalised,
+# so the summary has no absolute paths or addresses
+san_summary() {
+    {
+        echo "flags: $SAN_FLAGS"
+        printf 'environment: %s\n' "${SAN_ENV[*]}"
+        if [ -f "$OUT/tests/san.xml" ]; then
+            python3 "$ENGINE_DIR/tools/junit_summary.py" "$OUT/tests/san.xml" \
+                2>/dev/null | head -1
+        else
+            echo 'tests 0, failures 0, errors 0, skipped 0'
+        fi
+        echo 'sanitizer reports:'
+        if [ -n "$1" ]; then
+            printf '%s\n' "$1"
+        fi
     }
 }

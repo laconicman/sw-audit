@@ -40,8 +40,14 @@ step_build() {
             "cannot write $(status_rel "$OUT/logs/build-warnings.txt")"
         return
     }
-    if [ "$(head -1 "$OUT/logs/build-warnings.txt")" != 'no warnings' ]; then
-        set_status build FINDINGS 'compiler warnings in tree'
+    if ! record_metrics < <(printf 'warnings\t%s\nwarnings_outside\t%s\n' \
+            "$BUILD_WARN_IN" "$BUILD_WARN_OUT"); then
+        set_status build ERROR 'cannot record metrics'
+        return
+    fi
+    if [ "$BUILD_WARN_IN" -gt 0 ]; then
+        set_status build FINDINGS \
+            "compiler warnings in tree: $BUILD_WARN_IN"
     else
         set_status build OK
     fi
@@ -49,7 +55,9 @@ step_build() {
 
 # build_warnings <log>... - unique compiler warnings located inside the
 # tree (paths relative to the tree) followed by the count of warnings
-# outside it; 'no warnings' when the tree is clean
+# outside it; 'no warnings' when the tree is clean. Sets BUILD_WARN_IN
+# (unique in-tree warnings) and BUILD_WARN_OUT (warnings outside the
+# tree) for the caller's verdict, detail and metrics.
 build_warnings() {
     local line path inside='' outside=0 n
     while IFS= read -r line; do
@@ -69,4 +77,5 @@ build_warnings() {
     n=$(printf '%s' "$inside" | grep -c . || true)
     printf 'warnings outside tree: %s (unique in-tree warnings: %s)\n' \
         "$outside" "$n"
+    BUILD_WARN_IN=$n BUILD_WARN_OUT=$outside
 }

@@ -90,6 +90,13 @@ step_cppcheck() {
     n=${vline%% *}
     inc=${vline#* }
     [ "$inc" = '-' ] && inc=''
+    # metrics from the same collect() as the verdict line
+    if ! record_metrics < <(python3 "$ENGINE_DIR/tools/cppcheck_summary.py" \
+            --metrics "$OUT/sast/cppcheck.xml" "$TREE" \
+            "$OUT/sast/cppcheck-files.txt" "${scope[@]}" 2>/dev/null); then
+        set_status cppcheck ERROR 'cppcheck report unreadable'
+        return
+    fi
     if [ -n "$inc" ]; then
         set_status cppcheck ERROR "incomplete analysis: $inc"
         return

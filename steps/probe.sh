@@ -129,6 +129,7 @@ step_probe() {
     done
 
     local silent='' verdict sig found re_line base log kind
+    local det_fired=0 det_off=0 det_silent=0
     {
         for key in "${order[@]}"; do
             p2=${key%%|*}; d2=${key#*|}
@@ -149,28 +150,41 @@ step_probe() {
             sig=${sig#,}
             if [ "$verdict" = 1 ]; then
                 printf '%-11s %-10s fired %s\n' "$p2" "$d2" "$sig"
+                det_fired=$((det_fired + 1))
             elif [ "$d2" = lsan ] && [ "$SAN_LEAKS" = 0 ]; then
                 printf '%-11s %-10s off %s\n' "$p2" "$d2" "$sig"
+                det_off=$((det_off + 1))
             else
                 printf '%-11s %-10s SILENT %s\n' "$p2" "$d2" "$sig"
                 silent="$silent $p2/$d2"
+                det_silent=$((det_silent + 1))
             fi
         done
 
         if [ -n "$branch_ok" ]; then
             printf '%-11s %-10s fired %s\n' 'p_branch.c' 'gcovr' "$branch_sig"
+            det_fired=$((det_fired + 1))
         else
             printf '%-11s %-10s SILENT %s\n' 'p_branch.c' 'gcovr' "$branch_sig"
             silent="$silent p_branch.c/gcovr"
+            det_silent=$((det_silent + 1))
         fi
     } > "$summary" || {
         set_status probe ERROR "cannot write $(status_rel "$summary")"
         return
     }
 
+    local det=$(( ${#order[@]} + 1 ))
+    if ! record_metrics < <(printf 'detectors\t%s\nfired\t%s\noff\t%s\nsilent\t%s\n' \
+            "$det" "$det_fired" "$det_off" "$det_silent"); then
+        set_status probe ERROR 'cannot record metrics'
+        return
+    fi
     if [ -n "$silent" ]; then
         set_status probe ERROR "silent detectors:$silent"
     else
-        set_status probe OK
+        local detail="$det_fired detectors fired"
+        [ "$det_off" -gt 0 ] && detail+=", $det_off off"
+        set_status probe OK "$detail"
     fi
 }
