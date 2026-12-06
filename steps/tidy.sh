@@ -135,8 +135,13 @@ print(json.dumps({"Checks": sys.argv[1],
         [ -f "$lg" ] || continue
         w=$((w + $(tidy_diag_lines "$lg" | grep -c .)))
     done
+    # units counts the distinct translation units clang-tidy was
+    # given: the project list contains the audit list, so it is the
+    # count whenever the project pass ran (skip_project stays empty)
+    local units=${#audit_tus[@]}
+    [ -z "$skip_project" ] && units=${#proj_tus[@]}
     if ! record_metrics < <(printf 'diagnostics\t%s\nunits\t%s\n' \
-            "$w" "${#audit_tus[@]}"); then
+            "$w" "$units"); then
         set_status tidy ERROR 'cannot record metrics'
         return
     fi

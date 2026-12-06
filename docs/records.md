@@ -16,7 +16,7 @@ Written by `tools/record.py step`, called from `set_status` for every verdict a 
   | `probe` | `detectors`, `fired`, `off`, `silent` |
   | `build` | `warnings`, `warnings_outside` |
   | `cppcheck` | `findings`, `findings_outside`, `files` |
-  | `tidy` | `diagnostics`, `units` |
+  | `tidy` | `diagnostics`, `units` (translation units given to clang-tidy in this step) |
   | `test` | `tests`, `failures`, `errors`, `skipped` |
   | `cov` | `tests`, `failures`, `errors`, `skipped`, `functions_covered`, `functions_total`, `lines_covered`, `lines_total`, `branches_covered`, `branches_total` |
   | `san` | `tests`, `failures`, `errors`, `skipped`, `sanitizer_reports` |

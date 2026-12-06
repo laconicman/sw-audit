@@ -1,5 +1,6 @@
 """cppcheck, tidy and symbols step CLI tests."""
 
+import json
 import os
 import re
 import shutil
@@ -271,6 +272,46 @@ class StaticStepsTest(EngineTestCase):
             with open(os.path.join(out, "logs", "tidy-summary.txt"),
                       encoding="utf-8") as fh:
                 self.assertIn("modernize-use-nullptr", fh.read())
+
+    def test_tidy_units_counts_given_translation_units(self):
+        """units is the distinct TU count clang-tidy was given: the
+        project list (which contains the audit list) when the project
+        pass ran, the audit list otherwise."""
+        needed = ["cmake", "make", "gcc", "g++", "python3",
+                  "clang-tidy"]
+        if not tools_on_path(needed):
+            self.skipTest("build/tidy tools not all on PATH")
+        files = {
+            "CMakeLists.txt":
+                "cmake_minimum_required(VERSION 3.16)\n"
+                "project(t CXX)\n"
+                "add_executable(t src/main.cpp extra/helper.cpp)\n",
+            "src/main.cpp":
+                "int helper();\n"
+                "int main() { return helper(); }\n",
+            "extra/helper.cpp": "int helper() { return 0; }\n"}
+        for has_clang_tidy, expected in ((True, 2), (False, 1)):
+            with self.subTest(clang_tidy=has_clang_tidy):
+                with tempfile.TemporaryDirectory() as td:
+                    all_files = dict(files)
+                    if has_clang_tidy:
+                        all_files[".clang-tidy"] = \
+                            "Checks: 'modernize-use-nullptr'\n"
+                    tree = make_tree(td, "tree", all_files)
+                    vav = make_vav(td, "vav")
+                    out = os.path.join(td, "out")
+                    work = os.path.join(td, "work")
+                    args = io_args(tree, vav, out, work)
+                    r = self.run_engine("build", *args)
+                    self.assertIn(r.returncode, (0, 1), r.stderr)
+                    r = self.run_engine("tidy", *args)
+                    self.assertIn(r.returncode, (0, 1),
+                                  r.stderr + read_status(out))
+                    with open(os.path.join(out, "records",
+                                           "tidy.json"),
+                              encoding="utf-8") as fh:
+                        metrics = json.load(fh)["metrics"]
+                    self.assertEqual(metrics["units"], expected)
 
     def test_tidy_failure_with_plain_warning_is_error(self):
         """A clang-tidy that prints an ordinary located warning and
