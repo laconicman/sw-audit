@@ -261,7 +261,7 @@ cmd_prepare() { # --bundle DIR [--astra-version VER]: offline bundle, stage 1
     apt_state=$(mktemp -d) || exit 1
     trap 'rm -rf "$apt_state"' EXIT
     cat > "$apt_state/sources.list" <<EOF || exit 1
-# Astra Linux $astra_version frozen repositories (снято install-tools.sh prepare).
+# Astra Linux $astra_version frozen repositories (written by install-tools.sh prepare).
 deb [trusted=yes] $astra_repo/main-repository 1.8_x86-64 main contrib non-free
 deb [trusted=yes] $astra_repo/extended-repository 1.8_x86-64 main contrib non-free non-free-firmware
 EOF
@@ -293,7 +293,7 @@ EOF
     chmod 777 "$apt_state/lists/partial" \
         "$apt_state/cache/archives/partial" || exit 1
 
-    echo "== apt: репозитории Astra $astra_version"
+    echo "== apt: Astra $astra_version repositories"
     apt-get "${apt_opts[@]}" update -qq || exit 1
 
     # pip download needs a working venv; python3-venv may be absent -
@@ -370,7 +370,7 @@ EOF
         "$bundle/MANIFEST" "$bundle/MANIFEST.sha256"
     mkdir -p "$bundle/debs" "$bundle/wheels"
 
-    echo "== apt: скачивание .deb (замыкание зависимостей)"
+    echo "== apt: download .deb packages (dependency closure)"
     # An empty dpkg status makes apt fetch the FULL dependency closure:
     # with the real status, packages already present on this machine
     # would be skipped - and the target may not have them.
@@ -417,9 +417,9 @@ EOF
     # apt/python3-venv under sudo may leave root-owned files in the repo.
     $SUDO chown -R "$(id -u):$(id -g)" "$bundle" 2>/dev/null || true
 
-    echo "== готово: $bundle"
+    echo "== done: $bundle"
     du -sh "$bundle" 2>/dev/null || true
-    echo "Дальше: перенести каталог на целевую машину и выполнить"
+    echo "next: copy the directory to the target machine and run"
     echo "  setup/install-tools.sh system --bundle $bundle"
     echo "  setup/install-tools.sh user --work <work> --bundle $bundle"
 }
