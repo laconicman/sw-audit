@@ -38,4 +38,4 @@
 33. Criteria are evaluated on the coverage totals over the `analyse` directories only: there are no per-module or per-file criteria.
 34. There is no exclusion register for uncovered points: a criterion below 100 is the only way to tolerate them today.
 35. Criteria are evaluated even when the tests failed in the coverage build - a `cov` FAIL still carries metrics, and the `cov` verdict itself reports the test failures.
-36. `ingest` runs have no `criteria` step: foreign pipelines publish no coverage totals yet.
+36. `ingest` runs have no `criteria` step: `ingest` has no coverage format yet.

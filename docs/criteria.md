@@ -39,7 +39,7 @@ A criterion is met exactly when `covered*100 >= target*total`, computed on `Deci
 criteria summary
 coverage lines: 162/251 (64.54 %), criterion >= 60 %: met
 coverage branches: 89/144 (61.80 %), criterion >= 70 %: not met
-coverage functions: 30/40 (75.00 %): measurement, no criterion
+coverage functions: 25/39 (64.10 %): measurement, no criterion
 criteria set: 2, met: 1, not met: 1
 ```
 
@@ -60,4 +60,4 @@ The step records the metrics `criteria_set`, `criteria_met` and `criteria_unmet`
 
 ## What it does not prove
 
-A criterion judges totals, not locations: a project can meet `lines = 90` while whole modules stay uncovered, and a criterion below 100 is today the only way to tolerate uncovered points - there is no exclusion register. The numbers themselves prove nothing about whether the chosen thresholds are adequate for the project; that judgement is the verifier's - the plan requires the criteria to be justified and documented, and the engine records and applies them without checking the justification. Criteria are evaluated even when the coverage-build tests failed. `ingest` runs have no `criteria` step: foreign pipelines publish no coverage totals yet. The remaining caveats are in `docs/limitations.md`.
+A criterion judges totals, not locations: a project can meet `lines = 90` while whole modules stay uncovered, and a criterion below 100 is today the only way to tolerate uncovered points - there is no exclusion register. The numbers themselves prove nothing about whether the chosen thresholds are adequate for the project; that judgement is the verifier's - the plan requires the criteria to be justified and documented, and the engine records and applies them without checking the justification. Criteria are evaluated even when the coverage-build tests failed. `ingest` runs have no `criteria` step: `ingest` has no coverage format yet. The remaining caveats are in `docs/limitations.md`.
