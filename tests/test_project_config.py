@@ -53,7 +53,8 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(
             r.stdout,
             "PROJECT_NAME=minimal\nANALYSE=(src)\nCMAKE_ARGS=()\n"
-            "INGEST_CHECKS=()\nINGEST_FORMATS=()\nINGEST_REPORTS=()\n")
+            "INGEST_CHECKS=()\nINGEST_FORMATS=()\nINGEST_REPORTS=()\n"
+            "INGEST_TOOLS=()\n")
         self.assertEqual(r.stderr, "")
         r = self.run_cfg(path, "--show")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -201,6 +202,7 @@ class ConfigTest(unittest.TestCase):
         self.assertIn(
             "INGEST_REPORTS=(reports/a/report.txt reports/unit.xml)\n",
             r.stdout)
+        self.assertIn("INGEST_TOOLS=('' '')\n", r.stdout)
         r = self.run_cfg(path, "--show")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(
@@ -208,6 +210,36 @@ class ConfigTest(unittest.TestCase):
             'name = x\nanalyse = ["src"]\ncmake_args = []\n'
             'ingest = {check = "static-a", format = "diagnostics-text", '
             'report = "reports/a/report.txt"}\n'
+            'ingest = {check = "unit", format = "junit", '
+            'report = "reports/unit.xml"}\n')
+
+    def test_ingest_tools_emit_and_show(self):
+        """An entry's optional tools path lands in INGEST_TOOLS
+        aligned with the other arrays ('' when unset) and in --show
+        only when set."""
+        path = self.write_toml(
+            'name = "x"\nanalyse = ["src"]\n'
+            '[[ingest]]\n'
+            'check = "static-a"\n'
+            'format = "diagnostics-text"\n'
+            'report = "reports/a/report.txt"\n'
+            'tools = "reports/a/tools.tsv"\n'
+            '[[ingest]]\n'
+            'check = "unit"\n'
+            'format = "junit"\n'
+            'report = "reports/unit.xml"\n')
+        r = self.run_cfg(path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(
+            "INGEST_TOOLS=(reports/a/tools.tsv '')\n", r.stdout)
+        r = self.run_cfg(path, "--show")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(
+            r.stdout,
+            'name = x\nanalyse = ["src"]\ncmake_args = []\n'
+            'ingest = {check = "static-a", format = "diagnostics-text", '
+            'report = "reports/a/report.txt", '
+            'tools = "reports/a/tools.tsv"}\n'
             'ingest = {check = "unit", format = "junit", '
             'report = "reports/unit.xml"}\n')
 
@@ -280,6 +312,19 @@ class ConfigTest(unittest.TestCase):
             'report = "a\\nb"\n',
             '[[ingest]]\ncheck = "a"\nformat = "junit"\n'
             'report = 42\n',
+            # tools: same path rules as report, plus key-set rules
+            '[[ingest]]\ncheck = "a"\nformat = "junit"\n'
+            'report = "r"\ntools = "/abs"\n',
+            '[[ingest]]\ncheck = "a"\nformat = "junit"\n'
+            'report = "r"\ntools = "a/../b"\n',
+            '[[ingest]]\ncheck = "a"\nformat = "junit"\n'
+            'report = "r"\ntools = ""\n',
+            '[[ingest]]\ncheck = "a"\nformat = "junit"\n'
+            'report = "r"\ntools = "a\\nb"\n',
+            '[[ingest]]\ncheck = "a"\nformat = "junit"\n'
+            'report = "r"\ntools = 42\n',
+            '[[ingest]]\ncheck = "a"\nformat = "junit"\n'
+            'report = "r"\ntools = "t.tsv"\nextra = 1\n',
         ]
         for text in bad:
             with self.subTest(text=text):

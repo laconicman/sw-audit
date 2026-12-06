@@ -82,9 +82,10 @@ def _check_ingest(path, value):
         if not isinstance(entry, dict):
             _err(path, f"ingest: entry {i} is not a table")
         keys = set(entry)
-        if keys != {"check", "format", "report"}:
-            _err(path, f"ingest: entry {i} must have exactly the keys "
-                       "check, format, report")
+        if not {"check", "format", "report"} <= keys \
+                or not keys <= {"check", "format", "report", "tools"}:
+            _err(path, f"ingest: entry {i} must have the keys check, "
+                       "format, report and optional tools")
         check = entry["check"]
         if not isinstance(check, str) \
                 or not _CHECK_NAME_RE.fullmatch(check):
@@ -103,7 +104,14 @@ def _check_ingest(path, value):
         if any(ord(c) < 32 or ord(c) == 127 for c in report):
             _err(path, f"ingest: report {report!r} contains a "
                        "control character")
-        out.append({"check": check, "format": fmt, "report": report})
+        tools = entry.get("tools")
+        if tools is not None:
+            tools = _rel_path(path, f"ingest entry {i} tools", tools)
+            if any(ord(c) < 32 or ord(c) == 127 for c in tools):
+                _err(path, f"ingest: tools {tools!r} contains a "
+                           "control character")
+        out.append({"check": check, "format": fmt, "report": report,
+                    "tools": tools})
     return out
 
 
@@ -172,6 +180,7 @@ def emit(cfg):
         f"INGEST_CHECKS={_array([e['check'] for e in cfg['ingest']])}\n"
         f"INGEST_FORMATS={_array([e['format'] for e in cfg['ingest']])}\n"
         f"INGEST_REPORTS={_array([e['report'] for e in cfg['ingest']])}\n"
+        f"INGEST_TOOLS={_array([e['tools'] or '' for e in cfg['ingest']])}\n"
     )
 
 
@@ -188,9 +197,12 @@ def show(cfg):
         f"cmake_args = {_toml_list(cfg['cmake_args'])}\n"
     )
     for e in cfg["ingest"]:
-        out += ("ingest = {check = %s, format = %s, report = %s}\n"
+        line = ("ingest = {check = %s, format = %s, report = %s"
                 % (json.dumps(e["check"]), json.dumps(e["format"]),
                    json.dumps(e["report"])))
+        if e["tools"] is not None:
+            line += ", tools = %s" % json.dumps(e["tools"])
+        out += line + "}\n"
     return out
 
 
