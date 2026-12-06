@@ -459,7 +459,7 @@ def parse_llvm_cov_text(path):
     source file may be called Filename.cpp or TOTAL: the header is
     the first line whose first column is exactly "Filename" and
     which a divider line follows; the aggregate row is the first
-    non-empty line after the table's last divider, and its first
+    non-empty line after the table's closing divider, and its first
     cell must be "TOTAL". Source rows between the dividers are not
     inspected."""
     try:
@@ -505,24 +505,26 @@ def parse_llvm_cov_text(path):
     if "Lines" not in groups:
         raise ValueError(f"{path}: no Lines column group")
     ncols = len(cols)
-    # a table needs at least two dividers: after the header and
-    # before the TOTAL row; the aggregate row is the first non-empty
-    # line after the last one
+    # llvm-cov prints one divider after the header and one before
+    # the TOTAL row: the second divider closes the table, and the
+    # aggregate row is the first non-empty line after it. Anything
+    # further down - a footer with its own dashes or its own TOTAL -
+    # is not part of the table
     dividers = [i for i in range(hi + 1, len(lines))
                 if _is_divider(lines[i])]
     if len(dividers) < 2:
         raise ValueError(f"{path}: no divider before the TOTAL row")
     row = None
-    for j in range(dividers[-1] + 1, len(lines)):
+    for j in range(dividers[1] + 1, len(lines)):
         if lines[j].strip():
             row = lines[j]
             break
     if row is None:
-        raise ValueError(f"{path}: no row after the last divider")
+        raise ValueError(f"{path}: no row after the closing divider")
     cells = re.split(r" {2,}", row.strip())
     if not cells or cells[0] != "TOTAL":
         raise ValueError(f"{path}: expected a TOTAL row after the "
-                         "last divider")
+                         "closing divider")
     if len(cells) != ncols:
         raise ValueError(f"{path}: TOTAL row has {len(cells)} columns, "
                          f"header has {ncols}")

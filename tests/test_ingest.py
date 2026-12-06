@@ -631,7 +631,7 @@ TOTAL                           100                10    90.00%          22     
         no_second_divider = "\n".join(
             ln for i, ln in enumerate(llvm_lines)
             if i != div_idx[-1]) + "\n"
-        # the table ends at its last divider: no row follows it
+        # the table ends at its closing divider: no row follows it
         no_row_after = "\n".join(llvm_lines[:div_idx[-1] + 1]) + "\n"
         no_lines = (
             "Filename                      Regions    Missed "
@@ -657,7 +657,7 @@ TOTAL                           100                10    90.00%          22     
             "missing TOTAL": no_total,
             "TOTAL column mismatch": bad_cols,
             "no second divider": no_second_divider,
-            "no row after last divider": no_row_after,
+            "no row after closing divider": no_row_after,
             "no Lines group": no_lines,
             "missed over total": missed_over,
             "empty": "",
@@ -698,6 +698,23 @@ TOTAL                           100                10    90.00%          22     
             self.assertEqual(r.stdout.splitlines()[0],
                              "OK\tlines 56/59, branches 10/12, "
                              "functions 20/22")
+
+    def test_llvm_cov_text_footer_after_total_ignored(self):
+        """A footer with its own dashed line, even one followed by a
+        TOTAL-like row, is not part of the table."""
+        with tempfile.TemporaryDirectory() as td:
+            for footer in (
+                    "-----\nCoverage report complete\n",
+                    "-----\nTOTAL    20    2    90.00%\n"):
+                with self.subTest(footer=footer):
+                    r, _ = self.run_cov("llvm-cov-text",
+                                        self.LLVM + footer, td,
+                                        "cov.txt")
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    self.assertEqual(
+                        r.stdout.splitlines()[0],
+                        "OK\tlines 56/59, branches 10/12, "
+                        "functions 20/22")
 
     def test_llvm_cov_text_optional_groups(self):
         """--show-instantiation-summary and --show-mcdc-summary add
