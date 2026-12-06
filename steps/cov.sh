@@ -11,6 +11,9 @@
 # <out>/coverage/tests.xml
 
 step_cov() {
+    # the previous verdict and record retire first: an interrupted
+    # rerun must not leave them for criteria to evaluate
+    clear_status cov
     fresh_evidence cov || return
     # scope reads this step's coverage report and criteria its
     # record: their verdicts are stale the moment the evidence is

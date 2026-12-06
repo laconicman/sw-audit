@@ -1,14 +1,17 @@
 """build, test, cov and san step CLI tests."""
 
+import json
 import os
 import platform
 import shutil
+import subprocess
 import tempfile
+import time
 import unittest
 
 from helpers import (
-    EngineTestCase, FIXTURE_TREE, FIXTURE_VAV, bash_major, io_args,
-    make_tree, make_vav, read_status, san_compilers_on_path,
+    ENGINE, EngineTestCase, FIXTURE_TREE, FIXTURE_VAV, bash_major,
+    io_args, make_tree, make_vav, read_status, san_compilers_on_path,
     tools_on_path, write_file, write_shim)
 
 
@@ -325,6 +328,64 @@ class DynamicStepsTest(EngineTestCase):
                 warnings = fh.read()
             self.assertIn("unused variable", warnings)
             self.assertNotIn("\x1b", warnings)
+
+    def test_interrupted_cov_rerun_leaves_no_stale_record(self):
+        """cov retires its status and record when it starts: a rerun
+        killed while the build runs must not leave the previous OK
+        record for criteria to evaluate - the cov status line and
+        records/cov.json are gone, and a following criteria run
+        ERRORs 'cannot evaluate'."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "gcovr",
+                  "gcov", "python3"]
+        if not tools_on_path(needed):
+            self.skipTest("cov tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            vav = make_vav(td, "vav")
+            write_file(os.path.join(vav, "policy.toml"),
+                       '[criteria.coverage]\nlines = 50\n')
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(FIXTURE_TREE, vav, out, work)
+            r = self.run_engine("cov", *args)
+            self.assertEqual(r.returncode, 0,
+                             r.stderr + read_status(out))
+            cov_json = os.path.join(out, "records", "cov.json")
+            with open(cov_json, encoding="utf-8") as fh:
+                self.assertEqual(json.load(fh)["verdict"], "OK")
+            # rerun cov with a cmake that marks its start and then
+            # hangs; killing the engine mid-build reproduces the
+            # state an interrupted rerun leaves behind
+            shim = os.path.join(td, "shim")
+            os.makedirs(shim)
+            mark = os.path.join(td, "cmake-ran")
+            write_shim(shim, "cmake", "#!/bin/sh\n"
+                       'echo ran >> "$SW_AUDIT_CMAKE_MARK"\n'
+                       "sleep 30\n")
+            env = dict(os.environ)
+            env["PATH"] = shim + os.pathsep + env["PATH"]
+            env["SW_AUDIT_CMAKE_MARK"] = mark
+            proc = subprocess.Popen([ENGINE, "cov", *args], env=env,
+                                    stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL)
+            deadline = time.time() + 120
+            while proc.poll() is None and not os.path.exists(mark):
+                if time.time() > deadline:
+                    break
+                time.sleep(0.2)
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(timeout=30)
+            self.assertTrue(os.path.exists(mark),
+                            "cov never reached the cmake shim")
+            self.assertFalse(os.path.exists(cov_json))
+            self.assertFalse(any(
+                ln.split(None, 1)[0] == "cov"
+                for ln in read_status(out).splitlines()))
+            r = self.run_engine("criteria", *args)
+            self.assertEqual(r.returncode, 2,
+                             r.stderr + read_status(out))
+            self.assertIn("cannot evaluate: coverage lines",
+                          read_status(out))
 
     def test_cov_summary_tool_failure_errors(self):
         """A gcovr that writes corrupt JSON makes cov ERROR 'summary
