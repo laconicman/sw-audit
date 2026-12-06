@@ -25,6 +25,12 @@ def run_ingest_tool(*args):
                           capture_output=True, text=True, timeout=30)
 
 
+def write_bytes(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as fh:
+        fh.write(data)
+
+
 def slurp(path, binary=False):
     with open(path, "rb" if binary else "r",
               encoding=None if binary else "utf-8") as fh:
@@ -411,6 +417,90 @@ class IngestToolTest(unittest.TestCase):
             self.assertEqual(sums[0], sums[1])
 
 
+class ToolsTsvToolTest(unittest.TestCase):
+    """tools/ingest.py tools-tsv: the declared tool identity file -
+    one name<TAB>path<TAB>version line per tool."""
+
+    def run_tsv(self, path):
+        return run_ingest_tool("tools-tsv", path)
+
+    def write_tsv(self, td, data, name="tools.tsv"):
+        path = os.path.join(td, name)
+        if isinstance(data, str):
+            data = data.encode("utf-8")
+        write_bytes(path, data)
+        return path
+
+    def test_valid_lines_printed_back(self):
+        with tempfile.TemporaryDirectory() as td:
+            lines = ("gcc\t/usr/bin/gcc\tgcc (Ubuntu 15.2.0) 15.2.0\n"
+                     "cppcheck\t-\tCppcheck 2.19.0\n"
+                     "image-tool\tdocker.io/library/img:1\tv2")
+            for content in (lines + "\n", lines):
+                with self.subTest(final_newline=content.endswith("\n")):
+                    path = self.write_tsv(td, content)
+                    r = self.run_tsv(path)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    self.assertEqual(r.stdout, lines + "\n")
+
+    def test_rejections(self):
+        cases = {
+            "missing": None,
+            "empty": b"",
+            "only-newline": b"\n",
+            "bad-utf8": b"gcc\t/usr/bin/gcc\tgcc \xff\n",
+            "crlf": b"gcc\t/usr/bin/gcc\tv\r\n",
+            "cr": b"gcc\t/usr/bin/gcc\tv\r",
+            "empty-line": b"gcc\t/usr/bin/gcc\tv\n\n",
+            "middle-empty": b"a\t-\t1\n\nb\t-\t2\n",
+            "two-fields": b"gcc\t/usr/bin/gcc\n",
+            "four-fields": b"gcc\t/usr/bin/gcc\tv\textra\n",
+            "empty-name": b"\t/usr/bin/gcc\tv\n",
+            "empty-path": b"gcc\t\tv\n",
+            "empty-version": b"gcc\t/usr/bin/gcc\t\n",
+            "bad-name": b"-gcc\t/usr/bin/gcc\tv\n",
+            "underscore-name": b"_gcc\t/usr/bin/gcc\tv\n",
+            "space-name": b"g cc\t/usr/bin/gcc\tv\n",
+            "control-char": b"gcc\t/usr/bin/gcc\tv\x01\n",
+            "duplicate": b"gcc\t-a\t1\ngcc\t-b\t2\n",
+            "comment": b"# gcc\t/usr/bin/gcc\tv\n",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            for name, data in cases.items():
+                with self.subTest(case=name):
+                    path = (os.path.join(td, "absent.tsv")
+                            if data is None
+                            else self.write_tsv(td, data,
+                                                name + ".tsv"))
+                    r = self.run_tsv(path)
+                    self.assertEqual(r.returncode, 1,
+                                     (name, r.returncode, r.stdout))
+                    self.assertTrue(r.stderr.strip(), name)
+                    self.assertEqual(r.stdout, "")
+
+    def test_oversize_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            line = b"t\t-\t1\n"
+            path = self.write_tsv(
+                td, line * (64 * 1024 // len(line) + 1), "big.tsv")
+            self.assertGreater(os.path.getsize(path), 64 * 1024)
+            r = self.run_tsv(path)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("64 KiB", r.stderr)
+
+    def test_usage_errors(self):
+        self.assertEqual(run_ingest_tool("tools-tsv").returncode, 2)
+        with tempfile.TemporaryDirectory() as td:
+            path = self.write_tsv(td, "a\t-\t1\n")
+            self.assertEqual(
+                run_ingest_tool("tools-tsv", path, "extra")
+                .returncode, 2)
+        # tools-tsv is not a report format
+        r = run_ingest_tool("tools-tsv", "/dev/null",
+                            "--summary", "/tmp/x")
+        self.assertEqual(r.returncode, 2)
+
+
 class IngestRecordToolTest(unittest.TestCase):
     """tools/record.py: --metric and the run's from_sha256 input."""
 
@@ -712,6 +802,182 @@ class IngestEngineTest(EngineTestCase):
         os.makedirs(ref)
         rr = self.run_engine("record", "--out", out, "--ref", ref)
         self.assertEqual(rr.returncode, 2, rr.stderr)
+
+    def write_from(self, name, files):
+        """A --from dir holding the given {relpath: text|bytes}."""
+        frm = os.path.join(self.dir, name)
+        for rel, data in files.items():
+            path = os.path.join(frm, rel)
+            if isinstance(data, str):
+                data = data.encode("utf-8")
+            write_bytes(path, data)
+        return frm
+
+    def good_report(self):
+        return "src/a.c:1:1: warning: x [w]\n"
+
+    def good_tools(self):
+        return ("gcc\t/usr/bin/gcc\tgcc (Ubuntu 15.2.0) 15.2.0\n"
+                "cppcheck\t-\tCppcheck 2.19.0\n")
+
+    def vav_with_tools(self, name, entries):
+        """write_vav entries as (check, format, report[, tools])."""
+        vav = os.path.join(self.dir, name)
+        os.makedirs(vav)
+        lines = ['name = "ingest-%s"' % name, 'analyse = ["src"]', ""]
+        for e in entries:
+            check, fmt, rep = e[:3]
+            lines += ["[[ingest]]", f'check = "{check}"',
+                      f'format = "{fmt}"', f'report = "{rep}"']
+            if len(e) > 3:
+                lines.append(f'tools = "{e[3]}"')
+            lines.append("")
+        write_file(os.path.join(vav, "project.toml"), "\n".join(lines))
+        return vav
+
+    def test_tools_identity_recorded(self):
+        """A declared tools file is copied under ingest/<check>/tools/,
+        hashed as evidence, parsed into the record's tools entries;
+        run.json's top-level tools stays the versions table ([])."""
+        tools_text = self.good_tools()
+        frm = self.write_from("from-tools", {
+            "reports/a/report.txt": self.good_report(),
+            "reports/a/tools.tsv": tools_text})
+        vav = self.vav_with_tools("vav-t", [
+            ("with-tools", "diagnostics-text",
+             "reports/a/report.txt", "reports/a/tools.tsv")])
+        out = os.path.join(self.dir, "out-t")
+        r = self.run_ingest(out, frm=frm, vav=vav)
+        self.assertEqual(r.returncode, 1, r.stderr + read_status_text(out))
+        rec = self.read_record(out, "with-tools")
+        self.assertEqual(rec["verdict"], "FINDINGS")
+        self.assertEqual(
+            rec["tools"],
+            [{"name": "gcc", "path": "/usr/bin/gcc",
+              "version": "gcc (Ubuntu 15.2.0) 15.2.0"},
+             {"name": "cppcheck", "path": "-",
+              "version": "Cppcheck 2.19.0"}])
+        # the copy is evidence, byte-identical to the foreign file
+        rel = "ingest/with-tools/tools/tools.tsv"
+        ev = {e["path"]: e for e in rec["evidence"]}
+        self.assertIn(rel, ev)
+        copied = slurp(os.path.join(out, rel), binary=True)
+        self.assertEqual(copied.decode(), tools_text)
+        self.assertEqual(ev[rel]["sha256"],
+                         hashlib.sha256(copied).hexdigest())
+        self.assertEqual(ev[rel]["bytes"], len(copied))
+        # the report and its summary are still evidence too
+        self.assertIn("ingest/with-tools/report/report.txt", ev)
+        self.assertIn("ingest/with-tools/summary.txt", ev)
+        run = load_json(os.path.join(out, "run.json"))
+        self.assertEqual(run["tools"], [])
+        self.assertEqual(run["steps"][0]["tools"], rec["tools"])
+        try:
+            import jsonschema
+        except ImportError:
+            jsonschema = None
+        if jsonschema is not None:
+            with open(os.path.join(ROOT, "schema",
+                                   "records.schema.json"),
+                      encoding="utf-8") as fh:
+                validator = jsonschema.Draft202012Validator(
+                    json.load(fh))
+            self.assertEqual(list(validator.iter_errors(rec)), [])
+            self.assertEqual(list(validator.iter_errors(run)), [])
+
+    def test_tools_identity_failures(self):
+        """Each broken declaration is a broken check: the four ERROR
+        details, and the report is never judged."""
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("root can read mode-000 files")
+        good = "reports/good.tsv"
+        locked = self.write_from("from-fail", {
+            "reports/unit.xml":
+                "<testsuite><testcase name='a'/></testsuite>\n",
+            "reports/good.tsv": self.good_tools(),
+            "reports/bad.tsv": "not\ttsv\n",
+            "reports/locked.tsv": self.good_tools(),
+            "reports/evil.tsv": self.good_tools()})
+        # the locked file exists but cannot be read
+        os.chmod(os.path.join(locked, "reports", "locked.tsv"), 0)
+        outside = os.path.join(self.dir, "outside.tsv")
+        write_file(outside, self.good_tools())
+        os.remove(os.path.join(locked, "reports", "evil.tsv"))
+        os.symlink(outside,
+                   os.path.join(locked, "reports", "evil.tsv"))
+        vav = self.vav_with_tools("vav-fail", [
+            ("t-missing", "junit", "reports/unit.xml",
+             "reports/absent.tsv"),
+            ("t-escape", "junit", "reports/unit.xml",
+             "reports/evil.tsv"),
+            ("t-nocopy", "junit", "reports/unit.xml",
+             "reports/locked.tsv"),
+            ("t-bad", "junit", "reports/unit.xml",
+             "reports/bad.tsv"),
+            ("t-ok", "junit", "reports/unit.xml", good)])
+        out = os.path.join(self.dir, "out-fail")
+        r = self.run_ingest(out, frm=locked, vav=vav)
+        self.assertEqual(r.returncode, 2, r.stderr + read_status_text(out))
+        status = read_status_text(out)
+        for check in ("t-missing", "t-escape", "t-nocopy", "t-bad"):
+            self.assertIn(check + " " * (10 - len(check)) + " ERROR",
+                          status)
+        self.assertIn("t-ok       OK", status)
+        details = {
+            "t-missing": "tool identity missing: reports/absent.tsv",
+            "t-escape": "tool identity leaves --from: reports/evil.tsv",
+            "t-nocopy": "cannot copy tool identity: reports/locked.tsv",
+            "t-bad": "cannot read tool identity: reports/bad.tsv",
+        }
+        for check, detail in details.items():
+            with self.subTest(check=check):
+                rec = self.read_record(out, check)
+                self.assertEqual(rec["verdict"], "ERROR")
+                self.assertEqual(rec["detail"], detail)
+                self.assertNotIn("ingest/%s/tools/" % check,
+                                 [e["path"] for e in rec["evidence"]])
+        rec = self.read_record(out, "t-ok")
+        self.assertEqual(rec["verdict"], "OK")
+        self.assertEqual(len(rec["tools"]), 3)
+
+    def test_tools_do_not_leak_into_next_check(self):
+        """A check that ERRORs after its tools were parsed still
+        consumes them into its own record; the following check
+        without a declaration gets no tools key at all."""
+        frm = self.write_from("from-leak", {
+            "reports/bad.xml": "<testsuite>",
+            "reports/good.xml":
+                "<testsuite><testcase name='a'/></testsuite>\n",
+            "reports/good.tsv": self.good_tools()})
+        vav = self.vav_with_tools("vav-leak", [
+            ("leak-a", "junit", "reports/bad.xml",
+             "reports/good.tsv"),
+            ("leak-b", "junit", "reports/good.xml")])
+        out = os.path.join(self.dir, "out-leak")
+        r = self.run_ingest(out, frm=frm, vav=vav)
+        self.assertEqual(r.returncode, 2, r.stderr + read_status_text(out))
+        rec_a = self.read_record(out, "leak-a")
+        self.assertEqual(rec_a["verdict"], "ERROR")
+        self.assertIn("cannot read report", rec_a["detail"])
+        # the identity was read before the report failed: it is on
+        # this check's record, not the next one's
+        self.assertEqual(len(rec_a["tools"]), 3)
+        rec_b = self.read_record(out, "leak-b")
+        self.assertEqual(rec_b["verdict"], "OK")
+        self.assertNotIn("tools", rec_b)
+
+    def test_no_tools_key_without_declaration(self):
+        """The standard fixture declares no tools: its records are
+        exactly what they were - no tools key anywhere."""
+        out = os.path.join(self.dir, "out-plain")
+        r = self.run_ingest(out)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        for check in ("static-a", "static-b", "unit"):
+            rec = self.read_record(out, check)
+            self.assertNotIn("tools", rec, check)
+            self.assertFalse(
+                os.path.exists(os.path.join(out, "ingest", check,
+                                            "tools")))
 
     def test_flag_rules(self):
         out = os.path.join(self.dir, "out-fg")

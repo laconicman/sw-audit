@@ -2,10 +2,18 @@
 """Judge one foreign CI report for sw-audit ingest.
 
 Usage: ingest.py <format> <report> --summary <out>
+       ingest.py tools-tsv <file>
 
 Formats: "diagnostics-text" (the "file:line[:col]: severity: message
 [id]" text cppcheck --template=gcc, GCC and clang-tidy print) and
 "junit" (a JUnit XML test report, parsed by junit_summary.py).
+"tools-tsv" is not a report format: it validates a declared tool
+identity file - one "name<TAB>path<TAB>version" line per tool, the
+shape of the tool lines in logs/versions.txt - and prints the
+validated lines back.
+
+ГОСТ Р МЭК 60880-2010, 14.3.3 «Управление конфигурацией инструментальной программы», п. 14.3.3.1
+(paraphrase: every tool is under configuration management so that it can be fully identified - name, version, variant and configuration)
 
 Prints on stdout a verdict line "<VERDICT>\t<detail>" followed by
 "<metric>\t<integer>" lines, and writes a deterministic summary to
@@ -285,7 +293,81 @@ def _write_summary(path, text):
         fh.write(text)
 
 
+# tools-tsv: one "name<TAB>path<TAB>version" line per tool - the shape
+# of the tool lines in logs/versions.txt. name is the tool's
+# identifier, path where it ran from (a binary path or an image
+# reference, "-" when the producer does not know it), version its
+# version string; every field non-empty, no control characters, name
+# unique within the file.
+TOOLS_TSV_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9+._-]*")
+TOOLS_TSV_MAX_BYTES = 64 * 1024
+
+
+def _has_cntrl(text):
+    """Unicode category Cc: below 0x20 and 0x7f-0x9f."""
+    return any(ord(c) < 32 or 0x7f <= ord(c) <= 0x9f for c in text)
+
+
+def parse_tools_tsv(path):
+    """-> the validated lines of a tools-tsv file; raises ValueError
+    with a one-line reason on any violation."""
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read(TOOLS_TSV_MAX_BYTES + 1)
+    except OSError as exc:
+        raise ValueError(f"cannot read {path}: {exc}")
+    if len(raw) > TOOLS_TSV_MAX_BYTES:
+        raise ValueError(f"{path}: larger than 64 KiB")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError(f"{path}: not UTF-8")
+    if "\r" in text:
+        raise ValueError(f"{path}: contains CR")
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()  # the final newline is optional
+    if not lines:
+        raise ValueError(f"{path}: empty")
+    seen = set()
+    for line in lines:
+        if line == "":
+            raise ValueError(f"{path}: empty line")
+        fields = line.split("\t")
+        if len(fields) != 3:
+            raise ValueError(
+                f"{path}: line is not name<TAB>path<TAB>version")
+        name, tpath, version = fields
+        if not name or not tpath or not version:
+            raise ValueError(f"{path}: empty field")
+        if _has_cntrl(name) or _has_cntrl(tpath) \
+                or _has_cntrl(version):
+            raise ValueError(f"{path}: control character")
+        if not TOOLS_TSV_NAME_RE.fullmatch(name):
+            raise ValueError(f"{path}: bad tool name {name!r}")
+        if name in seen:
+            raise ValueError(f"{path}: duplicate tool {name!r}")
+        seen.add(name)
+    return lines
+
+
+def cmd_tools_tsv(argv):
+    if len(argv) != 1:
+        print("usage: ingest.py tools-tsv <file>", file=sys.stderr)
+        return 2
+    try:
+        lines = parse_tools_tsv(argv[0])
+    except ValueError as exc:
+        print(f"ingest.py: {exc}", file=sys.stderr)
+        return 1
+    for line in lines:
+        print(line)
+    return 0
+
+
 def main(argv):
+    if argv[:1] == ["tools-tsv"]:
+        return cmd_tools_tsv(argv[1:])
     ap = argparse.ArgumentParser(
         prog="ingest.py",
         description="judge one foreign CI report for sw-audit ingest")

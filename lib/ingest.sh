@@ -11,11 +11,13 @@
 # self-contained, then the copy - never the foreign original - is
 # parsed. logs/ingest-config.txt records what was asked for.
 
-ingest_one() { # <check> <format> <report> - judge one foreign report
-    local check=$1 format=$2 report=$3
+ingest_one() { # <check> <format> <report> [<tools>]
+    local check=$1 format=$2 report=$3 tools=${4:-}
     local src real dst copied out vline verdict detail
+    local tsrc treal tdst tout tl
     local -a lines=()
     RECORD_METRICS=()
+    RECORD_TOOLS=()
     src=$FROM/$report
     if [ ! -f "$src" ]; then
         set_status "$check" ERROR "report missing: $report"
@@ -39,6 +41,43 @@ ingest_one() { # <check> <format> <report> - judge one foreign report
         || ! cp -- "$real" "$copied" 2>/dev/null; then
         set_status "$check" ERROR "cannot copy report: $report"
         return
+    fi
+    # a declared tool identity is the producer's own statement of
+    # which tools made the report: copied like the report and parsed
+    # by tools/ingest.py tools-tsv, its name/path/version lines feed
+    # the record's tools through RECORD_TOOLS. A declaration that
+    # cannot be read is a broken check, not a finding - the report is
+    # not judged.
+    if [ -n "$tools" ]; then
+        tsrc=$FROM/$tools
+        if [ ! -f "$tsrc" ]; then
+            set_status "$check" ERROR "tool identity missing: $tools"
+            return
+        fi
+        # same containment rule as the report: the physical path must
+        # stay inside the physical --from
+        treal=$(realpath -m -- "$tsrc" 2>/dev/null) || treal=
+        if [ -z "$treal" ] || ! path_inside "$treal" "$FROM"; then
+            set_status "$check" ERROR \
+                "tool identity leaves --from: $tools"
+            return
+        fi
+        tdst=$dst/tools/${tools##*/}
+        if ! mkdir -p "$dst/tools" 2>/dev/null \
+            || ! cp -- "$treal" "$tdst" 2>/dev/null; then
+            set_status "$check" ERROR \
+                "cannot copy tool identity: $tools"
+            return
+        fi
+        if ! tout=$(python3 "$ENGINE_DIR/tools/ingest.py" tools-tsv \
+                "$tdst"); then
+            set_status "$check" ERROR \
+                "cannot read tool identity: $tools"
+            return
+        fi
+        while IFS= read -r tl; do
+            [ -n "$tl" ] && RECORD_TOOLS+=("$tl")
+        done <<< "$tout"
     fi
     if ! out=$(python3 "$ENGINE_DIR/tools/ingest.py" "$format" \
             "$copied" --summary "$dst/summary.txt"); then
@@ -79,7 +118,7 @@ step_ingest() {
         || die "cannot write logs/ingest-config.txt"
     for i in "${!INGEST_CHECKS[@]}"; do
         ingest_one "${INGEST_CHECKS[$i]}" "${INGEST_FORMATS[$i]}" \
-            "${INGEST_REPORTS[$i]}"
+            "${INGEST_REPORTS[$i]}" "${INGEST_TOOLS[$i]}"
     done
     step_provenance
 }
