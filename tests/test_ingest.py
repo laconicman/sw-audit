@@ -1006,6 +1006,39 @@ class IngestEngineTest(EngineTestCase):
         step = [s for s in run["steps"] if s["step"] == "opt-fields"]
         self.assertEqual(step[0]["tools"], rec["tools"])
 
+    def test_tools_identity_utf8_regardless_of_stdio_encoding(self):
+        """The declared text is carried as UTF-8 bytes end to end:
+        PYTHONIOENCODING=ascii:replace cannot alter it, and under
+        LC_ALL=C argv's surrogateescape round-trips it exactly."""
+        for i, extra in enumerate(
+                ({"PYTHONIOENCODING": "ascii:replace"},
+                 {"LC_ALL": "C"})):
+            with self.subTest(env=extra):
+                check = "enc-%d" % i
+                frm = self.write_from("from-enc%d" % i, {
+                    "reports/unit.xml":
+                        "<testsuite><testcase name='a'/>"
+                        "</testsuite>\n",
+                    "reports/t.tsv":
+                        "toolx\timg:1\tv1 Édition\n"})
+                vav = self.vav_with_tools("vav-enc%d" % i, [
+                    (check, "junit", "reports/unit.xml",
+                     "reports/t.tsv")])
+                out = os.path.join(self.dir, "out-enc%d" % i)
+                r = self.run_engine(
+                    *self.ingest_args(out, frm=frm, vav=vav),
+                    env=dict(os.environ, **extra))
+                self.assertEqual(r.returncode, 0,
+                                 r.stderr + read_status_text(out))
+                want = [{"name": "toolx", "path": "img:1",
+                         "version": "v1 Édition"}]
+                rec = self.read_record(out, check)
+                self.assertEqual(rec["tools"], want)
+                run = load_json(os.path.join(out, "run.json"))
+                step = [s for s in run["steps"]
+                        if s["step"] == check]
+                self.assertEqual(step[0]["tools"], want)
+
     def test_no_tools_key_without_declaration(self):
         """The standard fixture declares no tools: its records are
         exactly what they were - no tools key anywhere."""

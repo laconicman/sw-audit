@@ -138,8 +138,15 @@ def check_records_dir(out):
 
 def tool_entry(line):
     """One 'name<TAB>path<TAB>version' payload -> the record's tool
-    object. -> dict; raises RecordError."""
-    fields = line.split("\t")
+    object. argv reaches Python surrogate-escaped under a non-UTF-8
+    locale: encode back to the original bytes and require UTF-8, so
+    the record holds the exact text or the step fails - never altered
+    text. -> dict; raises RecordError."""
+    try:
+        text = line.encode("utf-8", "surrogateescape").decode("utf-8")
+    except UnicodeError:
+        raise RecordError(f"tool line is not UTF-8: {line!r}")
+    fields = text.split("\t")
     if len(fields) != 3:
         raise RecordError(f"bad tool line: {line!r}")
     return {"name": fields[0], "path": fields[1],

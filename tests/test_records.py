@@ -168,7 +168,8 @@ class RecordToolsTest(unittest.TestCase):
         never altered to fit."""
         with tempfile.TemporaryDirectory() as td:
             out = self.make_out(td)
-            for payload in ("a\tb", "a\tb\tc\td", "no-tabs"):
+            for payload in ("a\tb", "a\tb\tc\td", "no-tabs",
+                            "a\tb\t\udcff"):
                 with self.subTest(payload=payload):
                     r = run_record(
                         "step", "--out", out, "--step", "versions",

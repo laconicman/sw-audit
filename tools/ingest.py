@@ -360,8 +360,10 @@ def cmd_tools_tsv(argv):
     except ValueError as exc:
         print(f"ingest.py: {exc}", file=sys.stderr)
         return 1
-    for line in lines:
-        print(line)
+    # raw UTF-8 bytes, not the stdout text encoding: the record must
+    # carry the declared text exactly whatever PYTHONIOENCODING says
+    sys.stdout.buffer.write(
+        ("\n".join(lines) + "\n").encode("utf-8"))
     return 0
 
 
