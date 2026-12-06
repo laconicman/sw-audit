@@ -52,7 +52,10 @@ class PolicyConfigTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(
             r.stdout,
-            "unanalysed = []\nuncovered = []\nuntested = []\n")
+            "unanalysed = []\nuncovered = []\nuntested = []\n"
+            "criteria.coverage.lines = not set\n"
+            "criteria.coverage.branches = not set\n"
+            "criteria.coverage.functions = not set\n")
 
     def test_minimal(self):
         path = self.write_toml(
@@ -71,7 +74,10 @@ class PolicyConfigTest(unittest.TestCase):
             r.stdout,
             'unanalysed = ["app", "tests"]\n'
             'uncovered = ["app"]\n'
-            'untested = ["locker-app"]\n')
+            'untested = ["locker-app"]\n'
+            'criteria.coverage.lines = not set\n'
+            'criteria.coverage.branches = not set\n'
+            'criteria.coverage.functions = not set\n')
 
     def test_empty_scope_table(self):
         path = self.write_toml("[scope]\n")
@@ -141,14 +147,86 @@ class PolicyConfigTest(unittest.TestCase):
         self.assertIn("cannot parse", r.stderr)
 
     def test_unrelated_keys_tolerated_when_scope_absent(self):
-        # the closed set is top-level: only [scope] is allowed, so an
-        # empty file and a file with nothing but comments are empty
-        # policies too
+        # the closed set is top-level: only [scope] and [criteria] are
+        # allowed, so an empty file and a file with nothing but
+        # comments are empty policies too
         for text in ("", "# nothing\n"):
             with self.subTest(text=text):
                 r = self.run_cfg(self.write_toml(text))
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertIn("SCOPE_UNTESTED=()", r.stdout)
+
+    def test_criteria_table(self):
+        path = self.write_toml(
+            '[criteria.coverage]\nlines = 60\nbranches = 90.5\n')
+        r = self.run_cfg(path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # emit stays scope-only: the criteria step reads the file
+        # itself through policy_config.load
+        self.assertEqual(
+            r.stdout,
+            "SCOPE_UNANALYSED=()\nSCOPE_UNCOVERED=()\n"
+            "SCOPE_UNTESTED=()\n")
+        r = self.run_cfg(path, "--show")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(
+            r.stdout,
+            "unanalysed = []\nuncovered = []\nuntested = []\n"
+            "criteria.coverage.lines = 60\n"
+            "criteria.coverage.branches = 90.5\n"
+            "criteria.coverage.functions = not set\n")
+
+    def test_criteria_show_normalises_numbers(self):
+        # 100.0 and 100 print the same; a non-integral float prints by
+        # repr; zero is a valid criterion
+        for text, want in (
+                ("lines = 100\n", "criteria.coverage.lines = 100\n"),
+                ("lines = 100.0\n", "criteria.coverage.lines = 100\n"),
+                ("branches = 66.66\n",
+                 "criteria.coverage.branches = 66.66\n"),
+                ("functions = 0\n",
+                 "criteria.coverage.functions = 0\n")):
+            with self.subTest(text=text):
+                r = self.run_cfg(self.write_toml(
+                    "[criteria.coverage]\n" + text), "--show")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn(want, r.stdout)
+
+    def test_criteria_rejected(self):
+        bad = [
+            # unknown keys at each level
+            '[criteria]\nfoo = 1\n',
+            '[criteria]\ncoveragex = {}\n',
+            '[criteria.coverage]\nmodule = 50\n',
+            # criteria / coverage not tables
+            'criteria = 1\n',
+            'criteria = "x"\n',
+            '[criteria]\ncoverage = 5\n',
+            '[criteria]\ncoverage = "x"\n',
+            # bad values: bool, string, list, negative, >100, nan, inf
+            '[criteria.coverage]\nlines = true\n',
+            '[criteria.coverage]\nlines = false\n',
+            '[criteria.coverage]\nlines = "60"\n',
+            '[criteria.coverage]\nlines = [60]\n',
+            '[criteria.coverage]\nlines = -0.1\n',
+            '[criteria.coverage]\nlines = -1\n',
+            '[criteria.coverage]\nlines = 100.1\n',
+            '[criteria.coverage]\nlines = 101\n',
+            '[criteria.coverage]\nlines = nan\n',
+            '[criteria.coverage]\nlines = inf\n',
+            '[criteria.coverage]\nlines = -inf\n',
+        ]
+        for text in bad:
+            with self.subTest(text=text):
+                r = self.run_cfg(self.write_toml(text))
+                self.assertEqual(r.returncode, 2, text)
+                self.assertIn("verifier policy", r.stderr)
+
+    def test_criteria_error_names_key(self):
+        r = self.run_cfg(self.write_toml(
+            "[criteria.coverage]\nbranches = 101\n"))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("criteria.coverage.branches", r.stderr)
 
 
 if __name__ == "__main__":

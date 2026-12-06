@@ -3,22 +3,28 @@
 
 Usage: policy_config.py <file.toml> [--show]
 
-policy.toml sits in --vav beside project.toml and bounds the scope
-step's three file lists (unanalysed, uncovered, untested). It is
-optional: an absent file means every bound is empty. The key set is
-closed - top level only [scope], inside it only those three keys, each
-an optional list of plain relative paths validated exactly like
-project.toml's path entries (project_config._rel_path). An entry
-tolerates the file equal to it or every file under it as a directory;
-there are no globs.
+policy.toml sits in --vav beside project.toml. It bounds the scope
+step's three file lists (unanalysed, uncovered, untested) and carries
+the criteria step's coverage thresholds. It is optional: an absent
+file means every bound is empty and no criterion set. The key set is
+closed - top level only [scope] and [criteria]; [scope] holds only
+those three keys, each an optional list of plain relative paths
+validated exactly like project.toml's path entries
+(project_config._rel_path). An entry tolerates the file equal to it
+or every file under it as a directory; there are no globs.
+[criteria] holds only [coverage], whose lines/branches/functions keys
+are optional numbers from 0 to 100 (integer or float, never a bool).
 
 Without --show prints bash assignments (shlex-quoted values), one per
 line: SCOPE_UNANALYSED, SCOPE_UNCOVERED, SCOPE_UNTESTED. With --show
-prints the effective lists, one "key = value" line each. On any error
-prints "verifier policy <file>: ..." to stderr and exits 2.
+prints the effective lists, one "key = value" line each, then the
+three criteria.coverage lines in fixed order ("not set" when unset).
+On any error prints "verifier policy <file>: ..." to stderr and exits
+2.
 """
 
 import argparse
+import math
 import os
 import sys
 
@@ -31,8 +37,10 @@ try:
 except ImportError:  # Python older than 3.11 - tomllib is not in stdlib
     tomllib = None
 
-KEYS = ("scope",)
+KEYS = ("scope", "criteria")
 SCOPE_KEYS = ("unanalysed", "uncovered", "untested")
+CRITERIA_KEYS = ("coverage",)
+COVERAGE_KEYS = ("lines", "branches", "functions")
 
 
 class ConfigError(Exception):
@@ -64,11 +72,49 @@ def _scope_list(path, scope, key):
     return [_path(path, f"scope.{key}", item) for item in value]
 
 
+def _criterion(path, coverage, key):
+    """One coverage criterion: a TOML integer or float, finite and in
+    [0, 100]; an absent key gives None. A bool is not a number here."""
+    if key not in coverage:
+        return None
+    value = coverage[key]
+    if isinstance(value, bool) or not isinstance(value, (int, float)) \
+            or not math.isfinite(value) or not 0 <= value <= 100:
+        _err(path, f"criteria.coverage.{key}: "
+                   "must be a number from 0 to 100")
+    return value
+
+
+def _criteria(path, criteria):
+    if not isinstance(criteria, dict):
+        _err(path, "criteria: must be a table")
+    unknown = sorted(set(criteria) - set(CRITERIA_KEYS))
+    if unknown:
+        _err(path, f"criteria: unknown keys {unknown}; "
+                   f"allowed: {list(CRITERIA_KEYS)}")
+    coverage = criteria.get("coverage", {})
+    if not isinstance(coverage, dict):
+        _err(path, "criteria.coverage: must be a table")
+    unknown = sorted(set(coverage) - set(COVERAGE_KEYS))
+    if unknown:
+        _err(path, f"criteria.coverage: unknown keys {unknown}; "
+                   f"allowed: {list(COVERAGE_KEYS)}")
+    return {"coverage": {k: _criterion(path, coverage, k)
+                         for k in COVERAGE_KEYS}}
+
+
+def _empty():
+    return {k: [] for k in SCOPE_KEYS} | {
+        "criteria": {"coverage": {k: None for k in COVERAGE_KEYS}}}
+
+
 def load(path):
-    """The effective policy: {"unanalysed": [...], "uncovered": [...],
-    "untested": [...]}. An absent file is the empty policy."""
+    """The effective policy: the scope lists {"unanalysed": [...],
+    "uncovered": [...], "untested": [...]} plus "criteria" holding
+    {"coverage": {"lines": v|None, "branches": v|None,
+    "functions": v|None}}. An absent file is the empty policy."""
     if not os.path.lexists(path):
-        return {k: [] for k in SCOPE_KEYS}
+        return _empty()
     try:
         with open(path, "rb") as fh:
             cfg = tomllib.load(fh)
@@ -88,7 +134,8 @@ def load(path):
     if unknown:
         _err(path, f"scope: unknown keys {unknown}; "
                    f"allowed: {list(SCOPE_KEYS)}")
-    return {k: _scope_list(path, scope, k) for k in SCOPE_KEYS}
+    return {k: _scope_list(path, scope, k) for k in SCOPE_KEYS} | {
+        "criteria": _criteria(path, cfg.get("criteria", {}))}
 
 
 def emit(cfg):
@@ -97,10 +144,24 @@ def emit(cfg):
         for k in SCOPE_KEYS)
 
 
+def _num(value):
+    """Canonical print of a criterion: integers without a fraction,
+    other floats by repr - 100.0 and 100 print the same."""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return repr(value)
+
+
 def show(cfg):
-    return "".join(
+    out = "".join(
         f"{k} = {project_config._toml_list(cfg[k])}\n"
         for k in SCOPE_KEYS)
+    cov = cfg["criteria"]["coverage"]
+    for k in COVERAGE_KEYS:
+        v = cov[k]
+        out += (f"criteria.coverage.{k} = "
+                f"{_num(v) if v is not None else 'not set'}\n")
+    return out
 
 
 def main(argv):
