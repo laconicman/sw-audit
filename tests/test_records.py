@@ -130,7 +130,7 @@ class RecordToolsTest(unittest.TestCase):
             args = ["step", "--out", out, "--step", "versions",
                     "--verdict", "OK"]
             for t in tools:
-                args += ["--tool"] + t
+                args += ["--tool-line=" + "\t".join(t)]
             r = run_record(*args)
             self.assertEqual(r.returncode, 0, r.stderr)
             with open(os.path.join(out, "records", "versions.json"),
@@ -140,6 +140,44 @@ class RecordToolsTest(unittest.TestCase):
                 rec["tools"],
                 [{"name": n, "path": p, "version": v}
                  for n, p, v in tools])
+
+    def test_tool_line_option_like_fields(self):
+        """Fields that look like options ('-', '-snapshot',
+        '--evidence') are data inside the --tool-line payload, not
+        argparse options."""
+        with tempfile.TemporaryDirectory() as td:
+            out = self.make_out(td)
+            r = run_record(
+                "step", "--out", out, "--step", "versions",
+                "--verdict", "OK",
+                "--tool-line=odd\t-\t-snapshot",
+                "--tool-line=--evidence\tp\t--tool")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(os.path.join(out, "records", "versions.json"),
+                      encoding="utf-8") as fh:
+                rec = json.load(fh)
+            self.assertEqual(
+                rec["tools"],
+                [{"name": "odd", "path": "-", "version": "-snapshot"},
+                 {"name": "--evidence", "path": "p",
+                  "version": "--tool"}])
+
+    def test_bad_tool_line_fails(self):
+        """A payload that is not exactly three tab-separated fields,
+        or whose bytes are not UTF-8, fails the record - the text is
+        never altered to fit."""
+        with tempfile.TemporaryDirectory() as td:
+            out = self.make_out(td)
+            for payload in ("a\tb", "a\tb\tc\td", "no-tabs"):
+                with self.subTest(payload=payload):
+                    r = run_record(
+                        "step", "--out", out, "--step", "versions",
+                        "--verdict", "OK",
+                        "--tool-line=" + payload)
+                    self.assertEqual(r.returncode, 2, r.stderr)
+                    self.assertIn("tool line", r.stderr)
+            self.assertFalse(os.path.exists(
+                os.path.join(out, "records", "versions.json")))
 
     def test_invalid_verdict_writes_nothing(self):
         with tempfile.TemporaryDirectory() as td:
@@ -307,7 +345,7 @@ class RecordToolsTest(unittest.TestCase):
                 "step", "--out", out, "--step", "versions",
                 "--verdict", "OK",
                 "--evidence", os.path.join(out, "logs", "a.txt"),
-                "--tool", "gcc", "/usr/bin/gcc", "gcc 15")
+                "--tool-line=gcc\t/usr/bin/gcc\tgcc 15")
             self.assertEqual(r.returncode, 0, r.stderr)
             with open(os.path.join(out, "records", "versions.json"),
                       encoding="utf-8") as fh:
@@ -419,8 +457,8 @@ class RecordEngineTest(EngineTestCase):
 
     def test_record_tools_split_keeps_empty_path(self):
         """A RECORD_TOOLS entry 'name<TAB><TAB>version' (empty path)
-        must reach record.py as path '' and version 'version': the
-        split cannot collapse adjacent tabs the way 'read' would."""
+        reaches record.py as one --tool-line payload: the empty field
+        stays empty instead of collapsing like 'read' would."""
         common = os.path.join(ROOT, "lib", "common.sh")
         script = (
             "set -u; . '%s'; OUT=/tmp/rec-split-out; ENGINE_DIR='%s'; "
@@ -432,13 +470,8 @@ class RecordEngineTest(EngineTestCase):
                            text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         lines = r.stdout.splitlines()
-        i = lines.index("<a>")
-        self.assertEqual(lines[i - 1], "<--tool>")
-        self.assertEqual(lines[i + 1], "<pa>")
-        self.assertEqual(lines[i + 2], "<va>")
-        j = lines.index("<b>")
-        self.assertEqual(lines[j + 1], "<>")
-        self.assertEqual(lines[j + 2], "<vb>")
+        self.assertIn("<--tool-line=a\tpa\tva>", lines)
+        self.assertIn("<--tool-line=b\t\tvb>", lines)
 
     def test_seal_run_checks_agreement(self):
         """seal_run seals --out and returns the status verdict's rc

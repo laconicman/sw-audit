@@ -24,10 +24,10 @@ SCOPE_INPUTS=(cppcheck test cov)
 # verdict describing coverage numbers that are gone.
 CRITERIA_INPUTS=(cov)
 
-# Tool lines the versions step collected for its record, one
-# "name<TAB>path<TAB>version" element each; set_status turns them into
-# --tool arguments of tools/record.py and empties the array. Only
-# step_versions fills it.
+# Tool lines the versions step and ingest checks collected for their
+# records, one "name<TAB>path<TAB>version" element each; set_status
+# turns them into --tool-line payloads of tools/record.py and empties
+# the array.
 RECORD_TOOLS=()
 
 # Metric lines a step collected for its record, one
@@ -143,7 +143,7 @@ record_step() { # <step> <verdict> <detail> - write the step's
     # machine-readable record through tools/record.py; the evidence
     # paths come from evidence_of (paths outside --out are skipped
     # there) and the tool lines from RECORD_TOOLS
-    local step=$1 verdict=$2 detail=$3 p t n tp tv rest m mn mv
+    local step=$1 verdict=$2 detail=$3 p t m mn mv
     local -a args=()
     if [ "$RECORD_NO_EVIDENCE" = 1 ]; then
         RECORD_NO_EVIDENCE=0
@@ -154,14 +154,9 @@ record_step() { # <step> <verdict> <detail> - write the step's
         done
     fi
     for t in "${RECORD_TOOLS[@]}"; do
-        # parameter expansion, not read: tab is IFS whitespace, so
-        # 'read' would collapse adjacent tabs and shift an empty
-        # path's version into the path field
-        n=${t%%$'\t'*}
-        rest=${t#*$'\t'}
-        tp=${rest%%$'\t'*}
-        tv=${rest#*$'\t'}
-        args+=(--tool "$n" "$tp" "$tv")
+        # one payload per line: name, path and version stay data even
+        # when a field looks like an option ('-', '--evidence')
+        args+=("--tool-line=$t")
     done
     RECORD_TOOLS=()
     for m in "${RECORD_METRICS[@]}"; do

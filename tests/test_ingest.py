@@ -982,6 +982,30 @@ class IngestEngineTest(EngineTestCase):
         self.assertEqual(rec_b["verdict"], "OK")
         self.assertNotIn("tools", rec_b)
 
+    def test_tools_option_like_fields(self):
+        """'-' paths and option-looking versions are data in the
+        record, not argparse options of record.py."""
+        frm = self.write_from("from-opts", {
+            "reports/unit.xml":
+                "<testsuite><testcase name='a'/></testsuite>\n",
+            "reports/t.tsv": "compiler\t-\t-snapshot\n"})
+        vav = self.vav_with_tools("vav-opts", [
+            ("opt-fields", "junit", "reports/unit.xml",
+             "reports/t.tsv")])
+        out = os.path.join(self.dir, "out-opts")
+        r = self.run_ingest(out, frm=frm, vav=vav)
+        self.assertEqual(r.returncode, 0,
+                         r.stderr + read_status_text(out))
+        rec = self.read_record(out, "opt-fields")
+        self.assertEqual(rec["verdict"], "OK")
+        self.assertEqual(
+            rec["tools"],
+            [{"name": "compiler", "path": "-",
+              "version": "-snapshot"}])
+        run = load_json(os.path.join(out, "run.json"))
+        step = [s for s in run["steps"] if s["step"] == "opt-fields"]
+        self.assertEqual(step[0]["tools"], rec["tools"])
+
     def test_no_tools_key_without_declaration(self):
         """The standard fixture declares no tools: its records are
         exactly what they were - no tools key anywhere."""

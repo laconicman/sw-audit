@@ -136,6 +136,16 @@ def check_records_dir(out):
         raise RecordError("records is not a directory")
 
 
+def tool_entry(line):
+    """One 'name<TAB>path<TAB>version' payload -> the record's tool
+    object. -> dict; raises RecordError."""
+    fields = line.split("\t")
+    if len(fields) != 3:
+        raise RecordError(f"bad tool line: {line!r}")
+    return {"name": fields[0], "path": fields[1],
+            "version": fields[2]}
+
+
 def cmd_step(args):
     out = args.out
     if not valid_step_name(args.step):
@@ -150,10 +160,9 @@ def cmd_step(args):
             "detail": args.detail,
             "evidence": entries,
         }
-        if args.tool:
-            rec["tools"] = [
-                {"name": n, "path": p, "version": v}
-                for n, p, v in args.tool]
+        if args.tool_line:
+            rec["tools"] = [tool_entry(line)
+                            for line in args.tool_line]
         if args.metric:
             metrics = {}
             for name, value in args.metric:
@@ -284,9 +293,10 @@ def main():
     p.add_argument("--step", required=True)
     p.add_argument("--verdict", required=True, choices=VERDICTS)
     p.add_argument("--detail", default="")
-    p.add_argument("--tool", nargs=3, action="append", default=[],
-                   metavar=("NAME", "PATH", "VERSION"),
-                   help="a tool line, repeatable")
+    p.add_argument("--tool-line", action="append", default=[],
+                   metavar="LINE",
+                   help="a tool line 'name<TAB>path<TAB>version' as "
+                        "one argument, repeatable")
     p.add_argument("--evidence", action="append", default=[],
                    metavar="PATH",
                    help="an evidence path, repeatable; paths outside "
