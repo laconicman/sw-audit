@@ -54,7 +54,7 @@ class ConfigTest(unittest.TestCase):
             r.stdout,
             "PROJECT_NAME=minimal\nANALYSE=(src)\nCMAKE_ARGS=()\n"
             "INGEST_CHECKS=()\nINGEST_FORMATS=()\nINGEST_REPORTS=()\n"
-            "INGEST_TOOLS=()\n")
+            "INGEST_TOOLS=()\nINGEST_SAME_AS=()\n")
         self.assertEqual(r.stderr, "")
         r = self.run_cfg(path, "--show")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -242,6 +242,88 @@ class ConfigTest(unittest.TestCase):
             'tools = "reports/a/tools.tsv"}\n'
             'ingest = {check = "unit", format = "junit", '
             'report = "reports/unit.xml"}\n')
+
+    def test_ingest_same_as_emit_and_show(self):
+        """same_as lands in INGEST_SAME_AS aligned with the other
+        arrays and in --show after tools, only when set."""
+        path = self.write_toml(
+            'name = "x"\nanalyse = ["src"]\n'
+            '[[ingest]]\n'
+            'check = "cov-a"\n'
+            'format = "cobertura"\n'
+            'report = "reports/a.xml"\n'
+            '[[ingest]]\n'
+            'check = "cov-b"\n'
+            'format = "llvm-cov-text"\n'
+            'report = "reports/b.txt"\n'
+            'tools = "reports/b/tools.tsv"\n'
+            'same_as = "cov-a"\n'
+            '[[ingest]]\n'
+            'check = "unit"\n'
+            'format = "junit"\n'
+            'report = "reports/unit.xml"\n')
+        r = self.run_cfg(path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(
+            "INGEST_SAME_AS=('' cov-a '')\n", r.stdout)
+        r = self.run_cfg(path, "--show")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(
+            r.stdout,
+            'name = x\nanalyse = ["src"]\ncmake_args = []\n'
+            'ingest = {check = "cov-a", format = "cobertura", '
+            'report = "reports/a.xml"}\n'
+            'ingest = {check = "cov-b", format = "llvm-cov-text", '
+            'report = "reports/b.txt", tools = "reports/b/tools.tsv", '
+            'same_as = "cov-a"}\n'
+            'ingest = {check = "unit", format = "junit", '
+            'report = "reports/unit.xml"}\n')
+
+    def test_ingest_same_as_validation(self):
+        good = ('analyse = ["src"]\n'
+                '[[ingest]]\ncheck = "cov-a"\n'
+                'format = "cobertura"\nreport = "a.xml"\n'
+                '[[ingest]]\ncheck = "cov-b"\n'
+                'format = "llvm-cov-text"\nreport = "b.txt"\n'
+                'same_as = "cov-a"\n')
+        self.assertEqual(
+            self.run_cfg(self.write_toml('name = "x"\n' + good))
+            .returncode, 0)
+        bad = [
+            # same_as on a non-coverage entry
+            '[[ingest]]\ncheck = "a"\nformat = "junit"\n'
+            'report = "r"\nsame_as = "a"\n',
+            '[[ingest]]\ncheck = "covx"\nformat = "cobertura"\n'
+            'report = "c.xml"\n'
+            '[[ingest]]\ncheck = "b"\nformat = "diagnostics-text"\n'
+            'report = "b.txt"\nsame_as = "covx"\n',
+            # same_as naming a later entry
+            '[[ingest]]\ncheck = "a"\nformat = "cobertura"\n'
+            'report = "a.xml"\nsame_as = "b"\n'
+            '[[ingest]]\ncheck = "b"\nformat = "cobertura"\n'
+            'report = "b.xml"\n',
+            # same_as naming itself
+            '[[ingest]]\ncheck = "a"\nformat = "cobertura"\n'
+            'report = "a.xml"\nsame_as = "a"\n',
+            # same_as naming an unknown check
+            '[[ingest]]\ncheck = "a"\nformat = "cobertura"\n'
+            'report = "a.xml"\nsame_as = "nope"\n',
+            # same_as naming an earlier non-coverage check
+            '[[ingest]]\ncheck = "u"\nformat = "junit"\n'
+            'report = "u.xml"\n'
+            '[[ingest]]\ncheck = "a"\nformat = "cobertura"\n'
+            'report = "a.xml"\nsame_as = "u"\n',
+            # same_as not a string
+            '[[ingest]]\ncheck = "a"\nformat = "cobertura"\n'
+            'report = "a.xml"\nsame_as = 1\n',
+        ]
+        for text in bad:
+            with self.subTest(text=text):
+                r = self.run_cfg(
+                    self.write_toml('name = "x"\nanalyse = ["s"]\n'
+                                    + text))
+                self.assertEqual(r.returncode, 2, r.stdout)
+                self.assertIn("same_as", r.stderr)
 
     def test_ingest_show_unchanged_when_absent(self):
         """--show without [[ingest]] stays byte-identical: the

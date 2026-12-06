@@ -20,7 +20,10 @@ except ImportError:  # Python older than 3.11 - tomllib is not in stdlib
     tomllib = None
 
 KEYS = ("name", "analyse", "cmake_args", "ingest")
-INGEST_FORMATS = ("diagnostics-text", "junit")
+INGEST_FORMATS = ("diagnostics-text", "junit", "cobertura",
+                  "llvm-cov-text")
+# the formats that measure coverage; only they may declare same_as
+COVERAGE_FORMATS = ("cobertura", "llvm-cov-text")
 # An [[ingest]] check name may not collide with an engine step or
 # command; kept in sync with STATUS_STEPS in lib/common.sh by hand -
 # this tool cannot read the bash arrays.
@@ -78,14 +81,16 @@ def _check_ingest(path, value):
         _err(path, "ingest: must be a list of tables")
     out = []
     seen = set()
+    earlier = {}  # check -> format, for same_as targets
     for i, entry in enumerate(value):
         if not isinstance(entry, dict):
             _err(path, f"ingest: entry {i} is not a table")
         keys = set(entry)
         if not {"check", "format", "report"} <= keys \
-                or not keys <= {"check", "format", "report", "tools"}:
+                or not keys <= {"check", "format", "report", "tools",
+                                "same_as"}:
             _err(path, f"ingest: entry {i} must have the keys check, "
-                       "format, report and optional tools")
+                       "format, report and optional tools, same_as")
         check = entry["check"]
         if not isinstance(check, str) \
                 or not _CHECK_NAME_RE.fullmatch(check):
@@ -110,8 +115,20 @@ def _check_ingest(path, value):
             if any(ord(c) < 32 or ord(c) == 127 for c in tools):
                 _err(path, f"ingest: tools {tools!r} contains a "
                            "control character")
+        same_as = entry.get("same_as")
+        if same_as is not None:
+            if not isinstance(same_as, str):
+                _err(path, f"ingest: entry {i} same_as {same_as!r} "
+                           "is not a string")
+            if fmt not in COVERAGE_FORMATS:
+                _err(path, f"ingest: entry {i} same_as requires a "
+                           f"coverage format, got {fmt!r}")
+            if earlier.get(same_as) not in COVERAGE_FORMATS:
+                _err(path, f"ingest: entry {i} same_as {same_as!r} "
+                           "does not name an earlier coverage check")
         out.append({"check": check, "format": fmt, "report": report,
-                    "tools": tools})
+                    "tools": tools, "same_as": same_as})
+        earlier[check] = fmt
     return out
 
 
@@ -181,6 +198,7 @@ def emit(cfg):
         f"INGEST_FORMATS={_array([e['format'] for e in cfg['ingest']])}\n"
         f"INGEST_REPORTS={_array([e['report'] for e in cfg['ingest']])}\n"
         f"INGEST_TOOLS={_array([e['tools'] or '' for e in cfg['ingest']])}\n"
+        f"INGEST_SAME_AS={_array([e['same_as'] or '' for e in cfg['ingest']])}\n"
     )
 
 
@@ -202,6 +220,8 @@ def show(cfg):
                    json.dumps(e["report"])))
         if e["tools"] is not None:
             line += ", tools = %s" % json.dumps(e["tools"])
+        if e["same_as"] is not None:
+            line += ", same_as = %s" % json.dumps(e["same_as"])
         out += line + "}\n"
     return out
 
