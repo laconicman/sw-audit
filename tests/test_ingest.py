@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 from helpers import (
-    HERE, ROOT, EngineTestCase, bash_major, snapshot, write_file)
+    ENGINE, HERE, ROOT, EngineTestCase, bash_major, snapshot, write_file)
 
 FIXTURE_INGEST = os.path.join(HERE, "fixtures", "ingest")
 INGEST_TREE = os.path.join(FIXTURE_INGEST, "tree")
@@ -888,35 +888,40 @@ class IngestEngineTest(EngineTestCase):
     def test_tools_identity_failures(self):
         """Each broken declaration is a broken check: the four ERROR
         details, and the report is never judged."""
-        if hasattr(os, "geteuid") and os.geteuid() == 0:
-            self.skipTest("root can read mode-000 files")
         good = "reports/good.tsv"
-        locked = self.write_from("from-fail", {
+        # a tools file larger than the engine's file-size limit makes
+        # cp fail after the copy checks pass - the only deterministic
+        # "cannot copy" trigger (an unreadable source never gets this
+        # far: dir_digest refuses the whole --from first)
+        big = "gcc\t/usr/bin/gcc\tgcc 15\n" * 200000
+        frm = self.write_from("from-fail", {
             "reports/unit.xml":
                 "<testsuite><testcase name='a'/></testsuite>\n",
             "reports/good.tsv": self.good_tools(),
             "reports/bad.tsv": "not\ttsv\n",
-            "reports/locked.tsv": self.good_tools(),
+            "reports/big.tsv": big,
             "reports/evil.tsv": self.good_tools()})
-        # the locked file exists but cannot be read
-        os.chmod(os.path.join(locked, "reports", "locked.tsv"), 0)
         outside = os.path.join(self.dir, "outside.tsv")
         write_file(outside, self.good_tools())
-        os.remove(os.path.join(locked, "reports", "evil.tsv"))
-        os.symlink(outside,
-                   os.path.join(locked, "reports", "evil.tsv"))
+        os.remove(os.path.join(frm, "reports", "evil.tsv"))
+        os.symlink(outside, os.path.join(frm, "reports", "evil.tsv"))
+        wrap = os.path.join(self.dir, "wrap.sh")
+        write_file(wrap, "#!/bin/sh\nulimit -c 0\nulimit -f 256\n"
+                         'exec "%s" "$@"\n' % ENGINE)
+        os.chmod(wrap, 0o755)
         vav = self.vav_with_tools("vav-fail", [
             ("t-missing", "junit", "reports/unit.xml",
              "reports/absent.tsv"),
             ("t-escape", "junit", "reports/unit.xml",
              "reports/evil.tsv"),
             ("t-nocopy", "junit", "reports/unit.xml",
-             "reports/locked.tsv"),
+             "reports/big.tsv"),
             ("t-bad", "junit", "reports/unit.xml",
              "reports/bad.tsv"),
             ("t-ok", "junit", "reports/unit.xml", good)])
         out = os.path.join(self.dir, "out-fail")
-        r = self.run_ingest(out, frm=locked, vav=vav)
+        r = self.run_engine(*self.ingest_args(out, frm=frm, vav=vav),
+                            engine=wrap)
         self.assertEqual(r.returncode, 2, r.stderr + read_status_text(out))
         status = read_status_text(out)
         for check in ("t-missing", "t-escape", "t-nocopy", "t-bad"):
@@ -926,7 +931,7 @@ class IngestEngineTest(EngineTestCase):
         details = {
             "t-missing": "tool identity missing: reports/absent.tsv",
             "t-escape": "tool identity leaves --from: reports/evil.tsv",
-            "t-nocopy": "cannot copy tool identity: reports/locked.tsv",
+            "t-nocopy": "cannot copy tool identity: reports/big.tsv",
             "t-bad": "cannot read tool identity: reports/bad.tsv",
         }
         for check, detail in details.items():
@@ -934,11 +939,22 @@ class IngestEngineTest(EngineTestCase):
                 rec = self.read_record(out, check)
                 self.assertEqual(rec["verdict"], "ERROR")
                 self.assertEqual(rec["detail"], detail)
-                self.assertNotIn("ingest/%s/tools/" % check,
-                                 [e["path"] for e in rec["evidence"]])
+                # a broken declaration never reaches the tools array
+                self.assertNotIn("tools", rec)
+        # the two failures before the copy leave no tools file; the
+        # two after it leave the copy itself as evidence
+        for check in ("t-missing", "t-escape"):
+            rec = self.read_record(out, check)
+            self.assertNotIn("ingest/%s/tools/" % check,
+                             [e["path"] for e in rec["evidence"]])
+        for check in ("t-nocopy", "t-bad"):
+            rec = self.read_record(out, check)
+            self.assertTrue(
+                any(e["path"].startswith("ingest/%s/tools/" % check)
+                    for e in rec["evidence"]), check)
         rec = self.read_record(out, "t-ok")
         self.assertEqual(rec["verdict"], "OK")
-        self.assertEqual(len(rec["tools"]), 3)
+        self.assertEqual(len(rec["tools"]), 2)
 
     def test_tools_do_not_leak_into_next_check(self):
         """A check that ERRORs after its tools were parsed still
@@ -961,7 +977,7 @@ class IngestEngineTest(EngineTestCase):
         self.assertIn("cannot read report", rec_a["detail"])
         # the identity was read before the report failed: it is on
         # this check's record, not the next one's
-        self.assertEqual(len(rec_a["tools"]), 3)
+        self.assertEqual(len(rec_a["tools"]), 2)
         rec_b = self.read_record(out, "leak-b")
         self.assertEqual(rec_b["verdict"], "OK")
         self.assertNotIn("tools", rec_b)
