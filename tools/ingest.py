@@ -387,12 +387,15 @@ def parse_cobertura(path):
         raise ValueError(f"cannot read {path}: {exc}")
     # a DOCTYPE may carry an external identifier only - expat never
     # fetches it; an internal subset or any entity declaration is
-    # rejected before parsing
-    pos = raw.upper().find(b"<!DOCTYPE")
+    # rejected before parsing. The entity test covers the whole
+    # file: a quoted ">" inside the external identifier would end the
+    # scanned declaration early and hide the subset behind it.
+    upper = raw.upper()
+    pos = upper.find(b"<!DOCTYPE")
     if pos >= 0:
         end = raw.find(b">", pos)
         decl = raw[pos:end if end >= 0 else len(raw)]
-        if b"[" in decl or b"ENTITY" in decl.upper():
+        if b"[" in decl or b"<!ENTITY" in upper:
             raise ValueError(
                 f"{path}: DOCTYPE with internal subset or entities")
     try:

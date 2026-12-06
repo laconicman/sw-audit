@@ -490,6 +490,9 @@ TOTAL                           100                10    90.00%          22     
             for bad in (
                     '<!DOCTYPE coverage [ <!ENTITY x "y"> ]>\n',
                     '<!DOCTYPE coverage SYSTEM "x" '
+                    '[ <!ENTITY x "y"> ]>\n',
+                    # a quoted ">" must not hide the subset
+                    '<!DOCTYPE coverage SYSTEM "a>b" '
                     '[ <!ENTITY x "y"> ]>\n'):
                 with self.subTest(bad=bad):
                     doc = self.COBERTURA.replace(
