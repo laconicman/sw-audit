@@ -417,6 +417,322 @@ class IngestToolTest(unittest.TestCase):
             self.assertEqual(sums[0], sums[1])
 
 
+class CoverageToolTest(unittest.TestCase):
+    """tools/ingest.py cobertura and llvm-cov-text: the coverage
+    totals become the same metric pairs the cov step records."""
+
+    def run_cov(self, fmt, text, td, name="report"):
+        path = os.path.join(td, name)
+        write_file(path, text)
+        summary = os.path.join(td, "summary.txt")
+        r = run_ingest_tool(fmt, path, "--summary", summary)
+        return r, summary
+
+    COBERTURA = """<?xml version="1.0" ?>
+<coverage lines-covered="56" lines-valid="59"
+          branches-covered="10" branches-valid="12">
+  <packages><package name="p"><classes>
+    <class name="a" filename="a.c"/>
+  </classes></package></packages>
+</coverage>
+"""
+
+    LLVM = """Filename                      Regions    Missed Regions     Cover    Functions  Missed Functions  Executed    Lines      Missed Lines     Cover    Branches   Missed Branches   Cover
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+/src/a.cpp                       100                10    90.00%          22                 2    90.91%          59                 3    94.92%          12                 2    83.33%
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+TOTAL                           100                10    90.00%          22                 2    90.91%          59                 3    94.92%          12                 2    83.33%
+"""
+
+    def test_cobertura_ok_with_branches(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, summary = self.run_cov("cobertura", self.COBERTURA,
+                                      td, "cov.xml")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(
+                r.stdout.splitlines(),
+                ["OK\tlines 56/59, branches 10/12",
+                 "lines_covered\t56", "lines_total\t59",
+                 "branches_covered\t10", "branches_total\t12"])
+            self.assertEqual(
+                slurp(summary),
+                "cobertura\n"
+                "lines: 56/59 (94.91 %)\n"
+                "branches: 10/12 (83.33 %)\n")
+
+    def test_cobertura_ok_without_branches(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, summary = self.run_cov(
+                "cobertura",
+                '<coverage lines-covered="7" lines-valid="10">'
+                "</coverage>\n", td, "cov.xml")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.splitlines(),
+                             ["OK\tlines 7/10",
+                              "lines_covered\t7", "lines_total\t10"])
+            self.assertEqual(
+                slurp(summary),
+                "cobertura\nlines: 7/10 (70.00 %)\n")
+
+    def test_cobertura_doctype_external_only(self):
+        """A DOCTYPE with an external identifier is accepted and
+        never fetched; an internal subset or entity declaration is
+        rejected."""
+        decl = '<?xml version="1.0" ?>\n'
+        with tempfile.TemporaryDirectory() as td:
+            doc = self.COBERTURA.replace(
+                decl, decl + '<!DOCTYPE coverage SYSTEM '
+                '"http://example.invalid/coverage.dtd">\n', 1)
+            r, _ = self.run_cov("cobertura", doc, td, "cov.xml")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.splitlines()[0],
+                             "OK\tlines 56/59, branches 10/12")
+            for bad in (
+                    '<!DOCTYPE coverage [ <!ENTITY x "y"> ]>\n',
+                    '<!DOCTYPE coverage SYSTEM "x" '
+                    '[ <!ENTITY x "y"> ]>\n'):
+                with self.subTest(bad=bad):
+                    doc = self.COBERTURA.replace(
+                        decl, decl + bad, 1)
+                    r, _ = self.run_cov("cobertura", doc, td,
+                                        "cov.xml")
+                    self.assertEqual(r.returncode, 1)
+                    self.assertIn("DOCTYPE", r.stderr)
+
+    def test_cobertura_rejections(self):
+        cases = {
+            "wrong root":
+                '<coveragex lines-covered="1" lines-valid="2"/>',
+            "not xml": "<coverage",
+            "missing lines-covered":
+                '<coverage lines-valid="10"></coverage>',
+            "missing lines-valid":
+                '<coverage lines-covered="5"></coverage>',
+            "non-integer":
+                '<coverage lines-covered="x" lines-valid="10"/>',
+            "negative":
+                '<coverage lines-covered="-1" lines-valid="10"/>',
+            "covered over valid":
+                '<coverage lines-covered="11" lines-valid="10"/>',
+            "one branch attr":
+                '<coverage lines-covered="5" lines-valid="10" '
+                'branches-covered="3"/>',
+            "branches covered over valid":
+                '<coverage lines-covered="5" lines-valid="10" '
+                'branches-covered="12" branches-valid="10"/>',
+        }
+        with tempfile.TemporaryDirectory() as td:
+            for name, text in cases.items():
+                with self.subTest(case=name):
+                    r, _ = self.run_cov("cobertura", text, td,
+                                        "cov.xml")
+                    self.assertEqual(r.returncode, 1, r.stderr)
+
+    def test_cobertura_zero_lines_is_error(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, summary = self.run_cov(
+                "cobertura",
+                '<coverage lines-covered="0" lines-valid="0"/>\n',
+                td, "cov.xml")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.splitlines(),
+                             ["ERROR\tno lines in the report",
+                              "lines_covered\t0", "lines_total\t0"])
+            self.assertEqual(slurp(summary),
+                             "cobertura\nlines: 0/0\n")
+
+    def test_llvm_cov_text_ok(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, summary = self.run_cov("llvm-cov-text", self.LLVM,
+                                      td, "cov.txt")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(
+                r.stdout.splitlines(),
+                ["OK\tlines 56/59, branches 10/12, functions 20/22",
+                 "lines_covered\t56", "lines_total\t59",
+                 "branches_covered\t10", "branches_total\t12",
+                 "functions_covered\t20", "functions_total\t22",
+                 "warnings\t0"])
+            self.assertEqual(
+                slurp(summary),
+                "llvm-cov-text\n"
+                "lines: 56/59 (94.91 %)\n"
+                "branches: 10/12 (83.33 %)\n"
+                "functions: 20/22 (90.90 %)\n")
+
+    def test_llvm_cov_text_without_branches(self):
+        """Older llvm-cov has no Branches group; absent pairs are
+        simply not reported."""
+        with tempfile.TemporaryDirectory() as td:
+            text = (
+                "Filename                      Regions    Missed "
+                "Regions     Cover    Functions  Missed Functions  "
+                "Executed    Lines      Missed Lines     Cover\n"
+                "------------------------------------------------------------------"
+                "--------------------------------------------------------------------------------------------------------------------\n"
+                "/src/a.cpp                       100                10"
+                "    90.00%          22                 2    90.91%"
+                "          48                 3    93.75%\n"
+                "------------------------------------------------------------------"
+                "--------------------------------------------------------------------------------------------------------------------\n"
+                "TOTAL                           100                10"
+                "    90.00%          22                 2    90.91%"
+                "          48                 3    93.75%\n")
+            r, summary = self.run_cov("llvm-cov-text", text, td,
+                                      "cov.txt")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.splitlines(),
+                             ["OK\tlines 45/48, functions 20/22",
+                              "lines_covered\t45", "lines_total\t48",
+                              "functions_covered\t20",
+                              "functions_total\t22", "warnings\t0"])
+            self.assertNotIn("branches", slurp(summary))
+
+    def test_llvm_cov_text_warnings_and_ansi(self):
+        with tempfile.TemporaryDirectory() as td:
+            text = ("\x1b[1mwarning: first problem\x1b[0m\n"
+                    "warning: second problem\n"
+                    "not a warning line\n" + self.LLVM)
+            r, summary = self.run_cov("llvm-cov-text", text, td,
+                                      "cov.txt")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("warnings\t2", r.stdout.splitlines())
+            self.assertTrue(
+                slurp(summary).endswith(
+                    "warning: first problem\n"
+                    "warning: second problem\n"))
+            self.assertNotIn("\x1b", slurp(summary))
+
+    def test_llvm_cov_text_dash_percent(self):
+        """Percent cells are ignored: a '-' there (normal at a
+        zero total) changes nothing."""
+        with tempfile.TemporaryDirectory() as td:
+            text = self.LLVM.replace("83.33%", "-")
+            r, _ = self.run_cov("llvm-cov-text", text, td, "cov.txt")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("branches_covered\t10",
+                          r.stdout.splitlines())
+            self.assertIn("branches_total\t12",
+                          r.stdout.splitlines())
+
+    def test_llvm_cov_text_rejections(self):
+        no_total = self.LLVM.replace(
+            "TOTAL                           100", "XOTAL          100")
+        two_totals = self.LLVM + self.LLVM.splitlines()[-1] + "\n"
+        bad_cols = self.LLVM.replace(
+            "TOTAL                           100                10",
+            "TOTAL                10")
+        no_lines = (
+            "Filename                      Regions    Missed "
+            "Regions     Cover    Functions  Missed Functions  "
+            "Executed    Branches   Missed Branches   Cover\n"
+            "------------------------------------------------------------------"
+            "--------------------------------------------------------------------------------------------------------------------\n"
+            "/src/a.cpp                       100                10"
+            "    90.00%          22                 2    90.91%"
+            "          12                 2    83.33%\n"
+            "------------------------------------------------------------------"
+            "--------------------------------------------------------------------------------------------------------------------\n"
+            "TOTAL                           100                10"
+            "    90.00%          22                 2    90.91%"
+            "          12                 2    83.33%\n")
+        missed_over = self.LLVM.replace(
+            "          59                 3", "          59                60")
+        cases = {
+            "no header": "just text\nTOTAL 1 2 3\n",
+            "two headers": self.LLVM + self.LLVM.splitlines()[0] + "\n",
+            "missing TOTAL": no_total,
+            "two TOTAL rows": two_totals,
+            "TOTAL column mismatch": bad_cols,
+            "no Lines group": no_lines,
+            "missed over total": missed_over,
+            "empty": "",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            for name, text in cases.items():
+                with self.subTest(case=name):
+                    r, _ = self.run_cov("llvm-cov-text", text, td,
+                                        "cov.txt")
+                    self.assertEqual(r.returncode, 1,
+                                     f"{name}: {r.stdout} {r.stderr}")
+
+
+class CompareCoverageToolTest(unittest.TestCase):
+    """tools/ingest.py compare-coverage: own metrics on stdin, the
+    named check's record as the argument."""
+
+    def run_cmp(self, own_lines, record):
+        with tempfile.TemporaryDirectory() as td:
+            if record is not None:
+                path = os.path.join(td, "other.json")
+                write_file(path, record)
+            else:
+                path = os.path.join(td, "missing.json")
+            return subprocess.run(
+                ["python3", INGEST_TOOL, "compare-coverage", path],
+                input=own_lines, capture_output=True, text=True,
+                timeout=30)
+
+    OWN = ("lines_covered\t56\nlines_total\t59\n"
+           "branches_covered\t10\nbranches_total\t12\n"
+           "warnings\t0\n")
+
+    def test_same(self):
+        rec = json.dumps({"metrics": {
+            "lines_covered": 56, "lines_total": 59,
+            "branches_covered": 10, "branches_total": 12}})
+        r = self.run_cmp(self.OWN, rec)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "RESULT\tsame\n")
+
+    def test_differs_lists_every_pair_in_order(self):
+        rec = json.dumps({"metrics": {
+            "lines_covered": 45, "lines_total": 48,
+            "branches_covered": 9, "branches_total": 12,
+            "functions_covered": 3, "functions_total": 4}})
+        own = self.OWN + "functions_covered\t3\nfunctions_total\t4\n"
+        r = self.run_cmp(own, rec)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(
+            r.stdout,
+            "RESULT\tdiffers\n"
+            "TEXT\tlines 56/59 vs 45/48, branches 10/12 vs 9/12\n")
+
+    def test_pairs_not_in_common_are_ignored(self):
+        """warnings and any non-coverage metric never compare."""
+        rec = json.dumps({"metrics": {
+            "lines_covered": 56, "lines_total": 59,
+            "warnings": 7, "tests": 3}})
+        r = self.run_cmp(self.OWN, rec)
+        self.assertEqual(r.stdout, "RESULT\tsame\n")
+
+    def test_cannot_without_metrics(self):
+        for rec in (None, "{}", '{"metrics": {}}',
+                    '{"metrics": {"lines_covered": "x"}}',
+                    "not json"):
+            with self.subTest(rec=rec):
+                r = self.run_cmp(self.OWN, rec)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout, "RESULT\tcannot\n")
+
+    def test_nothing_in_common(self):
+        rec = json.dumps({"metrics": {"tests": 3, "failures": 0}})
+        r = self.run_cmp(self.OWN, rec)
+        self.assertEqual(r.stdout, "RESULT\tnothing\n")
+
+    def test_bad_stdin_fails(self):
+        r = self.run_cmp("lines_covered\n", "{}")
+        self.assertEqual(r.returncode, 2)
+        r = self.run_cmp("lines_covered\tabc\n", "{}")
+        self.assertEqual(r.returncode, 2)
+
+    def test_usage_error(self):
+        r = subprocess.run(
+            ["python3", INGEST_TOOL, "compare-coverage"],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 2)
+
+
 class ToolsTsvToolTest(unittest.TestCase):
     """tools/ingest.py tools-tsv: the declared tool identity file -
     one name<TAB>path<TAB>version line per tool."""
@@ -821,7 +1137,8 @@ class IngestEngineTest(EngineTestCase):
                 "cppcheck\t-\tCppcheck 2.19.0\n")
 
     def vav_with_tools(self, name, entries):
-        """write_vav entries as (check, format, report[, tools])."""
+        """write_vav entries as (check, format, report[, tools
+        [, same_as]]); a falsy optional element skips its key."""
         vav = os.path.join(self.dir, name)
         os.makedirs(vav)
         lines = ['name = "ingest-%s"' % name, 'analyse = ["src"]', ""]
@@ -829,8 +1146,10 @@ class IngestEngineTest(EngineTestCase):
             check, fmt, rep = e[:3]
             lines += ["[[ingest]]", f'check = "{check}"',
                       f'format = "{fmt}"', f'report = "{rep}"']
-            if len(e) > 3:
+            if len(e) > 3 and e[3]:
                 lines.append(f'tools = "{e[3]}"')
+            if len(e) > 4 and e[4]:
+                lines.append(f'same_as = "{e[4]}"')
             lines.append("")
         write_file(os.path.join(vav, "project.toml"), "\n".join(lines))
         return vav
@@ -1051,6 +1370,169 @@ class IngestEngineTest(EngineTestCase):
             self.assertFalse(
                 os.path.exists(os.path.join(out, "ingest", check,
                                             "tools")))
+
+    # synthetic coverage reports: the cobertura root attributes are
+    # the published totals; the llvm table's TOTAL row gives
+    # (total, missed) per group, covered = total - missed
+    COBERTURA = (
+        '<?xml version="1.0" ?>\n'
+        '<coverage lines-covered="56" lines-valid="59" '
+        'branches-covered="10" branches-valid="12">\n'
+        '</coverage>\n')
+
+    LLVM_AGREE = (
+        "Filename                      Regions    Missed Regions"
+        "     Cover    Functions  Missed Functions  Executed"
+        "    Lines      Missed Lines     Cover    Branches"
+        "   Missed Branches   Cover\n"
+        "------------------------------------------------------------------"
+        "--------------------------------------------------------------------------------------------------------------------\n"
+        "/src/a.cpp                       100                10"
+        "    90.00%          22                 2    90.91%"
+        "          59                 3    94.92%          12"
+        "                 2    83.33%\n"
+        "------------------------------------------------------------------"
+        "--------------------------------------------------------------------------------------------------------------------\n"
+        "TOTAL                           100                10"
+        "    90.00%          22                 2    90.91%"
+        "          59                 3    94.92%          12"
+        "                 2    83.33%\n")
+
+    LLVM_DISAGREE = LLVM_AGREE.replace(
+        "          59                 3    94.92%          12"
+        "                 2    83.33%",
+        "          48                 3    93.75%          12"
+        "                 3    75.00%")
+
+    def coverage_from(self, name, llvm=None):
+        files = {"reports/cov-a.xml": self.COBERTURA}
+        if llvm is not None:
+            files["reports/cov-b.txt"] = llvm
+        return self.write_from(name, files)
+
+    def test_same_as_agree(self):
+        """Two reports of one measurement that agree: the later
+        check keeps OK and says so; the earlier record is
+        untouched."""
+        frm = self.coverage_from("from-sa", self.LLVM_AGREE)
+        vav = self.vav_with_tools("vav-sa", [
+            ("cov-a", "cobertura", "reports/cov-a.xml"),
+            ("cov-b", "llvm-cov-text", "reports/cov-b.txt",
+             None, "cov-a")])
+        out = os.path.join(self.dir, "out-sa")
+        r = self.run_ingest(out, frm=frm, vav=vav)
+        self.assertEqual(r.returncode, 0, r.stderr + read_status_text(out))
+        rec_b = self.read_record(out, "cov-b")
+        self.assertEqual(rec_b["verdict"], "OK")
+        self.assertEqual(
+            rec_b["detail"],
+            "lines 56/59, branches 10/12, functions 20/22; "
+            "same as cov-a")
+        self.assertEqual(
+            rec_b["metrics"],
+            {"lines_covered": 56, "lines_total": 59,
+             "branches_covered": 10, "branches_total": 12,
+             "functions_covered": 20, "functions_total": 22,
+             "warnings": 0})
+        self.assertIn("same as cov-a: yes\n",
+                      slurp(os.path.join(
+                          out, "ingest/cov-b/summary.txt")))
+        rec_a = self.read_record(out, "cov-a")
+        self.assertEqual(rec_a["verdict"], "OK")
+        self.assertEqual(rec_a["detail"], "lines 56/59, branches 10/12")
+        self.assertNotIn("same as", rec_a["detail"])
+
+    def test_same_as_disagree(self):
+        """Disagreement is a broken-evidence ERROR on the declaring
+        check only; its measured metrics stay on the record."""
+        frm = self.coverage_from("from-sd", self.LLVM_DISAGREE)
+        vav = self.vav_with_tools("vav-sd", [
+            ("cov-a", "cobertura", "reports/cov-a.xml"),
+            ("cov-b", "llvm-cov-text", "reports/cov-b.txt",
+             None, "cov-a")])
+        out = os.path.join(self.dir, "out-sd")
+        r = self.run_ingest(out, frm=frm, vav=vav)
+        self.assertEqual(r.returncode, 2, r.stderr + read_status_text(out))
+        rec_b = self.read_record(out, "cov-b")
+        self.assertEqual(rec_b["verdict"], "ERROR")
+        self.assertEqual(
+            rec_b["detail"],
+            "disagrees with cov-a: lines 45/48 vs 56/59, "
+            "branches 9/12 vs 10/12")
+        # the metrics were measured: they stay on the ERROR record
+        self.assertEqual(rec_b["metrics"]["lines_covered"], 45)
+        self.assertEqual(rec_b["metrics"]["lines_total"], 48)
+        self.assertIn(
+            "same as cov-a: no - lines 45/48 vs 56/59, "
+            "branches 9/12 vs 10/12\n",
+            slurp(os.path.join(out, "ingest/cov-b/summary.txt")))
+        # the named check's own verdict is not changed
+        rec_a = self.read_record(out, "cov-a")
+        self.assertEqual(rec_a["verdict"], "OK")
+        self.assertEqual(rec_a["detail"], "lines 56/59, branches 10/12")
+
+    def test_same_as_named_check_errored(self):
+        """A named check that ended ERROR has no metrics: cannot
+        compare."""
+        frm = self.write_from("from-se", {"reports/cov-b.txt":
+                                          self.LLVM_AGREE})
+        vav = self.vav_with_tools("vav-se", [
+            ("cov-a", "cobertura", "reports/cov-a.xml"),
+            ("cov-b", "llvm-cov-text", "reports/cov-b.txt",
+             None, "cov-a")])
+        out = os.path.join(self.dir, "out-se")
+        r = self.run_ingest(out, frm=frm, vav=vav)
+        self.assertEqual(r.returncode, 2, r.stderr + read_status_text(out))
+        rec_a = self.read_record(out, "cov-a")
+        self.assertEqual(rec_a["verdict"], "ERROR")
+        self.assertIn("report missing", rec_a["detail"])
+        rec_b = self.read_record(out, "cov-b")
+        self.assertEqual(rec_b["verdict"], "ERROR")
+        self.assertEqual(rec_b["detail"], "cannot compare with cov-a")
+        self.assertIn("same as cov-a: no\n",
+                      slurp(os.path.join(
+                          out, "ingest/cov-b/summary.txt")))
+
+    def test_same_as_not_compared_when_not_ok(self):
+        """An ERROR verdict of the declaring check is not compared:
+        there is no measurement to stand behind."""
+        frm = self.write_from("from-sn", {
+            "reports/cov-a.xml": self.COBERTURA,
+            "reports/cov-b.xml":
+                '<coverage lines-covered="0" lines-valid="0"/>\n'})
+        vav = self.vav_with_tools("vav-sn", [
+            ("cov-a", "cobertura", "reports/cov-a.xml"),
+            ("cov-b", "cobertura", "reports/cov-b.xml",
+             None, "cov-a")])
+        out = os.path.join(self.dir, "out-sn")
+        r = self.run_ingest(out, frm=frm, vav=vav)
+        self.assertEqual(r.returncode, 2, r.stderr + read_status_text(out))
+        rec_b = self.read_record(out, "cov-b")
+        self.assertEqual(rec_b["verdict"], "ERROR")
+        self.assertEqual(rec_b["detail"], "no lines in the report")
+        self.assertNotIn("same as",
+                         slurp(os.path.join(
+                             out, "ingest/cov-b/summary.txt")))
+
+    def test_coverage_without_same_as(self):
+        frm = self.write_from("from-c", {
+            "reports/cov-a.xml": self.COBERTURA,
+            "reports/cov-b.txt": self.LLVM_AGREE})
+        vav = self.vav_with_tools("vav-c", [
+            ("cov-a", "cobertura", "reports/cov-a.xml"),
+            ("cov-b", "llvm-cov-text", "reports/cov-b.txt")])
+        out = os.path.join(self.dir, "out-c")
+        r = self.run_ingest(out, frm=frm, vav=vav)
+        self.assertEqual(r.returncode, 0, r.stderr + read_status_text(out))
+        rec_b = self.read_record(out, "cov-b")
+        self.assertEqual(rec_b["verdict"], "OK")
+        self.assertEqual(
+            rec_b["detail"],
+            "lines 56/59, branches 10/12, functions 20/22")
+        self.assertNotIn("same as", rec_b["detail"])
+        self.assertNotIn("same as",
+                         slurp(os.path.join(
+                             out, "ingest/cov-b/summary.txt")))
 
     def test_flag_rules(self):
         out = os.path.join(self.dir, "out-fg")

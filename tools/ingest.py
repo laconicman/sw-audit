@@ -3,14 +3,18 @@
 
 Usage: ingest.py <format> <report> --summary <out>
        ingest.py tools-tsv <file>
+       ingest.py compare-coverage <other-record.json>
 
 Formats: "diagnostics-text" (the "file:line[:col]: severity: message
-[id]" text cppcheck --template=gcc, GCC and clang-tidy print) and
-"junit" (a JUnit XML test report, parsed by junit_summary.py).
-"tools-tsv" is not a report format: it validates a declared tool
-identity file - one "name<TAB>path<TAB>version" line per tool, the
-shape of the tool lines in logs/versions.txt - and prints the
-validated lines back.
+[id]" text cppcheck --template=gcc, GCC and clang-tidy print), "junit"
+(a JUnit XML test report, parsed by junit_summary.py), "cobertura" (a
+Cobertura XML coverage report) and "llvm-cov-text" (the table llvm-cov
+report prints). "tools-tsv" is not a report format: it validates a
+declared tool identity file - one "name<TAB>path<TAB>version" line per
+tool, the shape of the tool lines in logs/versions.txt - and prints
+the validated lines back. "compare-coverage" is not a report format
+either: it compares the coverage metrics on stdin ("name<TAB>int"
+lines, the record_metrics contract) with another check's record.
 
 ГОСТ Р МЭК 60880-2010, 14.3.3 «Управление конфигурацией инструментальной программы», п. 14.3.3.1
 (paraphrase: every tool is under configuration management so that it can be fully identified - name, version, variant and configuration)
@@ -22,6 +26,7 @@ read, 2 on bad arguments.
 """
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -31,6 +36,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from cppcheck_summary import (  # noqa: E402
     CHECKERS_REPORT_ID, INCOMPLETE_IDS)
+import criteria  # noqa: E402
 import junit_summary  # noqa: E402
 
 VERDICTS = ("OK", "FINDINGS", "FAIL", "ERROR")
@@ -285,6 +291,307 @@ def cmd_junit(path, summary_path):
     return 0
 
 
+# --- coverage formats -------------------------------------------------
+#
+# ГОСТ Р МЭК 60880-2010, 8.2.1 «План верификации», п. 8.2.1.7
+# (paraphrase: the verification plan must define the objective
+# evidence needed to confirm the extent of testing - a published
+# coverage report is that evidence; two published numbers for one
+# measurement that disagree are not objective evidence of either, so
+# same_as reports the disagreement and does not pick one)
+#
+# Both formats reduce to the same metric pairs the engine's own cov
+# step records - lines/branches/functions covered and total - and the
+# same verdict shape: ERROR when no lines were measured, else OK with
+# the cov step's "lines C/T, branches C/T[, functions C/T]" detail.
+# There is no FINDINGS/FAIL: thresholds are the criteria step's
+# business, not ingest's.
+
+# metric pairs a coverage report can carry, in the fixed order they
+# are compared, detailed and summarised
+_COV_PAIRS = ("lines", "branches", "functions")
+
+
+def _cov_int(text, what):
+    """-> int of a strictly non-negative decimal attribute or table
+    cell; raises ValueError."""
+    if not re.fullmatch(r"\d+", text):
+        raise ValueError(f"{what} {text!r} is not a non-negative "
+                         "integer")
+    return int(text)
+
+
+def _cov_pair(c, t, what):
+    """-> (covered, total) after the covered <= total check."""
+    if c > t:
+        raise ValueError(f"{what}: covered {c} exceeds total {t}")
+    return c, t
+
+
+def _cov_percent(covered, total):
+    """'C/T (P.PP %)' truncated like criteria._percent; a zero total
+    has no percent, so it prints bare 'C/T'."""
+    if total == 0:
+        return f"{covered}/{total}"
+    return criteria._percent(covered, total)
+
+
+def _coverage_result(fmt, pairs, warning_lines, summary_path):
+    """pairs: {thing: (covered, total)} with 'lines' always present;
+    warning_lines: list of verbatim warning lines or None (not a
+    llvm-cov-text report). -> exit code; prints the verdict contract
+    and writes the summary."""
+    metrics = []
+    for key in _COV_PAIRS:
+        if key in pairs:
+            c, t = pairs[key]
+            metrics += [(key + "_covered", c), (key + "_total", t)]
+    if warning_lines is not None:
+        metrics.append(("warnings", len(warning_lines)))
+
+    lc, lt = pairs["lines"]
+    if lt == 0:
+        verdict = "ERROR"
+        detail = "no lines in the report"
+    else:
+        verdict = "OK"
+        parts = [f"lines {lc}/{lt}"]
+        for key in ("branches", "functions"):
+            if key in pairs:
+                c, t = pairs[key]
+                parts.append(f"{key} {c}/{t}")
+        detail = ", ".join(parts)
+
+    lines = [fmt]
+    for key in _COV_PAIRS:
+        if key in pairs:
+            c, t = pairs[key]
+            lines.append(f"{key}: {_cov_percent(c, t)}")
+    if warning_lines is not None:
+        lines += warning_lines
+    _write_summary(summary_path, "\n".join(lines) + "\n")
+
+    print(f"{verdict}\t{detail}")
+    for name, value in metrics:
+        print(f"{name}\t{value}")
+    return 0
+
+
+def parse_cobertura(path):
+    """-> {'lines': (c, t), 'branches': (c, t)|None}; raises
+    ValueError with a one-line reason."""
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read()
+    except OSError as exc:
+        raise ValueError(f"cannot read {path}: {exc}")
+    # a DOCTYPE may carry an external identifier only - expat never
+    # fetches it; an internal subset or any entity declaration is
+    # rejected before parsing
+    pos = raw.upper().find(b"<!DOCTYPE")
+    if pos >= 0:
+        end = raw.find(b">", pos)
+        decl = raw[pos:end if end >= 0 else len(raw)]
+        if b"[" in decl or b"ENTITY" in decl.upper():
+            raise ValueError(
+                f"{path}: DOCTYPE with internal subset or entities")
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError as exc:
+        raise ValueError(f"{path}: not XML: {exc}")
+    if root.tag.rsplit("}", 1)[-1] != "coverage":
+        raise ValueError(f"{path}: root element is not coverage")
+
+    def attr(name, required):
+        value = root.get(name)
+        if value is None:
+            if required:
+                raise ValueError(f"{path}: missing {name} attribute")
+            return None
+        return _cov_int(value, f"{path}: {name}")
+
+    lc = attr("lines-covered", True)
+    lt = attr("lines-valid", True)
+    pairs = {"lines": _cov_pair(lc, lt, "lines")}
+    bc = attr("branches-covered", False)
+    bt = attr("branches-valid", False)
+    if (bc is None) != (bt is None):
+        raise ValueError(f"{path}: branches-covered and "
+                         "branches-valid must come as a pair")
+    if bc is not None:
+        pairs["branches"] = _cov_pair(bc, bt, "branches")
+    return pairs
+
+
+_LLVM_THINGS = ("Regions", "Functions", "Lines", "Branches")
+_LLVM_PCTS = ("Cover", "Executed")
+
+
+def parse_llvm_cov_text(path):
+    """-> {'lines': (c, t), 'branches': (c, t)|None,
+    'functions': (c, t)|None, 'warnings': [lines]}; raises ValueError
+    with a one-line reason."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError as exc:
+        raise ValueError(f"cannot read {path}: {exc}")
+    lines = strip_ansi(text).splitlines()
+    headers = [i for i, ln in enumerate(lines)
+               if ln.startswith("Filename")]
+    if len(headers) != 1:
+        raise ValueError(f"{path}: expected exactly one header line, "
+                         f"found {len(headers)}")
+    hi = headers[0]
+    warnings = [ln for ln in lines[:hi] if ln.startswith("warning:")]
+    cols = re.split(r" {2,}", lines[hi].strip())
+    # groups of three columns per measured thing: the total, its
+    # "Missed" count and a percent column (Cover or Executed)
+    groups = {}
+    i = 1  # cols[0] is "Filename"
+    while i < len(cols):
+        thing = cols[i]
+        if thing not in _LLVM_THINGS:
+            raise ValueError(f"{path}: unexpected column {thing!r}")
+        if thing in groups:
+            raise ValueError(f"{path}: duplicate {thing} columns")
+        if i + 2 >= len(cols) \
+                or cols[i + 1] != f"Missed {thing}" \
+                or cols[i + 2] not in _LLVM_PCTS:
+            raise ValueError(f"{path}: malformed {thing} column group")
+        groups[thing] = (i, i + 1)
+        i += 3
+    if "Lines" not in groups:
+        raise ValueError(f"{path}: no Lines column group")
+    ncols = len(cols)
+    total_rows = []
+    for ln in lines[hi + 1:]:
+        cells = re.split(r" {2,}", ln.strip())
+        if cells and cells[0] == "TOTAL":
+            total_rows.append(cells)
+    if len(total_rows) != 1:
+        raise ValueError(f"{path}: expected exactly one TOTAL row, "
+                         f"found {len(total_rows)}")
+    cells = total_rows[0]
+    if len(cells) != ncols:
+        raise ValueError(f"{path}: TOTAL row has {len(cells)} columns, "
+                         f"header has {ncols}")
+    pairs = {}
+    for thing, (ti, mi) in groups.items():
+        if thing == "Regions":
+            continue  # regions are not recorded
+        total = _cov_int(cells[ti], f"{path}: TOTAL {thing}")
+        missed = _cov_int(cells[mi], f"{path}: TOTAL Missed {thing}")
+        if missed > total:
+            raise ValueError(f"{path}: TOTAL Missed {thing} {missed} "
+                             f"exceeds {thing} {total}")
+        pairs[thing.lower()] = (total - missed, total)
+    return pairs, warnings
+
+
+def cmd_cobertura(path, summary_path):
+    try:
+        pairs = parse_cobertura(path)
+    except ValueError as exc:
+        print(f"ingest.py: {exc}", file=sys.stderr)
+        return 1
+    return _coverage_result("cobertura", pairs, None, summary_path)
+
+
+def cmd_llvm_cov_text(path, summary_path):
+    try:
+        pairs, warnings = parse_llvm_cov_text(path)
+    except ValueError as exc:
+        print(f"ingest.py: {exc}", file=sys.stderr)
+        return 1
+    return _coverage_result("llvm-cov-text", pairs, warnings,
+                            summary_path)
+
+
+_COV_COMPARE_PAIRS = ("lines", "branches", "functions")
+
+
+def _metrics_dict(raw):
+    """-> {name: int} of non-negative int metrics, or None."""
+    if not isinstance(raw, dict):
+        return None
+    out = {}
+    for name, value in raw.items():
+        if type(value) is not int or value < 0:
+            return None
+        out[name] = value
+    return out
+
+
+def _cov_pairs_of(metrics):
+    """-> {thing: (covered, total)} for the coverage pairs a metrics
+    dict carries completely."""
+    pairs = {}
+    for key in _COV_COMPARE_PAIRS:
+        c = metrics.get(key + "_covered")
+        t = metrics.get(key + "_total")
+        if type(c) is int and type(t) is int and c >= 0 and t >= 0:
+            pairs[key] = (c, t)
+    return pairs
+
+
+def cmd_compare_coverage(argv):
+    """compare-coverage <other-record.json>: the declaring check's
+    coverage metrics arrive on stdin as 'name<TAB>int' lines. Prints
+    'RESULT\t<same|differs|cannot|nothing>' and, for differs, a
+    'TEXT\t<pair> <own> vs <other>, ...' line in the fixed pair
+    order."""
+    if len(argv) != 1:
+        print("usage: ingest.py compare-coverage <other-record.json>",
+              file=sys.stderr)
+        return 2
+    own = {}
+    for line in sys.stdin.read().splitlines():
+        if not line:
+            continue
+        name, sep, value = line.partition("\t")
+        if not sep:
+            print(f"ingest.py: bad metric line {line!r}",
+                  file=sys.stderr)
+            return 2
+        try:
+            own[name] = int(value)
+        except ValueError:
+            print(f"ingest.py: bad metric value {value!r}",
+                  file=sys.stderr)
+            return 2
+    try:
+        with open(argv[0], encoding="utf-8") as fh:
+            rec = json.load(fh)
+    except (OSError, ValueError):
+        rec = None
+    other = _metrics_dict(rec.get("metrics")) if isinstance(
+        rec, dict) else None
+    if not other:
+        # the named check has no usable metrics - it ended ERROR or
+        # its record is unreadable
+        print("RESULT\tcannot")
+        return 0
+    own_pairs = _cov_pairs_of(own)
+    other_pairs = _cov_pairs_of(other)
+    common = [k for k in _COV_COMPARE_PAIRS
+              if k in own_pairs and k in other_pairs]
+    if not common:
+        print("RESULT\tnothing")
+        return 0
+    diffs = [k for k in common if own_pairs[k] != other_pairs[k]]
+    if not diffs:
+        print("RESULT\tsame")
+        return 0
+    text = ", ".join(
+        f"{k} {own_pairs[k][0]}/{own_pairs[k][1]} vs "
+        f"{other_pairs[k][0]}/{other_pairs[k][1]}"
+        for k in diffs)
+    print("RESULT\tdiffers")
+    print(f"TEXT\t{text}")
+    return 0
+
+
 def _write_summary(path, text):
     directory = os.path.dirname(path)
     if directory:
@@ -370,17 +677,26 @@ def cmd_tools_tsv(argv):
 def main(argv):
     if argv[:1] == ["tools-tsv"]:
         return cmd_tools_tsv(argv[1:])
+    if argv[:1] == ["compare-coverage"]:
+        return cmd_compare_coverage(argv[1:])
     ap = argparse.ArgumentParser(
         prog="ingest.py",
         description="judge one foreign CI report for sw-audit ingest")
-    ap.add_argument("format", choices=("diagnostics-text", "junit"))
+    ap.add_argument(
+        "format",
+        choices=("diagnostics-text", "junit", "cobertura",
+                 "llvm-cov-text"))
     ap.add_argument("report")
     ap.add_argument("--summary", required=True)
     args = ap.parse_args(argv)
 
     if args.format == "diagnostics-text":
         return cmd_diagnostics(args.report, args.summary)
-    return cmd_junit(args.report, args.summary)
+    if args.format == "junit":
+        return cmd_junit(args.report, args.summary)
+    if args.format == "cobertura":
+        return cmd_cobertura(args.report, args.summary)
+    return cmd_llvm_cov_text(args.report, args.summary)
 
 
 if __name__ == "__main__":
