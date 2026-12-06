@@ -20,6 +20,9 @@ verifier policy:
   unanalysed = ["app", "tests"]
   uncovered = ["app", "tests"]
   untested = ["locker-app"]
+  criteria.coverage.lines = 60
+  criteria.coverage.branches = 70
+  criteria.coverage.functions = not set
 environment:
   SAN_CC=gcc
   SAN_CXX=g++
@@ -40,4 +43,4 @@ environment:
   CPLUS_INCLUDE_PATH=
   LIBRARY_PATH=
 tree sha256 515904658d2620644d4624d6213e8ce27f8e0a33230ca1241f3c30b7d33a592a
-vav sha256 fad7629cba81a33c934a16703f324e024547280dba63d6ee2845a5cf4a826dd2
+vav sha256 c408ff7a1e39ecbad4f55d16b1e1e38993a99c143a7e63750b2859690e83ee03

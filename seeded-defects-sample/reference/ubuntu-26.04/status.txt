@@ -9,4 +9,5 @@ cov        OK lines 162/251, branches 89/144
 san        FAIL test failure or sanitizer report
 symbols    OK 9 executables
 scope      OK scope complete
+criteria   FAIL criteria not met: 1 of 2
 provenance OK 
