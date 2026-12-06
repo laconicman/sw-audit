@@ -40,5 +40,5 @@
 35. Criteria are evaluated even when the tests failed in the coverage build - a `cov` FAIL still carries metrics, and the `cov` verdict itself reports the test failures.
 36. `ingest` runs have no `criteria` step: ingested coverage checks record their totals and `same_as` can cross-check two reports of one measurement, but no threshold is applied to them - the `criteria` step is part of `all` runs only.
 37. For `cobertura` the recorded totals are the root element's `lines-*`/`branches-*` attributes as the producer published them, not recomputed from the `<line>` elements: a report whose attributes disagree with its own lines is taken at its word.
-38. For `llvm-cov-text` the Regions group is parsed for column alignment but not recorded: only lines, branches and functions reach the metrics.
+38. For `llvm-cov-text` the Regions, Instantiations and MC/DC Conditions groups are parsed for column alignment but not recorded: only lines, branches and functions reach the metrics.
 39. `same_as` compares the coverage totals only: two reports that agree in the lines/branches/functions totals but differ per file or per function pass the comparison.

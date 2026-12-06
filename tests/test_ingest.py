@@ -621,10 +621,18 @@ TOTAL                           100                10    90.00%          22     
     def test_llvm_cov_text_rejections(self):
         no_total = self.LLVM.replace(
             "TOTAL                           100", "XOTAL          100")
-        two_totals = self.LLVM + self.LLVM.splitlines()[-1] + "\n"
         bad_cols = self.LLVM.replace(
             "TOTAL                           100                10",
             "TOTAL                10")
+        # the divider before the TOTAL row, the table's second one
+        llvm_lines = self.LLVM.splitlines()
+        div_idx = [i for i, ln in enumerate(llvm_lines)
+                   if set(ln.strip()) == {"-"}]
+        no_second_divider = "\n".join(
+            ln for i, ln in enumerate(llvm_lines)
+            if i != div_idx[-1]) + "\n"
+        # the table ends at its last divider: no row follows it
+        no_row_after = "\n".join(llvm_lines[:div_idx[-1] + 1]) + "\n"
         no_lines = (
             "Filename                      Regions    Missed "
             "Regions     Cover    Functions  Missed Functions  "
@@ -643,10 +651,13 @@ TOTAL                           100                10    90.00%          22     
             "          59                 3", "          59                60")
         cases = {
             "no header": "just text\nTOTAL 1 2 3\n",
-            "two headers": self.LLVM + self.LLVM.splitlines()[0] + "\n",
+            "header without divider":
+                self.LLVM.splitlines()[0] + "\n" +
+                self.LLVM.splitlines()[2] + "\n",
             "missing TOTAL": no_total,
-            "two TOTAL rows": two_totals,
             "TOTAL column mismatch": bad_cols,
+            "no second divider": no_second_divider,
+            "no row after last divider": no_row_after,
             "no Lines group": no_lines,
             "missed over total": missed_over,
             "empty": "",
@@ -658,6 +669,77 @@ TOTAL                           100                10    90.00%          22     
                                         "cov.txt")
                     self.assertEqual(r.returncode, 1,
                                      f"{name}: {r.stdout} {r.stderr}")
+
+    def test_llvm_cov_text_source_names_are_not_structure(self):
+        """A source file named Filename.cpp or TOTAL is a table row,
+        not the header or the aggregate row: those are located by
+        the dividers."""
+        with tempfile.TemporaryDirectory() as td:
+            text = (
+                "Filename    Lines    Missed Lines    Cover\n"
+                "--------------------------------------------\n"
+                "Filename.cpp   48    3    93.75%\n"
+                "TOTAL           48    3    93.75%\n"
+                "TOTAL  x        99    9    90.00%\n"
+                "--------------------------------------------\n"
+                "TOTAL           48    3    93.75%\n")
+            r, _ = self.run_cov("llvm-cov-text", text, td, "cov.txt")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.splitlines()[0],
+                             "OK\tlines 45/48")
+            self.assertIn("lines_covered\t45", r.stdout.splitlines())
+            self.assertIn("lines_total\t48", r.stdout.splitlines())
+
+    def test_llvm_cov_text_trailing_text_ignored(self):
+        with tempfile.TemporaryDirectory() as td:
+            text = self.LLVM + "\nCoverage: 94.92%\n\n"
+            r, _ = self.run_cov("llvm-cov-text", text, td, "cov.txt")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout.splitlines()[0],
+                             "OK\tlines 56/59, branches 10/12, "
+                             "functions 20/22")
+
+    def test_llvm_cov_text_optional_groups(self):
+        """--show-instantiation-summary and --show-mcdc-summary add
+        column groups that are aligned but never recorded."""
+        inst = (
+            "    Instantiations  Missed Insts.  Executed")
+        mcdc = ("    MC/DC Conditions  Missed Conditions  Cover")
+        cells_i = "          100                20    80.00%"
+        cells_m = "          200                40    80.00%"
+
+        def table(extra_head, extra_cells):
+            head = self.LLVM.splitlines()[0] + extra_head + "\n"
+            body = []
+            for ln in self.LLVM.splitlines()[1:]:
+                if set(ln.strip()) == {"-"}:
+                    body.append(ln + "\n")
+                elif ln.startswith(("/src", "TOTAL")):
+                    body.append(ln + extra_cells + "\n")
+                else:
+                    body.append(ln + "\n")
+            return head + "".join(body)
+
+        with tempfile.TemporaryDirectory() as td:
+            for name, extra_head, extra_cells in (
+                    ("instantiations", inst, cells_i),
+                    ("mcdc", mcdc, cells_m),
+                    ("both", inst + mcdc, cells_i + cells_m)):
+                with self.subTest(groups=name):
+                    r, _ = self.run_cov(
+                        "llvm-cov-text",
+                        table(extra_head, extra_cells), td,
+                        "cov.txt")
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    out = r.stdout.splitlines()
+                    self.assertEqual(
+                        out,
+                        ["OK\tlines 56/59, branches 10/12, "
+                         "functions 20/22",
+                         "lines_covered\t56", "lines_total\t59",
+                         "branches_covered\t10", "branches_total\t12",
+                         "functions_covered\t20", "functions_total\t22",
+                         "warnings\t0"])
 
 
 class CompareCoverageToolTest(unittest.TestCase):

@@ -426,40 +426,78 @@ def parse_cobertura(path):
     return pairs
 
 
-_LLVM_THINGS = ("Regions", "Functions", "Lines", "Branches")
+# column groups llvm-cov report can print: the total column, its
+# "Missed" column (not always "Missed <Thing>") and a percent column
+# (Cover or Executed). --show-instantiation-summary adds
+# Instantiations, --show-mcdc-summary adds MC/DC Conditions; like
+# Regions they are parsed for alignment but never recorded.
+_LLVM_GROUPS = {
+    "Regions": "Missed Regions",
+    "Functions": "Missed Functions",
+    "Lines": "Missed Lines",
+    "Branches": "Missed Branches",
+    "Instantiations": "Missed Insts.",
+    "MC/DC Conditions": "Missed Conditions",
+}
+_LLVM_SKIP = frozenset(
+    {"Regions", "Instantiations", "MC/DC Conditions"})
 _LLVM_PCTS = ("Cover", "Executed")
+
+
+def _is_divider(line):
+    """A table divider: only '-' characters, at least 3."""
+    s = line.strip()
+    return len(s) >= 3 and set(s) == {"-"}
 
 
 def parse_llvm_cov_text(path):
     """-> {'lines': (c, t), 'branches': (c, t)|None,
     'functions': (c, t)|None, 'warnings': [lines]}; raises ValueError
-    with a one-line reason."""
+    with a one-line reason.
+
+    The table is located by its structure, not by names alone - a
+    source file may be called Filename.cpp or TOTAL: the header is
+    the first line whose first column is exactly "Filename" and
+    which a divider line follows; the aggregate row is the first
+    non-empty line after the table's last divider, and its first
+    cell must be "TOTAL". Source rows between the dividers are not
+    inspected."""
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
             text = fh.read()
     except OSError as exc:
         raise ValueError(f"cannot read {path}: {exc}")
     lines = strip_ansi(text).splitlines()
-    headers = [i for i, ln in enumerate(lines)
-               if ln.startswith("Filename")]
-    if len(headers) != 1:
-        raise ValueError(f"{path}: expected exactly one header line, "
-                         f"found {len(headers)}")
-    hi = headers[0]
+    header = None
+    saw_filename = False
+    for i in range(len(lines) - 1):
+        cells = re.split(r" {2,}", lines[i].strip())
+        if not cells or cells[0] != "Filename":
+            continue
+        saw_filename = True
+        if _is_divider(lines[i + 1]):
+            header = i
+            break
+    if header is None:
+        if saw_filename:
+            raise ValueError(f"{path}: no divider after the header "
+                             "line")
+        raise ValueError(f"{path}: no header line")
+    hi = header
     warnings = [ln for ln in lines[:hi] if ln.startswith("warning:")]
     cols = re.split(r" {2,}", lines[hi].strip())
-    # groups of three columns per measured thing: the total, its
-    # "Missed" count and a percent column (Cover or Executed)
+    # groups of three columns per measured thing
     groups = {}
     i = 1  # cols[0] is "Filename"
     while i < len(cols):
         thing = cols[i]
-        if thing not in _LLVM_THINGS:
+        missed = _LLVM_GROUPS.get(thing)
+        if missed is None:
             raise ValueError(f"{path}: unexpected column {thing!r}")
         if thing in groups:
             raise ValueError(f"{path}: duplicate {thing} columns")
         if i + 2 >= len(cols) \
-                or cols[i + 1] != f"Missed {thing}" \
+                or cols[i + 1] != missed \
                 or cols[i + 2] not in _LLVM_PCTS:
             raise ValueError(f"{path}: malformed {thing} column group")
         groups[thing] = (i, i + 1)
@@ -467,22 +505,31 @@ def parse_llvm_cov_text(path):
     if "Lines" not in groups:
         raise ValueError(f"{path}: no Lines column group")
     ncols = len(cols)
-    total_rows = []
-    for ln in lines[hi + 1:]:
-        cells = re.split(r" {2,}", ln.strip())
-        if cells and cells[0] == "TOTAL":
-            total_rows.append(cells)
-    if len(total_rows) != 1:
-        raise ValueError(f"{path}: expected exactly one TOTAL row, "
-                         f"found {len(total_rows)}")
-    cells = total_rows[0]
+    # a table needs at least two dividers: after the header and
+    # before the TOTAL row; the aggregate row is the first non-empty
+    # line after the last one
+    dividers = [i for i in range(hi + 1, len(lines))
+                if _is_divider(lines[i])]
+    if len(dividers) < 2:
+        raise ValueError(f"{path}: no divider before the TOTAL row")
+    row = None
+    for j in range(dividers[-1] + 1, len(lines)):
+        if lines[j].strip():
+            row = lines[j]
+            break
+    if row is None:
+        raise ValueError(f"{path}: no row after the last divider")
+    cells = re.split(r" {2,}", row.strip())
+    if not cells or cells[0] != "TOTAL":
+        raise ValueError(f"{path}: expected a TOTAL row after the "
+                         "last divider")
     if len(cells) != ncols:
         raise ValueError(f"{path}: TOTAL row has {len(cells)} columns, "
                          f"header has {ncols}")
     pairs = {}
     for thing, (ti, mi) in groups.items():
-        if thing == "Regions":
-            continue  # regions are not recorded
+        if thing in _LLVM_SKIP:
+            continue  # alignment only; not recorded
         total = _cov_int(cells[ti], f"{path}: TOTAL {thing}")
         missed = _cov_int(cells[mi], f"{path}: TOTAL Missed {thing}")
         if missed > total:
