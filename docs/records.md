@@ -22,6 +22,7 @@ Written by `tools/record.py step`, called from `set_status` for every verdict a 
   | `san` | `tests`, `failures`, `errors`, `skipped`, `sanitizer_reports` |
   | `symbols` | `executables`, `unhardened` |
   | `scope` | `unanalysed`, `unanalysed_beyond`, `uncovered`, `uncovered_beyond`, `untested`, `untested_beyond`, `tree_files` |
+  | `criteria` | `criteria_set`, `criteria_met`, `criteria_unmet` (only on `OK`/`FAIL`; an `ERROR` "cannot evaluate" records none) |
   | ingest `diagnostics-text` check | `findings_located`, `findings_unlocated`, `incomplete`, `unparsed` |
   | ingest `junit` check | `tests`, `failures`, `errors`, `skipped` |
 

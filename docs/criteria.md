@@ -1,0 +1,63 @@
+# Coverage criteria
+
+ГОСТ Р МЭК 60880-2010, 8.2.1 «План верификации», п. 8.2.1.6
+(paraphrase: the tests must give an extensive check of the software; among the criteria the plan includes, test coverage criteria are the most important)
+
+ГОСТ Р МЭК 60880-2010, 8.2.1 «План верификации», п. 8.2.1.7
+(paraphrase: the verification plan must define the objective evidence needed to confirm the extent of testing; for this purpose the coverage criteria chosen for the project, selected according to the project, must be justified and documented)
+
+The `criteria` step judges the coverage totals of the `cov` step against thresholds fixed in the verifier policy before the measurement - a verdict by a criterion set in advance, distinct from a finding, a broken check or a missing report. The criteria live in `policy.toml` because the verification plan must contain them: the tests must give an extensive check of the software, and among the criteria a plan includes the coverage criteria are the most important. They are set before the run and are part of the reference basis through `versions.txt`; they are reported even when absent - "no criterion set" is stated, not passed silently - because the plan must define the objective evidence for the extent of testing and the chosen coverage criteria must be justified and documented. What the engine does not provide is the justification itself: the numbers are the verifier's, recorded and applied but never judged. For choosing them the standard points to its annex E - приложение Е (справочное) «Верификация и тестирование программного обеспечения»; the engine reads the choice, it does not make it.
+
+The step runs after `scope` and before `provenance`, needs no external tool beyond python3, and its verdicts are `OK`, `FAIL` and `ERROR`.
+
+## The policy
+
+`policy.toml` in `--vav`, beside `project.toml`, is optional; an absent file or table means no criterion is set:
+
+```toml
+[criteria.coverage]
+lines = 100        # minimum percent of lines covered
+branches = 90.5
+functions = 100
+```
+
+The key set is closed: top level only `scope` and `criteria`, inside `criteria` only `coverage`, inside it only `lines`, `branches` and `functions` - each an optional TOML integer or float from 0 to 100 (a bool, a string, a value outside the range or a non-finite number is rejected with exit 2 before any step runs, exactly like a bad `scope` entry). An unset key means the metric is measured and reported but has no criterion. The effective values are written into `logs/versions.txt` between the project description and the environment blocks, so they are part of the reference basis; `policy.toml` itself is covered by the `vav` digest like everything else in `--vav`.
+
+## What is measured
+
+A criterion is evaluated on the totals of the coverage report over the `analyse` directories - the `lines_*`, `branches_*` and `functions_*` metrics of `<out>/records/cov.json`, the same numbers the `cov` step's summary prints. There are no per-module or per-file criteria. A tool's own threshold flag (`gcovr --fail-under-line` and the like) is not used and is not an acceptance criterion: the engine compares the report's totals with the policy's numbers itself. A `cov` verdict of `FAIL` - the tests failed in the coverage build - still carries metrics, and they are evaluated: the `cov` step's own verdict already says the tests failed.
+
+A metric counts as measured only when the cov record exists, carries `metrics`, and holds both `*_covered` and `*_total` of that metric as non-negative integers. `covered == total == 0` is a measurement of zero, not a missing one.
+
+## Evaluation and the summary
+
+A criterion is met exactly when `covered*100 >= target*total`, computed on `Decimal` arithmetic taken from the policy value's string form - never a float comparison, so `2/3` meets `66.66` but not `66.67`. The displayed percent is `covered*10000 // total` truncated to two decimals, so `99.999 %` never prints as `100.00`.
+
+`<out>/logs/criteria-summary.txt` is deterministic, one line per metric in fixed order, then the counts:
+
+```
+criteria summary
+coverage lines: 162/251 (64.54 %), criterion >= 60 %: met
+coverage branches: 89/144 (61.80 %), criterion >= 70 %: not met
+coverage functions: 30/40 (75.00 %): measurement, no criterion
+criteria set: 2, met: 1, not met: 1
+```
+
+The possible line shapes are `C/T (P.PP %), criterion >= V %: met|not met`, `C/T (P.PP %): measurement, no criterion`, `no measurement, no criterion`, `no measurement, criterion >= V %: cannot evaluate` and `0/0, criterion >= V %: cannot evaluate` (`0/0` when `total` is 0). A criterion that cannot be evaluated is counted in `set` but in neither `met` nor `not met`.
+
+## Verdicts
+
+- `ERROR` "cannot evaluate: coverage lines, coverage branches" - the metrics that could not be evaluated, in fixed order: no cov record, no metrics, a missing pair, or `total == 0`, each with a criterion set;
+- `FAIL` "criteria not met: N of M" - at least one set criterion measured below its target;
+- `OK` "criteria met: N of M" - every set criterion met;
+- `OK` "no criterion set" - nothing configured; the measurements are still listed.
+
+The step records the metrics `criteria_set`, `criteria_met` and `criteria_unmet` on `OK` and `FAIL` verdicts only; an `ERROR` "cannot evaluate" records none.
+
+## Evidence
+
+`<out>/logs/criteria-summary.txt` - the deterministic summary a reference compares byte for byte (`REFERENCE_FILES` in `lib/common.sh`). A rerun of `cov` invalidates the step's status, record and evidence at its start, the same mechanism `scope` uses for its inputs: criteria's verdict never outlives the coverage numbers it was computed from. In an `all` run `criteria` runs after `cov` anyway.
+
+## What it does not prove
+
+A criterion judges totals, not locations: a project can meet `lines = 90` while whole modules stay uncovered, and a criterion below 100 is today the only way to tolerate uncovered points - there is no exclusion register. The numbers themselves prove nothing about whether the chosen thresholds are adequate for the project; that judgement is the verifier's - the plan requires the criteria to be justified and documented, and the engine records and applies them without checking the justification. Criteria are evaluated even when the coverage-build tests failed. `ingest` runs have no `criteria` step: foreign pipelines publish no coverage totals yet. The remaining caveats are in `docs/limitations.md`.

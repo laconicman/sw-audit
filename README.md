@@ -8,9 +8,9 @@ A verification engine for C and C++ source trees. It is given a tree under verif
 sw-audit all --tree DIR --vav DIR --out DIR [--work DIR]
 ```
 
-`all` runs every step in order - `versions`, `probe`, `build`, `cppcheck`, `tidy`, `test`, `cov`, `san`, `symbols`, `scope`, `provenance` - then reports the overall verdict. A single step can also be run on its own (`sw-audit versions ...`, `sw-audit probe ...`, ...); it continues an existing `--out` so evidence of one run can be built up step by step. `all` requires `--out` to be absent or empty - evidence of two runs is never mixed.
+`all` runs every step in order - `versions`, `probe`, `build`, `cppcheck`, `tidy`, `test`, `cov`, `san`, `symbols`, `scope`, `criteria`, `provenance` - then reports the overall verdict. A single step can also be run on its own (`sw-audit versions ...`, `sw-audit probe ...`, ...); it continues an existing `--out` so evidence of one run can be built up step by step. `all` requires `--out` to be absent or empty - evidence of two runs is never mixed.
 
-The dynamic steps expect a CMake/CTest project: `build` configures and compiles the tree in Release, `test` runs its CTest suite, `cov` repeats the build with coverage flags and collects a gcovr report for the `analyse` directories, `san` repeats it under the sanitizers. The static steps read the release build's `compile_commands.json`: `cppcheck` analyses every translation unit of the build - whole-program checks need the callers - and reports the findings located in the `analyse` directories, `tidy` runs clang-tidy over the tree's translation units - with the tree's own `.clang-tidy` when it has one, plus an audit run over the `analyse` directories with the engine's check set - and `symbols` lists the defined code symbols and hardening facts of every ELF executable the build produced. `scope` compares the tree's C/C++ files with what the build's tools saw - analysed, covered, tested - against the optional bounds of `policy.toml` (see `docs/scope.md`). `cppcheck`, `tidy`, `test`, `symbols` and `scope` all verify that the release build belongs to the current run before reading it, and `build` invalidates their evidence and verdicts. Each step removes its own build directory under `<work>/build/` first.
+The dynamic steps expect a CMake/CTest project: `build` configures and compiles the tree in Release, `test` runs its CTest suite, `cov` repeats the build with coverage flags and collects a gcovr report for the `analyse` directories, `san` repeats it under the sanitizers. The static steps read the release build's `compile_commands.json`: `cppcheck` analyses every translation unit of the build - whole-program checks need the callers - and reports the findings located in the `analyse` directories, `tidy` runs clang-tidy over the tree's translation units - with the tree's own `.clang-tidy` when it has one, plus an audit run over the `analyse` directories with the engine's check set - and `symbols` lists the defined code symbols and hardening facts of every ELF executable the build produced. `scope` compares the tree's C/C++ files with what the build's tools saw - analysed, covered, tested - against the optional bounds of `policy.toml` (see `docs/scope.md`), and `criteria` judges the coverage totals of the `cov` report against the optional `[criteria.coverage]` thresholds of the same file (see `docs/criteria.md`). `cppcheck`, `tidy`, `test`, `symbols` and `scope` all verify that the release build belongs to the current run before reading it, and `build` invalidates their evidence and verdicts. Each step removes its own build directory under `<work>/build/` first.
 
 Two commands are not steps: `record` saves the deterministic summaries of a finished run as a **reference** - the engine's own regression evidence, tied to the exact tool versions, options and inputs it was recorded with - and `compare` diffs a finished run against one (see `docs/references.md`). Both take only `--out` and `--ref` and never write into `--out`.
 
@@ -93,12 +93,14 @@ steps/cov.sh             coverage build, gcovr report and summary
 steps/san.sh             sanitizer build and test run, report summary
 steps/symbols.sh         ELF executables: code symbols, hardening facts
 steps/scope.sh           tree files vs what the tools saw, policy bounds
+steps/criteria.sh        coverage criteria of the verifier policy
 steps/provenance.sh      run id, engine and tree/vav identities
 config/tools.sh          tool arguments and environment knobs
 probe/p_*.c, p_move.cpp  the eight probes
 tools/project_config.py  project.toml loader (Python >= 3.11, stdlib only)
 tools/policy_config.py   policy.toml loader (Python >= 3.11, stdlib only)
 tools/scope.py           tree files vs what the tools saw, set arithmetic
+tools/criteria.py        coverage criteria vs the cov totals
 tools/junit_summary.py   JUnit totals and per-test verdicts
 tools/ingest.py          foreign CI report -> verdict, metrics, summary
 tools/cov_summary.py     gcovr JSON -> coverage summary
@@ -118,6 +120,7 @@ docs/limitations.md      known limitations
 docs/references.md       what a reference is; record and compare
 docs/records.md          step records and run.json
 docs/ingest.md           judging foreign CI reports instead of running tools
+docs/criteria.md         coverage acceptance criteria of the verifier policy
 ```
 
 Target runtime: Linux, bash 5, Python >= 3.11 (stdlib only). Tests use stdlib `unittest`.
@@ -131,6 +134,24 @@ cmake_args = ["-DFOO=ON"]            # optional: extra cmake arguments, literal 
 ```
 
 `analyse` entries are plain relative directory paths (no absolute paths, no `.`/`..` components); each must exist inside `--tree`. `cmake_args` entries are project options only, `-D<name>[:<type>]=<value>` with `type` one of `BOOL`, `STRING`, `PATH`, `FILEPATH`, `INTERNAL`; names starting with `CMAKE_` are rejected as the engine's namespace (it owns build type, compilers and flags). Other cmake options (`-C`, `-P`, `-G`, `-U`, `--toolchain`) are rejected. Values are passed to every cmake configure verbatim - no expansion of any kind. The allow-list of option forms grows by need.
+
+## policy.toml
+
+Optional, in `--vav` beside `project.toml`; an absent file means no bounds and no criteria. The key set is closed - `scope` bounds the scope step's file lists, `criteria.coverage` sets the minimum coverage percentages the `criteria` step judges against the `cov` totals:
+
+```toml
+[scope]
+unanalysed = ["app", "tests"]
+uncovered  = ["app", "tests"]
+untested   = ["locker-app"]
+
+[criteria.coverage]
+lines = 100        # minimum percent of lines covered
+branches = 90.5
+# functions unset: measured, no criterion
+```
+
+See `docs/scope.md` and `docs/criteria.md`.
 
 ## The seeded-defects sample
 

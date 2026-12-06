@@ -35,3 +35,7 @@
 30. An executable run only through a wrapper script - a CTest `COMMAND` naming something other than the binary itself - counts as untested.
 31. A CTest name registered more than once, or whose JUnit cases are not all non-skipped, credits no executable: the JUnit report joins cases by bare name, so `scope` cannot tell which registration a case belongs to and fails closed - the executables count as untested.
 32. A file symlink in the tree is not a tree file: the inventory lists regular files only and every compared path is resolved physically, so a link whose target lies outside the tree is never checked - consistent with the symlink limitation the digests already carry.
+33. Criteria are evaluated on the coverage totals over the `analyse` directories only: there are no per-module or per-file criteria.
+34. There is no exclusion register for uncovered points: a criterion below 100 is the only way to tolerate them today.
+35. Criteria are evaluated even when the tests failed in the coverage build - a `cov` FAIL still carries metrics, and the `cov` verdict itself reports the test failures.
+36. `ingest` runs have no `criteria` step: foreign pipelines publish no coverage totals yet.
