@@ -8,3 +8,15 @@ unanalysed = ["app", "tests"]
 uncovered = ["app", "tests"]
 # locker-app is the product executable no CTest test runs.
 untested = ["locker-app"]
+
+# Coverage acceptance criteria for the sample.
+# ГОСТ Р МЭК 60880-2010, 8.2.1 «План верификации», п. 8.2.1.6
+# (paraphrase: the tests must give an extensive check of the
+# software; among the criteria the plan includes, test coverage
+# criteria are the most important)
+[criteria.coverage]
+# Demonstration value - met on the reference run, not a recommendation.
+lines = 60
+# Demonstration value - not met on the reference run, not a recommendation.
+branches = 70
+# functions is left unset: measured, no criterion.
