@@ -71,6 +71,14 @@ _TIDY_UNLOCATED_RE = re.compile(
     r"^(?:[^\s:]+: )?(?:warning|error): (.*)$")
 _TIDY_CHECK_RE = re.compile(r"^(.*?)\s*\[([^]]+)\]\s*$")
 
+
+def _tidy_rule(check):
+    """The check name of a [...] group: clang-tidy marks a warning
+    promoted to an error 'check,-warnings-as-errors' - the marker is
+    not part of the rule, so promotion must not change the
+    fingerprint."""
+    return check.removesuffix(",-warnings-as-errors")
+
 # build warning lines of logs/build-warnings.txt:
 # file:line[:col]: warning: message [-Wflag]; the file is already
 # tree-relative (build_warnings strips the tree prefix)
@@ -248,7 +256,8 @@ def tidy_rows(lines, tree):
             rel = tree_rel(tree, m.group(1))
             if rel is None:
                 continue
-            yield (rel, int(m.group(2)), int(m.group(3)), m.group(5),
+            yield (rel, int(m.group(2)), int(m.group(3)),
+                   _tidy_rule(m.group(5)),
                    clean_message(m.group(4)))
             continue
         u = _TIDY_UNLOCATED_RE.match(line)
@@ -257,7 +266,7 @@ def tidy_rows(lines, tree):
         body = u.group(1)
         chk = _TIDY_CHECK_RE.match(body)
         if chk:
-            yield ("-", 0, 0, chk.group(2),
+            yield ("-", 0, 0, _tidy_rule(chk.group(2)),
                    clean_message(chk.group(1)))
         else:
             yield ("-", 0, 0, "-", clean_message(body))

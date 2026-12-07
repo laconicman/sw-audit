@@ -337,13 +337,31 @@ class ProducerRowsTest(unittest.TestCase):
              ("-", 0, 0, "-", "plain error line"),
              ("-", 0, 0, "clang-diagnostic-error", "fatal problem"),
              ("-", 0, 0, "prefix-check", "tool-prefixed"),
-             ("src/a.c", 4, 1, "chk,-warnings-as-errors",
-              "promoted")])
+             ("src/a.c", 4, 1, "chk", "promoted")])
         # identical lines collapse in the list, not in the rows
         dup = findings.finding_rows(
             "clang-tidy", self.tree,
             list(findings.tidy_rows(lines[:1] * 2, self.tree)))
         self.assertEqual(len(dup), 1)
+
+    def test_tidy_promoted_warning_same_row(self):
+        """clang-tidy prints [check,-warnings-as-errors] for a
+        warning promoted to an error: the marker is stripped, so the
+        promoted and unpromoted forms give the same row (and the
+        same fingerprint)."""
+        inside = os.path.join(self.tree, "src", "a.c")
+        pairs = [
+            ("%s:3:5: warning: bad thing [some-check]\n" % inside,
+             "%s:3:5: error: bad thing "
+             "[some-check,-warnings-as-errors]\n" % inside),
+            ("warning: msg [chk]\n",
+             "error: msg [chk,-warnings-as-errors]\n"),
+        ]
+        for plain, promoted in pairs:
+            with self.subTest(plain=plain.strip()):
+                self.assertEqual(
+                    list(findings.tidy_rows([plain], self.tree)),
+                    list(findings.tidy_rows([promoted], self.tree)))
 
     def test_build_rows(self):
         lines = [
