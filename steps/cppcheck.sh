@@ -90,13 +90,6 @@ step_cppcheck() {
     n=${vline%% *}
     inc=${vline#* }
     [ "$inc" = '-' ] && inc=''
-    # metrics from the same collect() as the verdict line
-    if ! record_metrics < <(python3 "$ENGINE_DIR/tools/cppcheck_summary.py" \
-            --metrics "$OUT/sast/cppcheck.xml" "$TREE" \
-            "$OUT/sast/cppcheck-files.txt" "${scope[@]}" 2>/dev/null); then
-        set_status cppcheck ERROR 'cppcheck report unreadable'
-        return
-    fi
     # the findings list is the same in-scope set collect() reports,
     # as TSV rows for findings.py
     if ! python3 "$ENGINE_DIR/tools/cppcheck_summary.py" --findings \
@@ -106,6 +99,13 @@ step_cppcheck() {
             --tool cppcheck --tree "$TREE" \
             --out "$OUT/findings/cppcheck.jsonl"; then
         set_status cppcheck ERROR 'cannot write findings list'
+        return
+    fi
+    # metrics from the same collect() as the verdict line
+    if ! record_metrics < <(python3 "$ENGINE_DIR/tools/cppcheck_summary.py" \
+            --metrics "$OUT/sast/cppcheck.xml" "$TREE" \
+            "$OUT/sast/cppcheck-files.txt" "${scope[@]}" 2>/dev/null); then
+        set_status cppcheck ERROR 'cppcheck report unreadable'
         return
     fi
     if [ -n "$inc" ]; then
