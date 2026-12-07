@@ -14,12 +14,13 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 import findings  # noqa: E402
 
 FINDINGS_TOOL = os.path.join(ROOT, "tools", "findings.py")
-KEYS = {"fingerprint", "tool", "rule", "file", "line", "message"}
+KEYS = {"fingerprint", "tool", "rule", "file", "line", "col",
+        "message"}
 
 
 def run_write(tool, tree, out, rows):
     """The write CLI: TSV rows on stdin -> the findings list file."""
-    text = "".join("%s\t%s\t%s\t%s\n" % row for row in rows)
+    text = "".join("%s\t%s\t%s\t%s\t%s\n" % row for row in rows)
     return subprocess.run(
         ["python3", FINDINGS_TOOL, "write",
          "--tool", tool, "--tree", tree, "--out", out],
@@ -58,26 +59,26 @@ class FingerprintTest(unittest.TestCase):
     def test_stable_when_lines_inserted_above(self):
         name = self.src("src/a.c",
                         ["int a;", "int bad;", "int c;"])
-        fp1 = self.single_fp([(name, 2, "r", "msg")])["fingerprint"]
+        fp1 = self.single_fp([(name, 2, 0, "r", "msg")])["fingerprint"]
         self.src("src/a.c",
                  ["// one", "// two", "// three",
                   "int a;", "int bad;", "int c;"])
-        fp2 = self.single_fp([(name, 5, "r", "msg")])["fingerprint"]
+        fp2 = self.single_fp([(name, 5, 0, "r", "msg")])["fingerprint"]
         self.assertEqual(fp1, fp2)
 
     def test_changes_when_flagged_line_text_changes(self):
         name = self.src("src/a.c", ["int a;", "int bad;", "int c;"])
-        fp1 = self.single_fp([(name, 2, "r", "msg")])["fingerprint"]
+        fp1 = self.single_fp([(name, 2, 0, "r", "msg")])["fingerprint"]
         self.src("src/a.c", ["int a;", "int worse;", "int c;"])
-        fp2 = self.single_fp([(name, 2, "r", "msg")])["fingerprint"]
+        fp2 = self.single_fp([(name, 2, 0, "r", "msg")])["fingerprint"]
         self.assertNotEqual(fp1, fp2)
 
     def test_unchanged_under_reindent(self):
         name = self.src("src/a.c", ["int a;", "  int bad;  ", "int c;"])
-        fp1 = self.single_fp([(name, 2, "r", "msg")])["fingerprint"]
+        fp1 = self.single_fp([(name, 2, 0, "r", "msg")])["fingerprint"]
         self.src("src/a.c",
                  ["int a;", "\t\tint bad;\t", "int c;"])
-        fp2 = self.single_fp([(name, 2, "r", "msg")])["fingerprint"]
+        fp2 = self.single_fp([(name, 2, 0, "r", "msg")])["fingerprint"]
         self.assertEqual(fp1, fp2)
 
     def test_identical_lines_get_ordinals(self):
@@ -87,10 +88,10 @@ class FingerprintTest(unittest.TestCase):
         name = self.src("src/a.c",
                         ["foo();", "bar();", "foo();", "baz();",
                          "foo();"])
-        out = self.rows((name, 1, "r", "same"),
-                        (name, 2, "r", "same"),
-                        (name, 3, "r", "same"),
-                        (name, 5, "r", "same"))
+        out = self.rows((name, 1, 0, "r", "same"),
+                        (name, 2, 0, "r", "same"),
+                        (name, 3, 0, "r", "same"),
+                        (name, 5, 0, "r", "same"))
         by_line = {f["line"]: f["fingerprint"] for f in out}
         for line, ordinal in ((1, 0), (3, 1), (5, 2)):
             self.assertEqual(
@@ -104,10 +105,31 @@ class FingerprintTest(unittest.TestCase):
         self.assertEqual(
             len({by_line[1], by_line[3], by_line[5]}), 3)
 
+    def test_same_line_two_columns_two_findings(self):
+        """The defect this field exists for: two reports on one line
+        with the same rule, message and flagged text but different
+        columns are two findings - ordinals 0 and 1, distinct
+        fingerprints (the column itself is not hashed)."""
+        name = self.src("src/a.c", ["int x, y;", "int z;"])
+        out = self.rows((name, 1, 9, "r", "same"),
+                        (name, 1, 16, "r", "same"))
+        self.assertEqual(len(out), 2, out)
+        self.assertEqual([f["col"] for f in out], [9, 16])
+        text = "int x, y;"
+        self.assertEqual(
+            out[0]["fingerprint"],
+            findings.fingerprint("tool-x", "r", name, text, 0))
+        self.assertEqual(
+            out[1]["fingerprint"],
+            findings.fingerprint("tool-x", "r", name, text, 1))
+        self.assertNotEqual(out[0]["fingerprint"],
+                            out[1]["fingerprint"])
+
     def test_unlocated_finding_uses_message(self):
-        out = self.single_fp([("-", 0, "some-check", "the message")])
+        out = self.single_fp([("-", 0, 0, "some-check", "the message")])
         self.assertEqual(out["file"], "-")
         self.assertEqual(out["line"], 0)
+        self.assertEqual(out["col"], 0)
         self.assertEqual(
             out["fingerprint"],
             findings.fingerprint(
@@ -119,7 +141,7 @@ class FingerprintTest(unittest.TestCase):
         name = self.src("src/a.c", ["only one line"])
         for file, line in (("src/missing.c", 1), (name, 99), ("-", 0)):
             with self.subTest(file=file, line=line):
-                out = self.single_fp([(file, line, "r", "the msg")])
+                out = self.single_fp([(file, line, 0, "r", "the msg")])
                 self.assertEqual(
                     out["fingerprint"],
                     findings.fingerprint(
@@ -136,7 +158,7 @@ class FingerprintTest(unittest.TestCase):
         for file in ("../outside/secret.txt", "link.c"):
             with self.subTest(file=file):
                 self.assertIsNone(findings.tree_rel(self.tree, file))
-                out = self.single_fp([(file, 1, "r", "the msg")])
+                out = self.single_fp([(file, 1, 0, "r", "the msg")])
                 self.assertEqual(
                     out["fingerprint"],
                     findings.fingerprint(
@@ -146,7 +168,7 @@ class FingerprintTest(unittest.TestCase):
         # tree-relative is the producer's job)
         inside = self.src("src/in.c", ["int x;"])
         abs_path = os.path.join(self.tree, inside)
-        out = self.single_fp([(abs_path, 1, "r", "m")])
+        out = self.single_fp([(abs_path, 1, 0, "r", "m")])
         self.assertEqual(out["file"], abs_path)
         self.assertEqual(
             out["fingerprint"],
@@ -165,23 +187,24 @@ class WriteCliTest(unittest.TestCase):
 
     def test_sorted_output_and_duplicates_collapsed(self):
         r = run_write("t", self.tree, self.out, [
-            ("b.c", 1, "r", "m2"),
-            ("a.c", 5, "r", "m1"),
-            ("b.c", 1, "r", "m2"),   # identical row: collapses
-            ("a.c", 2, "-", "x"),
-            ("a.c", 2, "-", "x"),
+            ("b.c", 1, 0, "r", "m2"),
+            ("a.c", 5, 0, "r", "m1"),
+            ("b.c", 1, 0, "r", "m2"),   # identical row: collapses
+            ("a.c", 2, 0, "-", "x"),
+            ("a.c", 2, 7, "-", "x"),    # only the col differs: two rows
+            ("a.c", 2, 0, "-", "x"),
         ])
         self.assertEqual(r.returncode, 0, r.stderr)
         out = read_jsonl(self.out)
         self.assertEqual(
-            [(f["file"], f["line"], f["rule"], f["message"])
+            [(f["file"], f["line"], f["col"], f["rule"], f["message"])
              for f in out],
-            [("a.c", 2, "-", "x"), ("a.c", 5, "r", "m1"),
-             ("b.c", 1, "r", "m2")])
+            [("a.c", 2, 0, "-", "x"), ("a.c", 2, 7, "-", "x"),
+             ("a.c", 5, 0, "r", "m1"), ("b.c", 1, 0, "r", "m2")])
 
     def test_exact_key_set_and_format(self):
         r = run_write("t", self.tree, self.out,
-                      [("-", 0, "-", "hello")])
+                      [("-", 0, 0, "-", "hello")])
         self.assertEqual(r.returncode, 0, r.stderr)
         with open(self.out, "rb") as fh:
             raw = fh.read()
@@ -193,7 +216,7 @@ class WriteCliTest(unittest.TestCase):
         self.assertRegex(
             lines[0],
             r'^\{"fingerprint":"[0-9a-f]{32}","tool":"t",'
-            r'"rule":"-","file":"-","line":0,'
+            r'"rule":"-","file":"-","line":0,"col":0,'
             r'"message":"hello"\}$')
         self.assertEqual(set(json.loads(lines[0])), KEYS)
 
@@ -208,9 +231,10 @@ class WriteCliTest(unittest.TestCase):
 
     def test_malformed_row_fails_without_file(self):
         for bad in ("only\tthree\tfields\n",
-                    "f\tabc\tr\tm\n",
-                    "f\t-1\tr\tm\n",
-                    "f\t1\tr\n"):
+                    "f\tabc\t0\tr\tm\n",
+                    "f\t1\tabc\tr\tm\n",
+                    "f\t-1\t0\tr\tm\n",
+                    "f\t1\t0\tr\n"):
             with self.subTest(row=bad.strip()):
                 r = subprocess.run(
                     ["python3", FINDINGS_TOOL, "write",
@@ -227,7 +251,7 @@ class WriteCliTest(unittest.TestCase):
         blocker = os.path.join(self.td.name, "blocker")
         write_file(blocker, "x\n")
         out = os.path.join(blocker, "f.jsonl")
-        r = run_write("t", self.tree, out, [("-", 0, "-", "m")])
+        r = run_write("t", self.tree, out, [("-", 0, 0, "-", "m")])
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("cannot write", r.stderr)
 
@@ -258,10 +282,10 @@ class ProducerRowsTest(unittest.TestCase):
         rows = list(findings.tidy_rows(lines, self.tree))
         self.assertEqual(
             rows,
-            [("src/a.c", 3, "some-check", "bad thing"),
-             ("-", 0, "unlocated-check", "unlocated message"),
-             ("-", 0, "-", "plain error line"),
-             ("src/a.c", 4, "chk,-warnings-as-errors",
+            [("src/a.c", 3, 5, "some-check", "bad thing"),
+             ("-", 0, 0, "unlocated-check", "unlocated message"),
+             ("-", 0, 0, "-", "plain error line"),
+             ("src/a.c", 4, 1, "chk,-warnings-as-errors",
               "promoted")])
         # identical lines collapse in the list, not in the rows
         dup = findings.finding_rows(
@@ -274,15 +298,17 @@ class ProducerRowsTest(unittest.TestCase):
             "src/a.c:2:9: warning: unused variable 'x' "
             "[-Wunused-variable]\n",
             "src/a.c:5:1: warning: a warning without a flag\n",
+            "src/b.c:7: warning: no column at all\n",
             "warnings outside tree: 2 (unique in-tree warnings: 2)\n",
             "no warnings\n",
             "src/a.c:2:9: note: not a warning\n",
         ]
         self.assertEqual(
             list(findings.build_rows(lines)),
-            [("src/a.c", 2, "-Wunused-variable",
+            [("src/a.c", 2, 9, "-Wunused-variable",
               "unused variable 'x'"),
-             ("src/a.c", 5, "-", "a warning without a flag")])
+             ("src/a.c", 5, 1, "-", "a warning without a flag"),
+             ("src/b.c", 7, 0, "-", "no column at all")])
 
 
 if __name__ == "__main__":

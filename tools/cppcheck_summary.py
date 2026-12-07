@@ -19,7 +19,7 @@ sorted per-finding list (tree-relative file:line:col severity id
 message). --verdict prints one machine line instead:
 "<findings-in-scope> <incomplete-in-scope-ids comma-separated or ->".
 --findings prints the in-scope findings as TSV rows
-"file<TAB>line<TAB>rule<TAB>message" for tools/findings.py.
+"file<TAB>line<TAB>col<TAB>rule<TAB>message" for tools/findings.py.
 --metrics prints "findings", "findings_outside" and "files"; its
 findings count is the number of distinct TSV rows, which equals the
 line count of the findings list. Exit 1 with a reason on stderr when
@@ -166,12 +166,12 @@ def collect(xml_path, tree, prefixes):
 
 def _finding_row(f):
     """An in-scope finding tuple -> the TSV row findings.py consumes:
-    (file, line, rule, message); rule is the error id or "-". The
-    message is flattened to one line - a tab would split the row."""
-    rel, line, _col, _sev, eid, msg = f
+    (file, line, col, rule, message); rule is the error id or "-".
+    The message is flattened to one line - a tab would split the row."""
+    rel, line, col, _sev, eid, msg = f
     msg = msg.replace("\t", " ").replace("\n", " ").replace("\r", " ")
     return (rel if rel is not None else "-",
-            line, eid if eid else "-", msg)
+            line, col, eid if eid else "-", msg)
 
 
 def main(argv):
@@ -210,8 +210,8 @@ def main(argv):
         return 0
 
     if metrics_mode:
-        # the findings list collapses identical TSV rows, so the
-        # metric counts distinct rows, not raw reports
+        # the findings list collapses rows identical in all five
+        # fields, so the metric counts distinct rows, not raw reports
         print(f"findings\t{len({_finding_row(r) for r in findings})}")
         print(f"findings_outside\t{outside}")
         print(f"files\t{n_files}")

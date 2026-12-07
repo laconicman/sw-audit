@@ -193,7 +193,7 @@ class SampleCliTest(unittest.TestCase):
                     ev[rel]["sha256"],
                     hashlib.sha256(data).hexdigest())
                 keys = {"fingerprint", "tool", "rule", "file",
-                        "line", "message"}
+                        "line", "col", "message"}
                 tuples = []
                 for f in rows:
                     self.assertEqual(set(f), keys)
@@ -205,8 +205,9 @@ class SampleCliTest(unittest.TestCase):
                             os.path.isfile(
                                 os.path.join(SAMPLE_TREE, f["file"])),
                             "%s: %s" % (rel, f["file"]))
-                    tuples.append((f["file"], f["line"], f["rule"],
-                                   f["message"]))
+                    self.assertIsInstance(f["col"], int)
+                    tuples.append((f["file"], f["line"], f["col"],
+                                   f["rule"], f["message"]))
                 self.assertEqual(tuples, sorted(tuples))
 
     def test_overlay_coverage_gaps_visible(self):

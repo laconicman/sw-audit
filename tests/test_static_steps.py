@@ -159,7 +159,8 @@ class StaticStepsTest(EngineTestCase):
     def test_cppcheck_writes_findings_list(self):
         """cppcheck's findings list is the in-scope collect() set as
         JSON Lines: record evidence, metric findings == its lines,
-        and a rerun leaves no stale list (fresh_evidence)."""
+        the column keeps same-line reports apart, and a rerun leaves
+        no stale list (fresh_evidence)."""
         needed = ["cmake", "make", "gcc", "g++", "ctest", "python3"]
         if not tools_on_path(needed):
             self.skipTest("build tools not all on PATH")
@@ -185,16 +186,23 @@ class StaticStepsTest(EngineTestCase):
             self.assertEqual(r.returncode, 1,
                              r.stderr + read_status(out))
             rows = self.findings_rows(out, "cppcheck")
-            self.assertEqual(len(rows), 1, rows)
-            f = rows[0]
+            # the shim reports the same warning twice on line 3 at
+            # columns 5 and 9: two findings, not one
+            self.assertEqual(len(rows), 2, rows)
             self.assertEqual(
-                (f["tool"], f["rule"], f["file"], f["line"]),
-                ("cppcheck", "unreadVariable", "src/main.c", 3))
-            self.assertEqual(f["message"], "unused variable")
+                sorted((f["line"], f["col"]) for f in rows),
+                [(3, 5), (3, 9)])
+            for f in rows:
+                self.assertEqual(
+                    (f["tool"], f["rule"], f["file"], f["message"]),
+                    ("cppcheck", "unreadVariable", "src/main.c",
+                     "unused variable"))
+                self.assertEqual(
+                    set(f), {"fingerprint", "tool", "rule", "file",
+                             "line", "col", "message"})
             self.assertEqual(
-                set(f), {"fingerprint", "tool", "rule", "file",
-                         "line", "message"})
-            self.assertEqual(self.findings_metric(out, "cppcheck"), 1)
+                len({f["fingerprint"] for f in rows}), 2)
+            self.assertEqual(self.findings_metric(out, "cppcheck"), 2)
             # a rerun clears the list first: garbage planted in it is
             # gone and the step writes the same list again
             path = os.path.join(out, "findings", "cppcheck.jsonl")
@@ -207,7 +215,7 @@ class StaticStepsTest(EngineTestCase):
             with open(path, "rb") as fh:
                 self.assertEqual(fh.read(), before)
             self.assertEqual(len(self.findings_rows(out, "cppcheck")),
-                             1)
+                             2)
 
     def test_symbols_evidence_dir_per_executable(self):
         """Build-relative paths differing only by '/' vs '_'
@@ -492,11 +500,12 @@ class StaticStepsTest(EngineTestCase):
                           f["rule"] + " " + f["message"])
             self.assertEqual(
                 set(f), {"fingerprint", "tool", "rule", "file",
-                         "line", "message"})
+                         "line", "col", "message"})
             self.assertEqual(self.findings_metric(out, "tidy"), 1)
             with open(os.path.join(out, "records", "tidy.json"),
                       encoding="utf-8") as fh:
                 metrics = json.load(fh)["metrics"]
             self.assertGreaterEqual(metrics["diagnostics"],
                                     metrics["findings"])
+            self.assertGreater(f["col"], 0)
 

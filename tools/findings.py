@@ -3,18 +3,19 @@
 
 Usage: findings.py write --tool NAME --tree TREE --out FILE
 
-stdin carries one TSV row per finding: "file<TAB>line<TAB>rule<TAB>
-message" - file tree-relative or "-" when the finding has no location,
-line a non-negative integer (0 with file "-"), rule the detector's id
-or "-". Tabs and newlines inside a message are the producer's problem:
-it replaces them with a space before the row reaches this tool.
+stdin carries one TSV row per finding: "file<TAB>line<TAB>col<TAB>
+rule<TAB>message" - file tree-relative or "-" when the finding has no
+location, line and col non-negative integers (0 with file "-"), rule
+the detector's id or "-". Tabs and newlines inside a message are the
+producer's problem: it replaces them with a space before the row
+reaches this tool.
 
 FILE is written atomically, one JSON object per line, UTF-8, compact
 separators, exactly the keys "fingerprint", "tool", "rule", "file",
-"line", "message", sorted by (file, line, rule, message); rows that
-are identical in all four data fields collapse to one. An empty input
-writes an empty file. Any failure exits non-zero with a reason on
-stderr.
+"line", "col", "message", sorted by (file, line, col, rule, message);
+rows that are identical in all five data fields collapse to one. An
+empty input writes an empty file. Any failure exits non-zero with a
+reason on stderr.
 
 Fingerprint v1: the first 32 hex digits of SHA-256 over the UTF-8
 bytes of "1", tool, rule, file, text and str(ordinal) joined by NUL.
@@ -24,9 +25,10 @@ file does not resolve to a regular file inside the tree (a path that
 escapes through ".." or a symlink is refused, never read) or the line
 is out of range, text is the message. ordinal is the 0-based index of
 the finding among findings identical in (tool, rule, file, text),
-ordered by (line, message). No line number is hashed: inserting code
-above a finding does not change its fingerprint; editing the flagged
-line does, on purpose.
+ordered by (line, col, message). The column is not hashed: it
+distinguishes rows and orders ordinals, nothing more. No line number
+is hashed either: inserting code above a finding does not change its
+fingerprint; editing the flagged line does, on purpose.
 
 The module is also a library: tidy_rows and build_rows turn the
 engine's own diagnostic lines into rows, write_findings is the write
@@ -46,7 +48,8 @@ import re
 import sys
 import tempfile
 
-KEYS = ("fingerprint", "tool", "rule", "file", "line", "message")
+KEYS = ("fingerprint", "tool", "rule", "file", "line", "col",
+        "message")
 
 _LINE_RE = re.compile(r"[0-9]+")
 _CTRL_RE = re.compile(r"[\t\n\r]")
@@ -133,27 +136,27 @@ def fingerprint(tool, rule, file, text, ordinal):
 
 
 def finding_rows(tool, tree, rows):
-    """rows of (file, line, rule, message) -> finding dicts sorted by
-    (file, line, rule, message), whole-tuple duplicates collapsed,
-    fingerprints assigned."""
+    """rows of (file, line, col, rule, message) -> finding dicts
+    sorted by (file, line, col, rule, message), whole-tuple
+    duplicates collapsed, fingerprints assigned."""
     uniq = sorted(set(rows))
     enriched = []
     groups = {}
-    for file, line, rule, message in uniq:
+    for file, line, col, rule, message in uniq:
         text = source_text(tree, file, line)
         if text is None:
             text = message
-        enriched.append((file, line, rule, message, text))
+        enriched.append((file, line, col, rule, message, text))
         groups.setdefault((rule, file, text), []).append(
-            (file, line, rule, message))
+            (file, line, col, rule, message))
     ordinals = {}
     for members in groups.values():
-        members.sort(key=lambda r: (r[1], r[3]))
+        members.sort(key=lambda r: (r[1], r[2], r[4]))
         for i, member in enumerate(members):
             ordinals[member] = i
     out = []
-    for file, line, rule, message, text in enriched:
-        row = (file, line, rule, message)
+    for file, line, col, rule, message, text in enriched:
+        row = (file, line, col, rule, message)
         out.append({
             "fingerprint": fingerprint(
                 tool, rule, file, text, ordinals[row]),
@@ -161,6 +164,7 @@ def finding_rows(tool, tree, rows):
             "rule": rule,
             "file": file,
             "line": line,
+            "col": col,
             "message": message,
         })
     return out
@@ -191,19 +195,22 @@ def write_findings(tool, tree, rows, out_path):
 
 
 def parse_rows(text):
-    """TSV "file<TAB>line<TAB>rule<TAB>message" rows of stdin text ->
-    (file, line, rule, message) tuples; ValueError on a malformed row."""
+    """TSV "file<TAB>line<TAB>col<TAB>rule<TAB>message" rows of stdin
+    text -> (file, line, col, rule, message) tuples; ValueError on a
+    malformed row."""
     rows = []
     for raw in text.splitlines():
         if not raw:
             continue
         parts = raw.split("\t")
-        if len(parts) != 4:
+        if len(parts) != 5:
             raise ValueError(f"malformed findings row: {raw!r}")
-        file, line_s, rule, message = parts
+        file, line_s, col_s, rule, message = parts
         if not _LINE_RE.fullmatch(line_s):
             raise ValueError(f"bad line number {line_s!r}")
-        rows.append((file, int(line_s), rule, message))
+        if not _LINE_RE.fullmatch(col_s):
+            raise ValueError(f"bad column {col_s!r}")
+        rows.append((file, int(line_s), int(col_s), rule, message))
     return rows
 
 
@@ -221,7 +228,7 @@ def tidy_rows(lines, tree):
             rel = tree_rel(tree, m.group(1))
             if rel is None:
                 continue
-            yield (rel, int(m.group(2)), m.group(5),
+            yield (rel, int(m.group(2)), int(m.group(3)), m.group(5),
                    clean_message(m.group(4)))
             continue
         body = line
@@ -230,9 +237,10 @@ def tidy_rows(lines, tree):
             body = sev.group(1)
         chk = _TIDY_CHECK_RE.match(body)
         if chk:
-            yield ("-", 0, chk.group(2), clean_message(chk.group(1)))
+            yield ("-", 0, 0, chk.group(2),
+                   clean_message(chk.group(1)))
         else:
-            yield ("-", 0, "-", clean_message(body))
+            yield ("-", 0, 0, "-", clean_message(body))
 
 
 def build_rows(lines):
@@ -246,11 +254,13 @@ def build_rows(lines):
         if not m:
             continue
         rule = "-"
+        col = int(m.group(3)) if m.group(3) else 0
         msg = m.group(4)
         flag = _BUILD_FLAG_RE.match(msg)
         if flag:
             msg, rule = flag.group(1), flag.group(2)
-        yield (m.group(1), int(m.group(2)), rule, clean_message(msg))
+        yield (m.group(1), int(m.group(2)), col, rule,
+               clean_message(msg))
 
 
 def cmd_write(args):

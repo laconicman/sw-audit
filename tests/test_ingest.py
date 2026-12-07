@@ -1134,23 +1134,23 @@ class IngestEngineTest(EngineTestCase):
             rows = [json.loads(ln) for ln in fh if ln.strip()]
         self.assertEqual(len(rows), 4, rows)
         keys = {"fingerprint", "tool", "rule", "file", "line",
-                "message"}
+                "col", "message"}
         by_key = {}
         for f in rows:
             self.assertEqual(set(f), keys)
             self.assertEqual(f["tool"], "static-a")
-            by_key[(f["file"], f["line"], f["rule"])] = f
-        self.assertIn(("src/app.c", 5, "unusedVariable"), by_key)
-        self.assertIn(("src/app.c", 8, "missingReturn"), by_key)
+            by_key[(f["file"], f["line"], f["col"], f["rule"])] = f
+        self.assertIn(("src/app.c", 5, 5, "unusedVariable"), by_key)
+        self.assertIn(("src/app.c", 8, 1, "missingReturn"), by_key)
         # src/lib.c is not in the fixture tree: the printed path stays
-        self.assertIn(("src/lib.c", 12,
+        self.assertIn(("src/lib.c", 12, 9,
                        "readability-identifier-naming"), by_key)
         # the two identical unlocated lines collapse to one row
         un = [f for f in rows if f["file"] == "-"]
         self.assertEqual(len(un), 1)
-        self.assertEqual((un[0]["line"], un[0]["rule"],
-                          un[0]["message"]),
-                         (0, "some-check-id", "some message"))
+        self.assertEqual((un[0]["line"], un[0]["col"],
+                          un[0]["rule"], un[0]["message"]),
+                         (0, 0, "some-check-id", "some message"))
         # static-b's report is an incomplete analysis - ERROR, and
         # its list is still written; the junit check has no list
         self.assertTrue(os.path.isfile(

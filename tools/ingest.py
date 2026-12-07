@@ -20,9 +20,9 @@ lines, the record_metrics contract) with another check's record.
 For "diagnostics-text" the optional --tree/--tool/--findings triple
 writes the check's findings list (see tools/findings.py): located
 findings get a tree-relative file when it resolves inside --tree and
-keep the printed path otherwise, unlocated ones get file "-". The
-"findings" metric counts the list's lines; it is emitted only when
-the list is written.
+keep the printed path otherwise, unlocated ones get file "-"; the
+column is the diagnostic's or 0. The "findings" metric counts the
+list's lines; it is emitted only when the list is written.
 
 ГОСТ Р МЭК 60880-2010, 14.3.3 «Управление конфигурацией инструментальной программы», п. 14.3.3.1
 (paraphrase: every tool is under configuration management so that it can be fully identified - name, version, variant and configuration)
@@ -232,10 +232,10 @@ def cmd_diagnostics(path, summary_path, tree=None, findings_path=None,
         for f in located:
             rel = findings.tree_rel(tree, f["file"])
             rows.append((rel if rel is not None else f["file"],
-                         f["line"], f["id"] or "-",
+                         f["line"], f["col"] or 0, f["id"] or "-",
                          findings.clean_message(f["msg"])))
         for f in unlocated:
-            rows.append(("-", f["line"], f["id"] or "-",
+            rows.append(("-", f["line"], 0, f["id"] or "-",
                          findings.clean_message(f["msg"])))
         try:
             n_findings = findings.write_findings(

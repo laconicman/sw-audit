@@ -30,7 +30,7 @@ Written by `tools/record.py step`, called from `set_status` for every verdict a 
 
   `versions` and `provenance` carry no metrics.
 
-  `findings` counts the lines of the step's findings list (`docs/findings.md`), which can be smaller than a raw diagnostic count when a tool reports the same finding twice - `build`'s `warnings`, `tidy`'s `diagnostics` and cppcheck's verdict detail keep their own meanings.
+  `findings` counts the lines of the step's findings list (`docs/findings.md`), which can be smaller than a raw diagnostic count only when a tool reports the exact same finding twice (same file, line, column, rule and message) - `build`'s `warnings`, `tidy`'s `diagnostics` and cppcheck's verdict detail keep their own meanings.
 
 If the record cannot be written the step does not keep its verdict: the status becomes `ERROR` with detail `cannot write step record` and any stale record of that step is removed. When a step cannot clear its stale evidence (`cannot clear stale evidence`), its ERROR record lists no evidence at all: the step never ran, so the leftovers are not its evidence.
 

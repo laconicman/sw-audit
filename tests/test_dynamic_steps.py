@@ -377,7 +377,7 @@ class DynamicStepsTest(EngineTestCase):
                     os.path.isfile(os.path.join(tree, f["file"])))
                 self.assertEqual(
                     set(f), {"fingerprint", "tool", "rule", "file",
-                             "line", "message"})
+                             "line", "col", "message"})
 
     def test_interrupted_cov_rerun_leaves_no_stale_record(self):
         """cov retires its status and record when it starts: a rerun

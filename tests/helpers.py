@@ -155,8 +155,8 @@ def write_cppcheck_shim(directory):
     it prints the 'Checking <file> ...' lines the step collects and
     writes an XML report to --output-file. When $SHIM_ERROR_PATH names
     a TU the report carries a noValidConfiguration error on it; when
-    $SHIM_FINDING_PATH names one it carries an ordinary unreadVariable
-    warning on line 3 instead."""
+    $SHIM_FINDING_PATH names one it carries two ordinary
+    unreadVariable warnings on line 3, columns 5 and 9."""
     return write_shim(directory, "cppcheck", """#!/usr/bin/env bash
 out="" proj=""
 for a in "$@"; do
@@ -186,10 +186,11 @@ with open(out, "w") as fh:
                      ' msg="no valid configuration found">\\n'
                      '<location file="%s" line="1"/>\\n</error>\\n' % f)
         if f == fnd:
-            fh.write('<error id="unreadVariable" severity="warning"'
-                     ' msg="unused variable">\\n'
-                     '<location file="%s" line="3" column="5"/>\\n'
-                     '</error>\\n' % f)
+            for col in (5, 9):
+                fh.write('<error id="unreadVariable" severity="warning"'
+                         ' msg="unused variable">\\n'
+                         '<location file="%s" line="3" column="%d"/>'
+                         '\\n</error>\\n' % (f, col))
     fh.write("</results>\\n")
 PY
 """)
