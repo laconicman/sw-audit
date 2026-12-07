@@ -6,9 +6,9 @@ Usage: findings.py write --tool NAME --tree TREE --out FILE
 stdin carries one TSV row per finding: "file<TAB>line<TAB>col<TAB>
 rule<TAB>message" - file tree-relative or "-" when the finding has no
 location, line and col non-negative integers (0 with file "-"), rule
-the detector's id or "-". Tabs and newlines inside a message are the
-producer's problem: it replaces them with a space before the row
-reaches this tool.
+the detector's id or "-". Tabs and line separators inside a message
+are the producer's problem: it replaces them with a space (see
+clean_message) before the row reaches this tool.
 
 FILE is written atomically, one JSON object per line, UTF-8, compact
 separators, exactly the keys "fingerprint", "tool", "rule", "file",
@@ -52,7 +52,9 @@ KEYS = ("fingerprint", "tool", "rule", "file", "line", "col",
         "message")
 
 _LINE_RE = re.compile(r"[0-9]+")
-_CTRL_RE = re.compile(r"[\t\n\r]")
+# every character str.splitlines() would break a row on: the row
+# format is LF-only, so producers flatten all of them to a space
+_CTRL_RE = re.compile(r"[\t\n\r\v\f\x1c-\x1e\x85\u2028\u2029]")
 
 # tidy diagnostic line shapes, the same split tidy.sh's
 # tidy_located_diags/tidy_diag_lines helpers make: located is
@@ -73,8 +75,9 @@ _BUILD_FLAG_RE = re.compile(r"^(.*) \[(-W[^\]]+)\][ \t]*$")
 
 
 def clean_message(text):
-    """Tabs and newlines inside a message become spaces - the TSV row
-    format has no way to carry them."""
+    """Tabs and every character str.splitlines() breaks a line on
+    (VT, FF, FS/GS/RS, NEL, U+2028/U+2029 included) become spaces -
+    the row format carries one line only."""
     return _CTRL_RE.sub(" ", text)
 
 
@@ -197,9 +200,14 @@ def write_findings(tool, tree, rows, out_path):
 def parse_rows(text):
     """TSV "file<TAB>line<TAB>col<TAB>rule<TAB>message" rows of stdin
     text -> (file, line, col, rule, message) tuples; ValueError on a
-    malformed row."""
+    malformed row. Rows end on LF only - the Unicode line separators
+    a diagnostic message may still carry (VT, FF, U+2028, ...) are
+    message text, not row boundaries; one trailing CR per row is
+    dropped."""
     rows = []
-    for raw in text.splitlines():
+    for raw in text.split("\n"):
+        if raw.endswith("\r"):
+            raw = raw[:-1]
         if not raw:
             continue
         parts = raw.split("\t")

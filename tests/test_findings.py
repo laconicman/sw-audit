@@ -246,6 +246,35 @@ class WriteCliTest(unittest.TestCase):
                 self.assertTrue(r.stderr.strip())
                 self.assertFalse(os.path.exists(self.out))
 
+    def test_unicode_line_separator_is_message_text(self):
+        """Rows end on LF only: U+2028 inside a message is text, not
+        a row boundary - str.splitlines() used to break the row
+        there and the step ERRORed on the malformed half."""
+        msg = "first\u2028second"
+        r = subprocess.run(
+            ["python3", FINDINGS_TOOL, "write",
+             "--tool", "t", "--tree", self.tree, "--out", self.out],
+            input="-\t0\t0\t-\t%s\n" % msg,
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = read_jsonl(self.out)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["message"], msg)
+        # the producer-side flattening covers the same characters
+        self.assertEqual(findings.clean_message("a\u2028b"), "a b")
+
+    def test_crlf_row_endings(self):
+        """One trailing CR per row is dropped; LF is the only row
+        terminator."""
+        r = subprocess.run(
+            ["python3", FINDINGS_TOOL, "write",
+             "--tool", "t", "--tree", self.tree, "--out", self.out],
+            input="-\t0\t0\t-\tone\r\n-\t1\t0\t-\ttwo\r\n",
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = read_jsonl(self.out)
+        self.assertEqual([f["message"] for f in out], ["one", "two"])
+
     def test_unwritable_out_fails(self):
         # a regular file where the directory must be
         blocker = os.path.join(self.td.name, "blocker")
