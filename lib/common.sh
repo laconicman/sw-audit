@@ -362,12 +362,32 @@ evidence_of() { # <step> - fill EVIDENCE_PATHS with the evidence paths
     esac
 }
 
+# <dir> must be absent or a real directory, never a symlink: deleting
+# children or writing into it through a symlink would escape --out -
+# record.py's check_records_dir rule for records/, applied to
+# findings/
+out_subdir_real() { # <dir>
+    [ ! -L "$1" ] || return 1
+    [ ! -e "$1" ] || [ -d "$1" ]
+}
+
 fresh_evidence() { # <step> - remove every path evidence_of lists for
     # the step before it starts, so a rerun never reads a previous
     # invocation's files; a path that cannot be removed means stale
     # evidence would survive, so the step ERRORs instead of running
-    local step=$1 p
+    local step=$1 p fdir=
     evidence_of "$step"
+    for p in "${EVIDENCE_PATHS[@]}"; do
+        case $p in
+            "$OUT/findings/"*) fdir=$OUT/findings; break ;;
+        esac
+    done
+    if [ -n "$fdir" ] && ! out_subdir_real "$fdir"; then
+        RECORD_NO_EVIDENCE=1
+        set_status "$step" ERROR \
+            "cannot clear stale evidence: $(status_rel "$fdir")"
+        return 1
+    fi
     for p in "${EVIDENCE_PATHS[@]}"; do
         if ! rm -rf "$p" 2>/dev/null; then
             # the ERROR record must not hash the leftovers: the step

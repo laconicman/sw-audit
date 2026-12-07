@@ -287,6 +287,20 @@ class WriteCliTest(unittest.TestCase):
         out = read_jsonl(self.out)
         self.assertEqual([f["message"] for f in out], ["one", "two"])
 
+    def test_symlinked_out_dir_refused(self):
+        """The output directory must not be a symlink: the write
+        would place the list outside --out."""
+        target = os.path.join(self.td.name, "target")
+        os.makedirs(target)
+        link = os.path.join(self.td.name, "link")
+        os.symlink(target, link)
+        r = run_write("t", self.tree,
+                      os.path.join(link, "f.jsonl"),
+                      [("-", 0, 0, "-", "m")])
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("symlink", r.stderr)
+        self.assertEqual(os.listdir(target), [])
+
     def test_unwritable_out_fails(self):
         # a regular file where the directory must be
         blocker = os.path.join(self.td.name, "blocker")

@@ -194,9 +194,14 @@ def finding_rows(tool, tree, rows):
 
 def write_findings(tool, tree, rows, out_path):
     """Write the findings list of `rows` to out_path atomically;
-    returns the number of lines written."""
+    returns the number of lines written. The output directory must
+    not be a symlink: writing through it would place the list
+    outside --out (the same rule record.py's check_records_dir
+    applies to records/)."""
     findings = finding_rows(tool, tree, rows)
     directory = os.path.dirname(out_path)
+    if directory and os.path.islink(directory):
+        raise ValueError(f"{directory} is a symlink")
     if directory:
         os.makedirs(directory, exist_ok=True)
     fd, tmp = tempfile.mkstemp(

@@ -379,6 +379,23 @@ class DynamicStepsTest(EngineTestCase):
                     set(f), {"fingerprint", "tool", "rule", "file",
                              "line", "col", "message"})
 
+    def test_symlinked_findings_dir_errors(self):
+        """<out>/findings must be absent or a real directory, never
+        a symlink: fresh_evidence would delete through it and the
+        list write create outside --out (the records/ rule)."""
+        with tempfile.TemporaryDirectory() as td:
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            outside = os.path.join(td, "outside")
+            os.makedirs(out)
+            os.makedirs(outside)
+            os.symlink(outside, os.path.join(out, "findings"))
+            r = self.run_engine("build", *self.fixture_args(out, work))
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("cannot clear stale evidence",
+                          read_status(out))
+            self.assertEqual(os.listdir(outside), [])
+
     def test_interrupted_cov_rerun_leaves_no_stale_record(self):
         """cov retires its status and record when it starts: a rerun
         killed while the build runs must not leave the previous OK
