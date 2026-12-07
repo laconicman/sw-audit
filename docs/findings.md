@@ -17,7 +17,7 @@ One JSON object per line, UTF-8, `\n` line ends, sorted by `(file, line, col, ru
 - `file` - tree-relative, or `-` when the finding has no location; an ingested finding whose printed path does not resolve inside `--tree` keeps the path as printed;
 - `line` - 1-based, `0` together with `file: "-"` for an unlocated finding;
 - `col` - the column the tool reported, `0` when it gives none (always `0` for an unlocated finding);
-- `message` - the diagnostic text with tabs and newlines flattened to spaces;
+- `message` - the diagnostic text with tabs and line separators flattened to spaces;
 - `fingerprint` - see below.
 
 Rows identical in `(file, line, col, rule, message)` collapse to one line: the list is a set of findings, not a log of reports. That is why a step's `findings` metric counts the list's lines and can be smaller than the number of raw diagnostic lines the step's text summary shows - but only when a tool reports the exact same finding twice; tidy's `diagnostics` metric still counts lines repeated per translation unit, and cppcheck's verdict detail still counts raw in-scope reports; neither changed meaning.
