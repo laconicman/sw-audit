@@ -43,7 +43,9 @@ Before the first check, `<out>/logs/ingest-config.txt` gets the `project_config.
 - else `FINDINGS` "\<n\> findings (\<m\> without a location)" when anything was found;
 - else `OK` "no diagnostics".
 
-Metrics: `findings_located`, `findings_unlocated`, `incomplete`, `unparsed`.
+A `diagnostics-text` check also writes its findings list to `<out>/ingest/<check>/findings.jsonl` (the format is `docs/findings.md`): located findings get a tree-relative file when the printed path resolves inside `--tree` and keep the printed path otherwise, unlocated ones get file `-`; the check's name is the list's `tool`.
+
+Metrics: `findings_located`, `findings_unlocated`, `incomplete`, `unparsed`, `findings` (the findings list's line count).
 
 **`junit`** - a JUnit XML test report, parsed by `junit_summary.py`'s own logic. Verdicts:
 

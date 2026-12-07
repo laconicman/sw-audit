@@ -1037,7 +1037,7 @@ class IngestEngineTest(EngineTestCase):
         self.assertEqual(
             rec_a["metrics"],
             {"findings_located": 3, "findings_unlocated": 2,
-             "incomplete": 0, "unparsed": 0})
+             "incomplete": 0, "unparsed": 0, "findings": 4})
         rec_b = self.read_record(out, "static-b")
         self.assertEqual(rec_b["verdict"], "ERROR")
         self.assertEqual(
@@ -1050,11 +1050,12 @@ class IngestEngineTest(EngineTestCase):
             rec_u["metrics"],
             {"tests": 4, "failures": 0, "errors": 0, "skipped": 1})
 
-        # evidence: the copied report and summary are listed with
-        # digests matching the files under --out
+        # evidence: the copied report, summary and findings list are
+        # listed with digests matching the files under --out
         ev = {e["path"]: e for e in rec_a["evidence"]}
         for rel in ("ingest/static-a/report/static-a.txt",
-                    "ingest/static-a/summary.txt"):
+                    "ingest/static-a/summary.txt",
+                    "ingest/static-a/findings.jsonl"):
             self.assertIn(rel, ev)
             data = slurp(os.path.join(out, rel), binary=True)
             self.assertEqual(
@@ -1116,6 +1117,47 @@ class IngestEngineTest(EngineTestCase):
         r = self.run_ingest(out, vav=vav)
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertIn("static-a   FINDINGS", read_status_text(out))
+
+    def test_diagnostics_text_findings_list(self):
+        """A diagnostics-text check writes findings.jsonl next to its
+        report copy: located findings tree-relative when they resolve
+        inside --tree (the printed path kept otherwise), unlocated
+        ones file '-', whole-tuple duplicates collapsed. An ERROR
+        verdict still leaves its list; other formats have none."""
+        out = os.path.join(self.dir, "out-fl")
+        r = self.run_ingest(out)
+        self.assertEqual(r.returncode, 2, r.stderr)
+        path = os.path.join(out, "ingest", "static-a",
+                            "findings.jsonl")
+        self.assertTrue(os.path.isfile(path), path)
+        with open(path, encoding="utf-8") as fh:
+            rows = [json.loads(ln) for ln in fh if ln.strip()]
+        self.assertEqual(len(rows), 4, rows)
+        keys = {"fingerprint", "tool", "rule", "file", "line",
+                "message"}
+        by_key = {}
+        for f in rows:
+            self.assertEqual(set(f), keys)
+            self.assertEqual(f["tool"], "static-a")
+            by_key[(f["file"], f["line"], f["rule"])] = f
+        self.assertIn(("src/app.c", 5, "unusedVariable"), by_key)
+        self.assertIn(("src/app.c", 8, "missingReturn"), by_key)
+        # src/lib.c is not in the fixture tree: the printed path stays
+        self.assertIn(("src/lib.c", 12,
+                       "readability-identifier-naming"), by_key)
+        # the two identical unlocated lines collapse to one row
+        un = [f for f in rows if f["file"] == "-"]
+        self.assertEqual(len(un), 1)
+        self.assertEqual((un[0]["line"], un[0]["rule"],
+                          un[0]["message"]),
+                         (0, "some-check-id", "some message"))
+        # static-b's report is an incomplete analysis - ERROR, and
+        # its list is still written; the junit check has no list
+        self.assertTrue(os.path.isfile(
+            os.path.join(out, "ingest", "static-b",
+                         "findings.jsonl")))
+        self.assertFalse(os.path.exists(
+            os.path.join(out, "ingest", "unit", "findings.jsonl")))
 
     def test_missing_report_errors_others_continue(self):
         vav = self.write_vav("vav-m", [

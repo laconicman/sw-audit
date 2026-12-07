@@ -2,6 +2,7 @@
 """Judge one foreign CI report for sw-audit ingest.
 
 Usage: ingest.py <format> <report> --summary <out>
+       [--tree DIR --tool NAME --findings FILE]
        ingest.py tools-tsv <file>
        ingest.py compare-coverage <other-record.json>
 
@@ -16,13 +17,21 @@ the validated lines back. "compare-coverage" is not a report format
 either: it compares the coverage metrics on stdin ("name<TAB>int"
 lines, the record_metrics contract) with another check's record.
 
+For "diagnostics-text" the optional --tree/--tool/--findings triple
+writes the check's findings list (see tools/findings.py): located
+findings get a tree-relative file when it resolves inside --tree and
+keep the printed path otherwise, unlocated ones get file "-". The
+"findings" metric counts the list's lines; it is emitted only when
+the list is written.
+
 ГОСТ Р МЭК 60880-2010, 14.3.3 «Управление конфигурацией инструментальной программы», п. 14.3.3.1
 (paraphrase: every tool is under configuration management so that it can be fully identified - name, version, variant and configuration)
 
 Prints on stdout a verdict line "<VERDICT>\t<detail>" followed by
 "<metric>\t<integer>" lines, and writes a deterministic summary to
 --summary. Exit 0 on a judged report, 1 when the report cannot be
-read, 2 on bad arguments.
+read, 2 on bad arguments, 3 when the findings list cannot be
+written.
 """
 
 import argparse
@@ -37,6 +46,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cppcheck_summary import (  # noqa: E402
     CHECKERS_REPORT_ID, INCOMPLETE_IDS)
 import criteria  # noqa: E402
+import findings  # noqa: E402
 import junit_summary  # noqa: E402
 
 VERDICTS = ("OK", "FINDINGS", "FAIL", "ERROR")
@@ -170,17 +180,18 @@ def unlocated_groups(unlocated):
         key=lambda g: (g[3] or "", g[2]))
 
 
-def cmd_diagnostics(path, summary_path):
+def cmd_diagnostics(path, summary_path, tree=None, findings_path=None,
+                    tool=None):
     try:
         located, unlocated, unparsed, active = \
             parse_diagnostics(path)
     except ValueError as exc:
         print(f"ingest.py: {exc}", file=sys.stderr)
         return 1
-    findings = located + unlocated
+    all_findings = located + unlocated
     # a fatal error stopped the analysis wherever it appeared; an
     # id-less one is named by the token fatal-error in the detail
-    incomplete = [f for f in findings
+    incomplete = [f for f in all_findings
                   if f["sev"] == "fatal error"
                   or (f["id"] or "") in INCOMPLETE_IDS]
     n_loc = len(located)
@@ -200,18 +211,46 @@ def cmd_diagnostics(path, summary_path):
             tail = (f"{n_unp} diagnostic-like lines not "
                     "understood")
             detail = f"{detail}; {tail}" if detail else tail
-    elif findings:
+    elif all_findings:
         verdict = "FINDINGS"
-        detail = (f"{len(findings)} findings ({n_unl} without a "
+        detail = (f"{len(all_findings)} findings ({n_unl} without a "
                   "location)")
     else:
         verdict = "OK"
         detail = "no diagnostics"
 
+    # the findings list covers the same located+unlocated set the
+    # verdict counts; a located file that resolves inside --tree is
+    # listed tree-relative, anything else keeps the printed path
+    n_findings = None
+    if findings_path is not None:
+        if tree is None or tool is None:
+            print("ingest.py: --findings needs --tree and --tool",
+                  file=sys.stderr)
+            return 2
+        rows = []
+        for f in located:
+            rel = findings.tree_rel(tree, f["file"])
+            rows.append((rel if rel is not None else f["file"],
+                         f["line"], f["id"] or "-",
+                         findings.clean_message(f["msg"])))
+        for f in unlocated:
+            rows.append(("-", f["line"], f["id"] or "-",
+                         findings.clean_message(f["msg"])))
+        try:
+            n_findings = findings.write_findings(
+                tool, tree, rows, findings_path)
+        except Exception as exc:
+            print(f"ingest.py: cannot write findings list: {exc}",
+                  file=sys.stderr)
+            return 3
+
     metrics = [("findings_located", n_loc),
                ("findings_unlocated", n_unl),
                ("incomplete", n_inc),
                ("unparsed", n_unp)]
+    if n_findings is not None:
+        metrics.append(("findings", n_findings))
 
     lines = [f"{name}: {value}" for name, value in metrics]
     lines.append(f"active checkers: {active if active else 'not reported'}")
@@ -740,10 +779,21 @@ def main(argv):
                  "llvm-cov-text"))
     ap.add_argument("report")
     ap.add_argument("--summary", required=True)
+    ap.add_argument("--tree")
+    ap.add_argument("--tool")
+    ap.add_argument("--findings")
     args = ap.parse_args(argv)
 
     if args.format == "diagnostics-text":
-        return cmd_diagnostics(args.report, args.summary)
+        return cmd_diagnostics(args.report, args.summary,
+                               tree=args.tree,
+                               findings_path=args.findings,
+                               tool=args.tool)
+    if args.tree is not None or args.tool is not None \
+            or args.findings is not None:
+        print("ingest.py: --tree/--tool/--findings apply only to "
+              "diagnostics-text", file=sys.stderr)
+        return 2
     if args.format == "junit":
         return cmd_junit(args.report, args.summary)
     if args.format == "cobertura":

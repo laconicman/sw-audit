@@ -13,10 +13,10 @@
 
 ingest_one() { # <check> <format> <report> [<tools> [<same_as>]]
     local check=$1 format=$2 report=$3 tools=${4:-} same_as=${5:-}
-    local src real dst copied out vline verdict detail
+    local src real dst copied out vline verdict detail frc
     local tsrc treal tdst tout tl
     local cmpout cmpres cmptext summ
-    local -a lines=()
+    local -a lines=() fargs=()
     RECORD_METRICS=()
     RECORD_TOOLS=()
     src=$FROM/$report
@@ -80,9 +80,22 @@ ingest_one() { # <check> <format> <report> [<tools> [<same_as>]]
             [ -n "$tl" ] && RECORD_TOOLS+=("$tl")
         done <<< "$tout"
     fi
-    if ! out=$(python3 "$ENGINE_DIR/tools/ingest.py" "$format" \
-            "$copied" --summary "$dst/summary.txt"); then
-        set_status "$check" ERROR "cannot read report: $report"
+    # a diagnostics-text check also writes its findings list under
+    # its own evidence dir; exit 3 from ingest.py means that write
+    # failed, which is its own ERROR, not an unreadable report
+    if [ "$format" = diagnostics-text ]; then
+        fargs=(--tree "$TREE" --tool "$check" \
+               --findings "$dst/findings.jsonl")
+    fi
+    out=$(python3 "$ENGINE_DIR/tools/ingest.py" "$format" \
+            "$copied" --summary "$dst/summary.txt" "${fargs[@]}")
+    frc=$?
+    if [ "$frc" -ne 0 ]; then
+        if [ "$frc" -eq 3 ]; then
+            set_status "$check" ERROR 'cannot write findings list'
+        else
+            set_status "$check" ERROR "cannot read report: $report"
+        fi
         return
     fi
     # stdout contract: "<VERDICT>\t<detail>" then "<metric>\t<int>"
