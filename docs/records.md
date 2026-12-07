@@ -14,21 +14,23 @@ Written by `tools/record.py step`, called from `set_status` for every verdict a 
   | step | metrics |
   |---|---|
   | `probe` | `detectors`, `fired`, `off`, `silent` |
-  | `build` | `warnings`, `warnings_outside` |
+  | `build` | `warnings`, `warnings_outside`, `findings` |
   | `cppcheck` | `findings`, `findings_outside`, `files` |
-  | `tidy` | `diagnostics`, `units` (translation units given to clang-tidy in this step) |
+  | `tidy` | `diagnostics`, `units` (translation units given to clang-tidy in this step), `findings` |
   | `test` | `tests`, `failures`, `errors`, `skipped` |
   | `cov` | `tests`, `failures`, `errors`, `skipped`, `functions_covered`, `functions_total`, `lines_covered`, `lines_total`, `branches_covered`, `branches_total` |
   | `san` | `tests`, `failures`, `errors`, `skipped`, `sanitizer_reports` |
   | `symbols` | `executables`, `unhardened` |
   | `scope` | `unanalysed`, `unanalysed_beyond`, `uncovered`, `uncovered_beyond`, `untested`, `untested_beyond`, `tree_files` |
   | `criteria` | `criteria_set`, `criteria_met`, `criteria_unmet` (only on `OK`/`FAIL`; an `ERROR` "cannot evaluate" records none) |
-  | ingest `diagnostics-text` check | `findings_located`, `findings_unlocated`, `incomplete`, `unparsed` |
+  | ingest `diagnostics-text` check | `findings_located`, `findings_unlocated`, `incomplete`, `unparsed`, `findings` (the last one only when the check's findings list was written) |
   | ingest `junit` check | `tests`, `failures`, `errors`, `skipped` |
   | ingest `cobertura` check | `lines_covered`, `lines_total`, `branches_covered`, `branches_total` (the branch pair only when the report carries it) |
   | ingest `llvm-cov-text` check | `lines_covered`, `lines_total`, `branches_covered`, `branches_total`, `functions_covered`, `functions_total`, `warnings` (the branch and function pairs only when the table has them) |
 
   `versions` and `provenance` carry no metrics.
+
+  `findings` counts the lines of the step's findings list (`docs/findings.md`), which can be smaller than a raw diagnostic count when a tool reports the same finding twice - `build`'s `warnings`, `tidy`'s `diagnostics` and cppcheck's verdict detail keep their own meanings.
 
 If the record cannot be written the step does not keep its verdict: the status becomes `ERROR` with detail `cannot write step record` and any stale record of that step is removed. When a step cannot clear its stale evidence (`cannot clear stale evidence`), its ERROR record lists no evidence at all: the step never ran, so the leftovers are not its evidence.
 
@@ -49,7 +51,7 @@ Written by `tools/record.py run` at the end of `all`, before the run is sealed. 
 
 `run.json` is built from the step records while the verdict comes from the status records, so before sealing `all` cross-checks `exit_code` against the status verdict: on disagreement `run.json` is removed, nothing is sealed and the run exits 2.
 
-Deliberately absent in this version: findings (they still live in the text summaries) and per-step tools other than the `versions` step's list and an ingest check's declared identity.
+Deliberately absent in this version: per-finding detail inside the records themselves (findings live in the steps' findings lists - `docs/findings.md` - and the text summaries) and per-step tools other than the `versions` step's list and an ingest check's declared identity.
 
 The JSON Schema is `schema/records.schema.json` (draft 2020-12, one self-contained file covering both); the engine does not validate at run time.
 
