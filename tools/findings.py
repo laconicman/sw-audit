@@ -215,7 +215,7 @@ def tidy_rows(lines, tree):
     when it does not; every other diagnostic line is an unlocated row
     with file "-"."""
     for raw in lines:
-        line = raw.rstrip("\n")
+        line = raw.rstrip()
         m = _TIDY_LOCATED_RE.match(line)
         if m:
             rel = tree_rel(tree, m.group(1))
@@ -241,7 +241,7 @@ def build_rows(lines):
     message) with rule the -W flag or "-"; the count trailer and
     'no warnings' are skipped."""
     for raw in lines:
-        line = raw.rstrip("\n")
+        line = raw.rstrip()
         m = _BUILD_WARN_RE.match(line)
         if not m:
             continue
