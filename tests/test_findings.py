@@ -317,8 +317,17 @@ class ProducerRowsTest(unittest.TestCase):
             "[header-check]\n",
             "warning: unlocated message [unlocated-check]\n",
             "error: plain error line\n",
+            "error: fatal problem [clang-diagnostic-error]\n",
+            "clang-tidy: warning: tool-prefixed [prefix-check]\n",
             "%s:4:1: error: promoted [chk,-warnings-as-errors]\n"
             % inside,
+            # not diagnostic headers: no rows
+            '  17 |     fprintf(stderr, "error: cannot open %s",'
+            ' path);\n',
+            "    ^~~~~~~~~~\n",
+            "%s:5:3: note: see also this\n" % inside,
+            "17 warnings treated as errors\n",
+            "random warning: text mid-line\n",
         ]
         rows = list(findings.tidy_rows(lines, self.tree))
         self.assertEqual(
@@ -326,6 +335,8 @@ class ProducerRowsTest(unittest.TestCase):
             [("src/a.c", 3, 5, "some-check", "bad thing"),
              ("-", 0, 0, "unlocated-check", "unlocated message"),
              ("-", 0, 0, "-", "plain error line"),
+             ("-", 0, 0, "clang-diagnostic-error", "fatal problem"),
+             ("-", 0, 0, "prefix-check", "tool-prefixed"),
              ("src/a.c", 4, 1, "chk,-warnings-as-errors",
               "promoted")])
         # identical lines collapse in the list, not in the rows

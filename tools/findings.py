@@ -63,7 +63,12 @@ _CTRL_RE = re.compile(r"[\t\n\r\v\f\x1c-\x1e\x85\u2028\u2029]")
 _TIDY_LOCATED_RE = re.compile(
     r"^(.*):([0-9]+):([0-9]+): (?:warning|error): (.*)"
     r" \[([^]]+)\][ \t]*$")
-_TIDY_SEV_RE = re.compile(r"^(?:warning|error):\s*(.*)$")
+# an unlocated diagnostic is a header line only: an optional single-
+# token tool prefix ("clang-tidy: "), then "warning: "/"error: ".
+# Excerpt lines ("17 | ... \"error: ...\""), caret lines, "note:"
+# lines and the "N warnings treated as errors" trailer match nothing
+_TIDY_UNLOCATED_RE = re.compile(
+    r"^(?:[^\s:]+: )?(?:warning|error): (.*)$")
 _TIDY_CHECK_RE = re.compile(r"^(.*?)\s*\[([^]]+)\]\s*$")
 
 # build warning lines of logs/build-warnings.txt:
@@ -233,8 +238,9 @@ def tidy_rows(lines, tree):
     of both run logs) -> rows. A located diagnostic
     (file:line:col: severity: message [check]) is listed
     tree-relative when its file resolves inside the tree and dropped
-    when it does not; every other diagnostic line is an unlocated row
-    with file "-"."""
+    when it does not; a line that is an unlocated diagnostic header
+    (optional tool prefix, then warning:/error:) becomes a row with
+    file "-". Excerpt, caret, note and summary lines produce no row."""
     for raw in lines:
         line = raw.rstrip()
         m = _TIDY_LOCATED_RE.match(line)
@@ -245,10 +251,10 @@ def tidy_rows(lines, tree):
             yield (rel, int(m.group(2)), int(m.group(3)), m.group(5),
                    clean_message(m.group(4)))
             continue
-        body = line
-        sev = _TIDY_SEV_RE.match(body)
-        if sev:
-            body = sev.group(1)
+        u = _TIDY_UNLOCATED_RE.match(line)
+        if not u:
+            continue
+        body = u.group(1)
         chk = _TIDY_CHECK_RE.match(body)
         if chk:
             yield ("-", 0, 0, chk.group(2),

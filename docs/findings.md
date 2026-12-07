@@ -22,6 +22,8 @@ One JSON object per line, UTF-8, `\n` line ends, sorted by `(file, line, col, ru
 
 Rows identical in `(file, line, col, rule, message)` collapse to one line: the list is a set of findings, not a log of reports. That is why a step's `findings` metric counts the list's lines and can be smaller than the number of raw diagnostic lines the step's text summary shows - but only when a tool reports the exact same finding twice; tidy's `diagnostics` metric still counts lines repeated per translation unit, and cppcheck's verdict detail still counts raw in-scope reports; neither changed meaning.
 
+For `tidy` the list holds only real diagnostic headers: a line that merely contains `warning:`/`error:` - a source excerpt, a caret line, a `note:` or the `N warnings treated as errors` trailer - is not a finding, even though tidy's `diagnostics` count and the text summary's "without a location" section still show it.
+
 ## Fingerprint v1
 
 `fingerprint` is the first 32 hex digits of SHA-256 over the UTF-8 bytes of `"1"`, `tool`, `rule`, `file`, `text` and `str(ordinal)`, joined by NUL.
