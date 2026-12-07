@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Summarise a cppcheck XML report for the analyse scope.
 
-Usage: cppcheck_summary.py [--verdict] <report.xml> <tree> <files.txt>
-<prefix>...
+Usage: cppcheck_summary.py [--verdict|--metrics|--findings]
+<report.xml> <tree> <files.txt> <prefix>...
 
 <files.txt> lists the translation units cppcheck reported as checked
 (one tree-relative path per line); <prefix>... are the absolute analyse
@@ -18,7 +18,12 @@ incomplete analyses outside the scope (listed, not an error), and the
 sorted per-finding list (tree-relative file:line:col severity id
 message). --verdict prints one machine line instead:
 "<findings-in-scope> <incomplete-in-scope-ids comma-separated or ->".
-Exit 1 with a reason on stderr when the report cannot be read.
+--findings prints the in-scope findings as TSV rows
+"file<TAB>line<TAB>rule<TAB>message" for tools/findings.py.
+--metrics prints "findings", "findings_outside" and "files"; its
+findings count is the number of distinct TSV rows, which equals the
+line count of the findings list. Exit 1 with a reason on stderr when
+the report cannot be read.
 """
 
 import os
@@ -159,16 +164,29 @@ def collect(xml_path, tree, prefixes):
         incomplete_in_loc, incomplete_out
 
 
+def _finding_row(f):
+    """An in-scope finding tuple -> the TSV row findings.py consumes:
+    (file, line, rule, message); rule is the error id or "-". The
+    message is flattened to one line - a tab would split the row."""
+    rel, line, _col, _sev, eid, msg = f
+    msg = msg.replace("\t", " ").replace("\n", " ").replace("\r", " ")
+    return (rel if rel is not None else "-",
+            line, eid if eid else "-", msg)
+
+
 def main(argv):
-    verdict_mode = metrics_mode = False
-    while argv and argv[0] in ("--verdict", "--metrics"):
+    verdict_mode = metrics_mode = findings_mode = False
+    while argv and argv[0] in ("--verdict", "--metrics", "--findings"):
         if argv[0] == "--verdict":
             verdict_mode = True
-        else:
+        elif argv[0] == "--metrics":
             metrics_mode = True
+        else:
+            findings_mode = True
         argv = argv[1:]
     if len(argv) < 4:
-        print("usage: cppcheck_summary.py [--verdict|--metrics] "
+        print("usage: cppcheck_summary.py "
+              "[--verdict|--metrics|--findings] "
               "<xml> <tree> <files> <prefix>...", file=sys.stderr)
         return 2
     xml_path, tree, files_path = argv[0], argv[1], argv[2]
@@ -192,9 +210,16 @@ def main(argv):
         return 0
 
     if metrics_mode:
-        print(f"findings\t{len(findings)}")
+        # the findings list collapses identical TSV rows, so the
+        # metric counts distinct rows, not raw reports
+        print(f"findings\t{len({_finding_row(r) for r in findings})}")
         print(f"findings_outside\t{outside}")
         print(f"files\t{n_files}")
+        return 0
+
+    if findings_mode:
+        for row in findings:
+            print("\t".join(str(part) for part in _finding_row(row)))
         return 0
 
     findings.sort(key=lambda r: (r[0], r[1], r[2], r[4]))

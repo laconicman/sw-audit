@@ -8,7 +8,7 @@
 #
 # Evidence: <out>/logs/cppcheck.log, <out>/sast/cppcheck.xml,
 # <out>/sast/cppcheck-checkers.txt, <out>/sast/cppcheck-files.txt,
-# <out>/logs/cppcheck-summary.txt
+# <out>/logs/cppcheck-summary.txt, <out>/findings/cppcheck.jsonl
 
 step_cppcheck() {
     fresh_evidence cppcheck || return
@@ -95,6 +95,17 @@ step_cppcheck() {
             --metrics "$OUT/sast/cppcheck.xml" "$TREE" \
             "$OUT/sast/cppcheck-files.txt" "${scope[@]}" 2>/dev/null); then
         set_status cppcheck ERROR 'cppcheck report unreadable'
+        return
+    fi
+    # the findings list is the same in-scope set collect() reports,
+    # as TSV rows for findings.py
+    if ! python3 "$ENGINE_DIR/tools/cppcheck_summary.py" --findings \
+            "$OUT/sast/cppcheck.xml" "$TREE" \
+            "$OUT/sast/cppcheck-files.txt" "${scope[@]}" 2>/dev/null \
+        | python3 "$ENGINE_DIR/tools/findings.py" write \
+            --tool cppcheck --tree "$TREE" \
+            --out "$OUT/findings/cppcheck.jsonl"; then
+        set_status cppcheck ERROR 'cannot write findings list'
         return
     fi
     if [ -n "$inc" ]; then

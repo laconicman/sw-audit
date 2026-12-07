@@ -7,7 +7,8 @@
 # (paraphrase: code verification includes source-code analysis, which may be carried out with automated tools)
 #
 # Evidence: <out>/logs/tidy-project.log, <out>/logs/tidy-audit.log,
-# <out>/logs/tidy-summary.txt, <out>/sast/tidy-files.txt
+# <out>/logs/tidy-summary.txt, <out>/sast/tidy-files.txt,
+# <out>/findings/tidy.jsonl
 
 step_tidy() {
     fresh_evidence tidy || return
@@ -140,8 +141,25 @@ print(json.dumps({"Checks": sys.argv[1],
     # count whenever the project pass ran (skip_project stays empty)
     local units=${#audit_tus[@]}
     [ -z "$skip_project" ] && units=${#proj_tus[@]}
-    if ! record_metrics < <(printf 'diagnostics\t%s\nunits\t%s\n' \
-            "$w" "$units"); then
+    # the findings list reads the same tidy_diag_lines stream the
+    # verdict count does, parsed to rows for findings.py
+    if ! { tidy_diag_lines "$OUT/logs/tidy-project.log"
+           tidy_diag_lines "$OUT/logs/tidy-audit.log"
+         } | python3 -c 'import sys
+sys.path.insert(0, sys.argv[1])
+import findings as F
+for r in F.tidy_rows(sys.stdin, sys.argv[2]):
+    print("\t".join(map(str, r)))' "$ENGINE_DIR/tools" "$TREE" \
+        | python3 "$ENGINE_DIR/tools/findings.py" write \
+            --tool clang-tidy --tree "$TREE" \
+            --out "$OUT/findings/tidy.jsonl"; then
+        set_status tidy ERROR 'cannot write findings list'
+        return
+    fi
+    local findings_n
+    findings_n=$(grep -c . "$OUT/findings/tidy.jsonl" || true)
+    if ! record_metrics < <(printf 'diagnostics\t%s\nunits\t%s\nfindings\t%s\n' \
+            "$w" "$units" "$findings_n"); then
         set_status tidy ERROR 'cannot record metrics'
         return
     fi

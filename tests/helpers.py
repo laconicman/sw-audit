@@ -154,7 +154,9 @@ def write_cppcheck_shim(directory):
     """A cppcheck shim that 'analyses' every TU of compile_commands:
     it prints the 'Checking <file> ...' lines the step collects and
     writes an XML report to --output-file. When $SHIM_ERROR_PATH names
-    a TU the report carries a noValidConfiguration error on it."""
+    a TU the report carries a noValidConfiguration error on it; when
+    $SHIM_FINDING_PATH names one it carries an ordinary unreadVariable
+    warning on line 3 instead."""
     return write_shim(directory, "cppcheck", """#!/usr/bin/env bash
 out="" proj=""
 for a in "$@"; do
@@ -169,6 +171,7 @@ import json, os
 proj = os.environ["SHIM_PROJ"]
 out = os.environ["SHIM_OUT"]
 err = os.environ.get("SHIM_ERROR_PATH", "")
+fnd = os.environ.get("SHIM_FINDING_PATH", "")
 cc = json.load(open(proj))
 with open(out, "w") as fh:
     fh.write('<?xml version="1.0"?>\\n'
@@ -182,6 +185,11 @@ with open(out, "w") as fh:
             fh.write('<error id="noValidConfiguration" severity="error"'
                      ' msg="no valid configuration found">\\n'
                      '<location file="%s" line="1"/>\\n</error>\\n' % f)
+        if f == fnd:
+            fh.write('<error id="unreadVariable" severity="warning"'
+                     ' msg="unused variable">\\n'
+                     '<location file="%s" line="3" column="5"/>\\n'
+                     '</error>\\n' % f)
     fh.write("</results>\\n")
 PY
 """)

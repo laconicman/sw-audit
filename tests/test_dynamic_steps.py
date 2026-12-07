@@ -329,6 +329,56 @@ class DynamicStepsTest(EngineTestCase):
             self.assertIn("unused variable", warnings)
             self.assertNotIn("\x1b", warnings)
 
+    def test_build_writes_findings_list(self):
+        """build's findings list is the unique in-tree warnings as
+        JSON Lines: findings == warnings == its line count, the
+        -W flag is the rule, and the file is listed as evidence."""
+        needed = ["cmake", "make", "gcc", "g++"]
+        if not tools_on_path(needed):
+            self.skipTest("build tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            tree = os.path.join(td, "tree")
+            shutil.copytree(FIXTURE_TREE, tree)
+            write_file(os.path.join(tree, "CMakeLists.txt"),
+                       "cmake_minimum_required(VERSION 3.16)\n"
+                       "project(minimal C)\n"
+                       "add_compile_options(-Wall -Wextra)\n"
+                       "add_executable(hello src/hello.c)\n")
+            write_file(os.path.join(tree, "src", "hello.c"),
+                       "int main(void) {\n"
+                       "    int unused;\n"
+                       "    return 0;\n"
+                       "}\n")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            r = self.run_engine(
+                "build", *io_args(tree, FIXTURE_VAV, out, work))
+            self.assertEqual(r.returncode, 1, r.stderr)
+            path = os.path.join(out, "findings", "build.jsonl")
+            self.assertTrue(os.path.isfile(path), path)
+            with open(path, encoding="utf-8") as fh:
+                rows = [json.loads(ln) for ln in fh if ln.strip()]
+            self.assertGreater(len(rows), 0)
+            with open(os.path.join(out, "records", "build.json"),
+                      encoding="utf-8") as fh:
+                rec = json.load(fh)
+            self.assertEqual(rec["metrics"]["findings"], len(rows))
+            self.assertEqual(rec["metrics"]["findings"],
+                             rec["metrics"]["warnings"])
+            ev = {e["path"] for e in rec["evidence"]}
+            self.assertIn("findings/build.jsonl", ev)
+            hit = [f for f in rows
+                   if f["rule"] == "-Wunused-variable"]
+            self.assertTrue(hit, rows)
+            for f in hit:
+                self.assertEqual(f["tool"], "compiler")
+                self.assertEqual(f["file"], "src/hello.c")
+                self.assertTrue(
+                    os.path.isfile(os.path.join(tree, f["file"])))
+                self.assertEqual(
+                    set(f), {"fingerprint", "tool", "rule", "file",
+                             "line", "message"})
+
     def test_interrupted_cov_rerun_leaves_no_stale_record(self):
         """cov retires its status and record when it starts: a rerun
         killed while the build runs must not leave the previous OK

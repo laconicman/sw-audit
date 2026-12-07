@@ -5,7 +5,7 @@
 # (paraphrase: code verification includes source-code analysis, which may be carried out with automated tools - this step is the compiler's own analysis of the tree)
 #
 # Evidence: <out>/logs/build-release-configure.log, <out>/logs/build-release.log,
-# <out>/logs/build-warnings.txt
+# <out>/logs/build-warnings.txt, <out>/findings/build.jsonl
 
 step_build() {
     fresh_evidence build || return
@@ -40,8 +40,24 @@ step_build() {
             "cannot write $(status_rel "$OUT/logs/build-warnings.txt")"
         return
     }
-    if ! record_metrics < <(printf 'warnings\t%s\nwarnings_outside\t%s\n' \
-            "$BUILD_WARN_IN" "$BUILD_WARN_OUT"); then
+    # the findings list is built from the same unique in-tree
+    # warnings build_warnings counted
+    if ! python3 -c 'import sys
+sys.path.insert(0, sys.argv[1])
+import findings as F
+for r in F.build_rows(sys.stdin):
+    print("\t".join(map(str, r)))' "$ENGINE_DIR/tools" \
+            < "$OUT/logs/build-warnings.txt" \
+        | python3 "$ENGINE_DIR/tools/findings.py" write \
+            --tool compiler --tree "$TREE" \
+            --out "$OUT/findings/build.jsonl"; then
+        set_status build ERROR 'cannot write findings list'
+        return
+    fi
+    local findings_n
+    findings_n=$(grep -c . "$OUT/findings/build.jsonl" || true)
+    if ! record_metrics < <(printf 'warnings\t%s\nwarnings_outside\t%s\nfindings\t%s\n' \
+            "$BUILD_WARN_IN" "$BUILD_WARN_OUT" "$findings_n"); then
         set_status build ERROR 'cannot record metrics'
         return
     fi

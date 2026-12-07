@@ -1,5 +1,6 @@
 """End-to-end CLI tests on the seeded-defects sample."""
 
+import hashlib
 import json
 import os
 import re
@@ -146,11 +147,67 @@ class SampleCliTest(unittest.TestCase):
             r"^cppcheck\s+FINDINGS\s+findings in scope: (\d+)",
             status, re.M)
         self.assertIsNotNone(m)
-        self.assertEqual(cpp["metrics"]["findings"], int(m.group(1)))
+        # the metric counts the findings list's lines; the detail
+        # counts raw in-scope reports, which can be more when a
+        # report repeats a finding (same file:line:rule:message)
+        with open(os.path.join(out, "findings", "cppcheck.jsonl"),
+                  encoding="utf-8") as fh:
+            listed = [ln for ln in fh if ln.strip()]
+        self.assertEqual(cpp["metrics"]["findings"], len(listed))
+        self.assertLessEqual(cpp["metrics"]["findings"],
+                             int(m.group(1)))
         t = rec("test")["metrics"]
         self.assertGreater(t["tests"], 0)
         self.assertGreaterEqual(
             t["tests"], t["failures"] + t["errors"] + t["skipped"])
+
+    def test_overlay_findings_lists(self):
+        """build, cppcheck and tidy each leave findings/<step>.jsonl:
+        it is record evidence, the findings metric equals its line
+        count, every listed file exists in the tree, and the objects
+        carry exactly the documented keys in sorted order."""
+        _, out = self.run_sample("overlay", SAMPLE_TREE, SAMPLE_VAV)
+
+        def rec(name):
+            with open(os.path.join(out, "records", name + ".json"),
+                      encoding="utf-8") as fh:
+                return json.load(fh)
+
+        for step, tool in (("build", "compiler"),
+                           ("cppcheck", "cppcheck"),
+                           ("tidy", "clang-tidy")):
+            with self.subTest(step=step):
+                rel = "findings/%s.jsonl" % step
+                path = os.path.join(out, rel)
+                self.assertTrue(os.path.isfile(path), rel)
+                with open(path, encoding="utf-8") as fh:
+                    rows = [json.loads(ln) for ln in fh if ln.strip()]
+                self.assertGreater(len(rows), 0, rel)
+                r = rec(step)
+                self.assertEqual(r["metrics"]["findings"], len(rows))
+                ev = {e["path"]: e for e in r["evidence"]}
+                self.assertIn(rel, ev)
+                with open(path, "rb") as fh:
+                    data = fh.read()
+                self.assertEqual(
+                    ev[rel]["sha256"],
+                    hashlib.sha256(data).hexdigest())
+                keys = {"fingerprint", "tool", "rule", "file",
+                        "line", "message"}
+                tuples = []
+                for f in rows:
+                    self.assertEqual(set(f), keys)
+                    self.assertEqual(f["tool"], tool)
+                    self.assertRegex(f["fingerprint"],
+                                     r"^[0-9a-f]{32}$")
+                    if f["file"] != "-":
+                        self.assertTrue(
+                            os.path.isfile(
+                                os.path.join(SAMPLE_TREE, f["file"])),
+                            "%s: %s" % (rel, f["file"]))
+                    tuples.append((f["file"], f["line"], f["rule"],
+                                   f["message"]))
+                self.assertEqual(tuples, sorted(tuples))
 
     def test_overlay_coverage_gaps_visible(self):
         _, out = self.run_sample("overlay", SAMPLE_TREE, SAMPLE_VAV)

@@ -332,14 +332,16 @@ evidence_of() { # <step> - fill EVIDENCE_PATHS with the evidence paths
             "$OUT/logs/probe-summary.txt") ;;
         build) EVIDENCE_PATHS=("$OUT/logs/build-release-configure.log" \
             "$OUT/logs/build-release.log" \
-            "$OUT/logs/build-warnings.txt") ;;
+            "$OUT/logs/build-warnings.txt" \
+            "$OUT/findings/build.jsonl") ;;
         cppcheck) EVIDENCE_PATHS=("$OUT/logs/cppcheck.log" \
             "$OUT/logs/cppcheck-summary.txt" "$OUT/sast/cppcheck.xml" \
             "$OUT/sast/cppcheck-checkers.txt" \
-            "$OUT/sast/cppcheck-files.txt") ;;
+            "$OUT/sast/cppcheck-files.txt" \
+            "$OUT/findings/cppcheck.jsonl") ;;
         tidy) EVIDENCE_PATHS=("$OUT/logs/tidy-project.log" \
             "$OUT/logs/tidy-audit.log" "$OUT/logs/tidy-summary.txt" \
-            "$OUT/sast/tidy-files.txt") ;;
+            "$OUT/sast/tidy-files.txt" "$OUT/findings/tidy.jsonl") ;;
         test) EVIDENCE_PATHS=("$OUT/logs/test.log" \
             "$OUT/logs/test-summary.txt" "$OUT/tests/unit.xml") ;;
         cov) EVIDENCE_PATHS=("$OUT/logs/cov-configure.log" \

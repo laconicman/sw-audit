@@ -142,6 +142,73 @@ class StaticStepsTest(EngineTestCase):
             self.assertIn("extra/helper.c:1:0 noValidConfiguration",
                           summary)
 
+    def findings_rows(self, out, step):
+        path = os.path.join(out, "findings", step + ".jsonl")
+        self.assertTrue(os.path.isfile(path), path)
+        with open(path, encoding="utf-8") as fh:
+            return [json.loads(ln) for ln in fh if ln.strip()]
+
+    def findings_metric(self, out, step):
+        with open(os.path.join(out, "records", step + ".json"),
+                  encoding="utf-8") as fh:
+            rec = json.load(fh)
+        ev = {e["path"] for e in rec["evidence"]}
+        self.assertIn("findings/%s.jsonl" % step, ev)
+        return rec["metrics"]["findings"]
+
+    def test_cppcheck_writes_findings_list(self):
+        """cppcheck's findings list is the in-scope collect() set as
+        JSON Lines: record evidence, metric findings == its lines,
+        and a rerun leaves no stale list (fresh_evidence)."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3"]
+        if not tools_on_path(needed):
+            self.skipTest("build tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            shim = path_without(td, {"cppcheck"})
+            write_cppcheck_shim(shim)
+            tree = make_tree(td, "tree", {
+                "CMakeLists.txt":
+                    "cmake_minimum_required(VERSION 3.16)\n"
+                    "project(t C)\n"
+                    "add_executable(t src/main.c)\n",
+                "src/main.c": "int main(void) { return 0; }\n"})
+            vav = make_vav(td, "vav")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            env = dict(os.environ, PATH=shim,
+                       SHIM_FINDING_PATH=os.path.join(
+                           tree, "src", "main.c"))
+            r = self.run_engine("cppcheck", *args, env=env)
+            self.assertEqual(r.returncode, 1,
+                             r.stderr + read_status(out))
+            rows = self.findings_rows(out, "cppcheck")
+            self.assertEqual(len(rows), 1, rows)
+            f = rows[0]
+            self.assertEqual(
+                (f["tool"], f["rule"], f["file"], f["line"]),
+                ("cppcheck", "unreadVariable", "src/main.c", 3))
+            self.assertEqual(f["message"], "unused variable")
+            self.assertEqual(
+                set(f), {"fingerprint", "tool", "rule", "file",
+                         "line", "message"})
+            self.assertEqual(self.findings_metric(out, "cppcheck"), 1)
+            # a rerun clears the list first: garbage planted in it is
+            # gone and the step writes the same list again
+            path = os.path.join(out, "findings", "cppcheck.jsonl")
+            with open(path, "rb") as fh:
+                before = fh.read()
+            write_file(path, "stale garbage\n")
+            r = self.run_engine("cppcheck", *args, env=env)
+            self.assertEqual(r.returncode, 1,
+                             r.stderr + read_status(out))
+            with open(path, "rb") as fh:
+                self.assertEqual(fh.read(), before)
+            self.assertEqual(len(self.findings_rows(out, "cppcheck")),
+                             1)
+
     def test_symbols_evidence_dir_per_executable(self):
         """Build-relative paths differing only by '/' vs '_'
         (module/app vs module_app) must not collide: each executable
@@ -382,4 +449,54 @@ class StaticStepsTest(EngineTestCase):
                 files = fh.read()
             self.assertIn("== audit", files)
             self.assertIn("s'rc/hello.c", files)
+
+    def test_tidy_writes_findings_list(self):
+        """tidy's findings list: the located in-tree diagnostics as
+        JSON Lines with the tree-relative file and the check name as
+        rule; the findings metric equals the list's lines while
+        diagnostics keeps its own meaning."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3",
+                  "clang-tidy"]
+        if not tools_on_path(needed):
+            self.skipTest("build/tidy tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            tree = make_tree(td, "tree", {
+                ".clang-tidy":
+                    "Checks: 'modernize-use-nullptr'\n",
+                "CMakeLists.txt":
+                    "cmake_minimum_required(VERSION 3.16)\n"
+                    "project(t CXX)\n"
+                    "add_executable(t src/main.cpp)\n",
+                "src/main.cpp":
+                    "#include <cstddef>\n"
+                    "int main() {\n"
+                    "    int *p = NULL;\n"
+                    "    return p == nullptr ? 0 : 1;\n"
+                    "}\n"})
+            vav = make_vav(td, "vav")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            r = self.run_engine("tidy", *args)
+            self.assertEqual(r.returncode, 1,
+                             r.stderr + read_status(out))
+            rows = self.findings_rows(out, "tidy")
+            self.assertEqual(len(rows), 1, rows)
+            f = rows[0]
+            self.assertEqual(f["tool"], "clang-tidy")
+            self.assertEqual(f["file"], "src/main.cpp")
+            self.assertGreater(f["line"], 0)
+            self.assertIn("modernize-use-nullptr",
+                          f["rule"] + " " + f["message"])
+            self.assertEqual(
+                set(f), {"fingerprint", "tool", "rule", "file",
+                         "line", "message"})
+            self.assertEqual(self.findings_metric(out, "tidy"), 1)
+            with open(os.path.join(out, "records", "tidy.json"),
+                      encoding="utf-8") as fh:
+                metrics = json.load(fh)["metrics"]
+            self.assertGreaterEqual(metrics["diagnostics"],
+                                    metrics["findings"])
 

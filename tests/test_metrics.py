@@ -75,9 +75,9 @@ class RecordMetricsTest(unittest.TestCase):
 # of docs/records.md
 EXPECTED = {
     "probe": {"detectors", "fired", "off", "silent"},
-    "build": {"warnings", "warnings_outside"},
+    "build": {"warnings", "warnings_outside", "findings"},
     "cppcheck": {"findings", "findings_outside", "files"},
-    "tidy": {"diagnostics", "units"},
+    "tidy": {"diagnostics", "units", "findings"},
     "test": {"tests", "failures", "errors", "skipped"},
     "cov": {"tests", "failures", "errors", "skipped",
             "functions_covered", "functions_total",
