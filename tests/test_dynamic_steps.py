@@ -381,20 +381,32 @@ class DynamicStepsTest(EngineTestCase):
 
     def test_symlinked_findings_dir_errors(self):
         """<out>/findings must be absent or a real directory, never
-        a symlink: fresh_evidence would delete through it and the
-        list write create outside --out (the records/ rule)."""
+        a symlink: on a rerun fresh_evidence would delete through it
+        and the list write create outside --out (the records/ rule)."""
+        needed = ["cmake", "make", "gcc", "g++"]
+        if not tools_on_path(needed):
+            self.skipTest("build tools not all on PATH")
         with tempfile.TemporaryDirectory() as td:
             out = os.path.join(td, "out")
             work = os.path.join(td, "work")
+            args = self.fixture_args(out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            # swap the real findings/ for a symlink holding a sentinel
+            # the cleanup must not reach
             outside = os.path.join(td, "outside")
-            os.makedirs(out)
             os.makedirs(outside)
+            sentinel = os.path.join(outside, "build.jsonl")
+            write_file(sentinel, "keep me\n")
+            shutil.rmtree(os.path.join(out, "findings"))
             os.symlink(outside, os.path.join(out, "findings"))
-            r = self.run_engine("build", *self.fixture_args(out, work))
+            r = self.run_engine("build", *args)
             self.assertEqual(r.returncode, 2, r.stderr)
             self.assertIn("cannot clear stale evidence",
                           read_status(out))
-            self.assertEqual(os.listdir(outside), [])
+            with open(sentinel, encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "keep me\n")
+            self.assertEqual(os.listdir(outside), ["build.jsonl"])
 
     def test_interrupted_cov_rerun_leaves_no_stale_record(self):
         """cov retires its status and record when it starts: a rerun
