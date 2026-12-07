@@ -9,7 +9,7 @@ Only `build`, `cppcheck`, `tidy` and ingested `diagnostics-text` checks produce 
 One JSON object per line, UTF-8, `\n` line ends, sorted by `(file, line, rule, message)`, with exactly these keys:
 
 ```json
-{"fingerprint":"7c188e3cfca7cd7bccd6b6d5bfba5643","tool":"compiler","rule":"-Wunused","file":"src/a.c","line":2,"message":"unused variable 'x'"}
+{"fingerprint":"4b56f36d0dbb37cbc29c1d1b6aca2025","tool":"compiler","rule":"-Wunused","file":"src/a.c","line":2,"message":"unused variable 'x'"}
 ```
 
 - `tool` - who reported it: `compiler` for `build`, `cppcheck`, `clang-tidy` for `tidy`, the check's name for an ingest check;
