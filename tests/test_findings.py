@@ -81,6 +81,18 @@ class FingerprintTest(unittest.TestCase):
         fp2 = self.single_fp([(name, 2, 0, "r", "msg")])["fingerprint"]
         self.assertEqual(fp1, fp2)
 
+    def test_form_feed_above_flagged_line(self):
+        """Only LF ends a source line for compilers: a form feed (or
+        VT/U+2028) inside the file must not shift the line count -
+        splitlines() used to and hashed the wrong line's text."""
+        name = self.src("src/a.c", ["int a;", "int bad;", "int c;"])
+        write_file(os.path.join(self.tree, name),
+                   "int a;\n\f\nint bad;\nint c;\n")
+        fp = self.single_fp([(name, 3, 0, "r", "msg")])["fingerprint"]
+        self.assertEqual(
+            fp, findings.fingerprint("tool-x", "r", name,
+                                     "int bad;", 0))
+
     def test_identical_lines_get_ordinals(self):
         """Identical source lines with the same rule are told apart
         by order: 'foo();' at lines 1, 3, 5 takes ordinals 0, 1, 2;

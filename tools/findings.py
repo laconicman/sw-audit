@@ -122,9 +122,15 @@ def source_text(tree, file, line):
         return None
     try:
         with open(real, encoding="utf-8", errors="replace") as fh:
-            lines = fh.read().splitlines()
+            # lines end on LF only, the way compilers count them:
+            # splitlines() would also break on FF/VT/U+2028 inside a
+            # line and shift every line number below it
+            lines = fh.read().split("\n")
     except OSError:
         return None
+    if lines and lines[-1] == "":
+        lines.pop()
+    lines = [ln[:-1] if ln.endswith("\r") else ln for ln in lines]
     if line > len(lines):
         return None
     return " ".join(lines[line - 1].split())
