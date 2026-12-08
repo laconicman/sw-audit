@@ -43,7 +43,10 @@ ref_complete() { # <out> -> 0 when the run is the sealed output of
     local out=$1 s v
     [ -s "$out/status.txt" ] || return 1
     [ -f "$out/sealed" ] || return 1
-    [ "$(head -1 "$out/status.txt")" != ERROR ] || return 1
+    # the first line may carry an exceptions bracket: only its first
+    # word is the verdict
+    [ "$(head -1 "$out/status.txt" | cut -d' ' -f1)" != ERROR ] \
+        || return 1
     for s in "${STATUS_STEPS[@]}"; do
         v=$(awk -v s="$s" 'NR > 1 && $1 == s { print $2; exit }' \
             "$out/status.txt")

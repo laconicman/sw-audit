@@ -85,6 +85,14 @@
         "tools": {
           "type": "array",
           "items": {"$ref": "#/$defs/tool"}
+        },
+        "exceptions": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "accepted_findings": {"type": "integer", "minimum": 0},
+            "scope_tolerated": {"type": "integer", "minimum": 0}
+          }
         }
       }
     }
