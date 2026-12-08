@@ -88,9 +88,6 @@ step_scope() {
     # for the status.txt bracket
     STATUS_EXCEPTIONS=$(printf '%s\n' "${lines[@]:1}" | awk -F'\t' '
         { v[$1] = $2 }
-        END { t = (v["unanalysed"] - v["unanalysed_beyond"]) +
-                   (v["uncovered"] - v["uncovered_beyond"]) +
-                   (v["untested"] - v["untested_beyond"]);
-              print (t > 0 ? t : 0) }')
+        END { t = (v["unanalysed"] - v["unanalysed_beyond"]) + (v["uncovered"] - v["uncovered_beyond"]) + (v["untested"] - v["untested_beyond"]); print (t > 0 ? t : 0) }')
     set_status scope "$verdict" "$detail"
 }
