@@ -10,8 +10,8 @@ import unittest
 
 from helpers import (
     FIXTURE_TREE, FIXTURE_VAV, SAMPLE_TOOLS, EngineTestCase,
-    bash_major, io_args, make_vav, read_status, san_compilers_on_path,
-    tools_on_path, write_file)
+    bash_major, gen_header_tree, io_args, make_vav, read_status,
+    san_compilers_on_path, tools_on_path, write_file)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -741,6 +741,108 @@ class AcceptedInvalidateTest(EngineTestCase):
         r = self.run_engine("build", *self.args)
         self.assertIn(r.returncode, (0, 1), r.stderr)
         self.accepted_gone()
+
+
+@unittest.skipUnless(bash_major() >= 4, "sw-audit needs bash >= 4")
+class AcceptedTidyOutsideTest(EngineTestCase):
+    """A tidy diagnostic located outside the tree - a generated
+    header under --work reported by the project pass - is a finding
+    the accepted step judges like any other: new without a list,
+    accepted by fingerprint with one."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not tools_on_path(SAMPLE_TOOLS):
+            raise unittest.SkipTest("sample tools not all on PATH")
+        if not san_compilers_on_path():
+            raise unittest.SkipTest("sanitizer compilers not on PATH")
+        cls.td = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.td.cleanup)
+        cls.tree = gen_header_tree(cls.td.name)
+        cls.nolist_vav = findings_vav(cls.td.name, "vav-nolist")
+        cls.nolist_out = os.path.join(cls.td.name, "nolist", "out")
+        cls.nolist_work = os.path.join(cls.td.name, "nolist",
+                                       "work")
+        cls.nolist = cls().run_engine(
+            "all", "--tree", cls.tree, "--vav", cls.nolist_vav,
+            "--out", cls.nolist_out, "--work", cls.nolist_work)
+        cls.finding = cls.tidy_finding(cls.nolist_out)
+
+    @staticmethod
+    def tidy_finding(out):
+        """The single tidy finding row of a run, asserted unique."""
+        path = os.path.join(out, "findings", "tidy.jsonl")
+        with open(path, encoding="utf-8") as fh:
+            rows = [json.loads(ln) for ln in fh if ln.strip()]
+        assert len(rows) == 1, rows
+        return rows[0]
+
+    def run_all(self, key, vav):
+        out = os.path.join(self.td.name, key, "out")
+        work = os.path.join(self.td.name, key, "work")
+        r = self.run_engine("all", "--tree", self.tree,
+                            "--vav", vav, "--out", out,
+                            "--work", work)
+        return r, out
+
+    def run_json(self, out):
+        with open(os.path.join(out, "run.json"),
+                  encoding="utf-8") as fh:
+            return json.load(fh)
+
+    def test_no_list_exit_1_lists_work_file(self):
+        """Without accepted.toml the run exits 1 and the out-of-tree
+        diagnostic is listed as new under its <work>/ label - the
+        label the summary prints for copying into accepted.toml."""
+        self.assertEqual(self.nolist.returncode, 1,
+                         self.nolist.stderr)
+        f = self.finding
+        self.assertEqual(f["tool"], "clang-tidy")
+        self.assertEqual(f["rule"], "modernize-use-nullptr")
+        self.assertEqual(f["file"], "<work>/build/release/gen.h")
+        _, rows = status_rows(self.nolist_out)
+        self.assertEqual(rows["tidy"][0], "FINDINGS")
+        self.assertEqual(rows["accepted"][0], "FINDINGS")
+        self.assertIn("no accepted list: 1 findings",
+                      rows["accepted"][1])
+        with open(os.path.join(self.nolist_out, "logs",
+                               "accepted-summary.txt"),
+                  encoding="utf-8") as fh:
+            summary = fh.read()
+        self.assertIn("new findings:\n  " + f["fingerprint"]
+                      + " clang-tidy modernize-use-nullptr "
+                      + f["file"] + ":", summary)
+
+    def test_accept_by_fingerprint_exit_0(self):
+        """The same run with the finding accepted by fingerprint:
+        exit 0, the bracketed OK line names the exception, and the
+        fingerprint is identical under a different --work."""
+        f = self.finding
+        vav = findings_vav(
+            self.td.name, "vav-acc",
+            accepted_text=entry_text(
+                f["fingerprint"], f["tool"], f["rule"], f["file"],
+                "deliberate",
+                "demonstration: the generated header is rebuilt "
+                "from the tree on every run"))
+        r, out = self.run_all("acc", vav)
+        self.assertEqual(r.returncode, 0, r.stderr + read_status(out))
+        first, rows = status_rows(out)
+        self.assertEqual(
+            first, "OK (with exceptions: accepted findings 1)")
+        self.assertEqual(
+            rows["accepted"],
+            ("OK", "new: 0, accepted: 1, known defects: 0, "
+                   "stale: 0"))
+        run = self.run_json(out)
+        self.assertEqual(run["verdict"], "OK")
+        self.assertEqual(run["exceptions"],
+                         {"accepted_findings": 1})
+        # machine-independent: a different --work gives the same
+        # fingerprint for the same diagnostic
+        f2 = self.tidy_finding(out)
+        self.assertEqual(f2["fingerprint"], f["fingerprint"])
+        self.assertEqual(f2["file"], f["file"])
 
 
 if __name__ == "__main__":

@@ -100,6 +100,37 @@ def io_args(tree, vav, out, work):
             "--out", out, "--work", work)
 
 
+def gen_header_tree(td, sub="tree"):
+    """A C++ tree whose only tidy diagnostic sits under --work: the
+    project .clang-tidy runs modernize-use-nullptr, file(WRITE) puts
+    a generated header with a NULL return into the build dir and
+    src/main.cpp includes it. The audit pass's header filter keeps
+    the generated header to the analyse dirs, so the project pass
+    alone reports it."""
+    tree = os.path.join(td, sub)
+    os.makedirs(tree, exist_ok=True)
+    os.makedirs(os.path.join(tree, "src"), exist_ok=True)
+    write_file(os.path.join(tree, ".clang-tidy"),
+               "Checks: 'modernize-use-nullptr'\n")
+    write_file(os.path.join(tree, "CMakeLists.txt"),
+               "cmake_minimum_required(VERSION 3.16)\n"
+               "project(genhdr CXX)\n"
+               "enable_testing()\n"
+               "file(WRITE ${CMAKE_BINARY_DIR}/gen.h\n"
+               "  [==[\n"
+               "#pragma once\n"
+               "inline int *gen_value() { return NULL; }\n"
+               "]==])\n"
+               "add_executable(hello src/main.cpp)\n"
+               "target_include_directories(hello PRIVATE "
+               "${CMAKE_BINARY_DIR})\n"
+               "add_test(NAME hello COMMAND hello)\n")
+    write_file(os.path.join(tree, "src", "main.cpp"),
+               '#include "gen.h"\n'
+               "int main() { (void)gen_value(); return 0; }\n")
+    return tree
+
+
 def read_status(out):
     with open(os.path.join(out, "status.txt"), encoding="utf-8") as fh:
         return fh.read()
