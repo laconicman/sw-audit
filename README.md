@@ -8,9 +8,9 @@ A verification engine for C and C++ source trees. It is given a tree under verif
 sw-audit all --tree DIR --vav DIR --out DIR [--work DIR]
 ```
 
-`all` runs every step in order - `versions`, `probe`, `build`, `cppcheck`, `tidy`, `test`, `cov`, `san`, `symbols`, `scope`, `criteria`, `provenance` - then reports the overall verdict. A single step can also be run on its own (`sw-audit versions ...`, `sw-audit probe ...`, ...); it continues an existing `--out` so evidence of one run can be built up step by step. `all` requires `--out` to be absent or empty - evidence of two runs is never mixed.
+`all` runs every step in order - `versions`, `probe`, `build`, `cppcheck`, `tidy`, `test`, `cov`, `san`, `symbols`, `scope`, `criteria`, `accepted`, `provenance` - then reports the overall verdict. A single step can also be run on its own (`sw-audit versions ...`, `sw-audit probe ...`, ...); it continues an existing `--out` so evidence of one run can be built up step by step. `all` requires `--out` to be absent or empty - evidence of two runs is never mixed.
 
-The dynamic steps expect a CMake/CTest project: `build` configures and compiles the tree in Release, `test` runs its CTest suite, `cov` repeats the build with coverage flags and collects a gcovr report for the `analyse` directories, `san` repeats it under the sanitizers. The static steps read the release build's `compile_commands.json`: `cppcheck` analyses every translation unit of the build - whole-program checks need the callers - and reports the findings located in the `analyse` directories, `tidy` runs clang-tidy over the tree's translation units - with the tree's own `.clang-tidy` when it has one, plus an audit run over the `analyse` directories with the engine's check set - and `symbols` lists the defined code symbols and hardening facts of every ELF executable the build produced. `scope` compares the tree's C/C++ files with what the build's tools saw - analysed, covered, tested - against the optional bounds of `policy.toml` (see `docs/scope.md`), and `criteria` judges the coverage totals of the `cov` report against the optional `[criteria.coverage]` thresholds of the same file (see `docs/criteria.md`). `cppcheck`, `tidy`, `test`, `symbols` and `scope` all verify that the release build belongs to the current run before reading it, and `build` invalidates their evidence and verdicts. Each step removes its own build directory under `<work>/build/` first.
+The dynamic steps expect a CMake/CTest project: `build` configures and compiles the tree in Release, `test` runs its CTest suite, `cov` repeats the build with coverage flags and collects a gcovr report for the `analyse` directories, `san` repeats it under the sanitizers. The static steps read the release build's `compile_commands.json`: `cppcheck` analyses every translation unit of the build - whole-program checks need the callers - and reports the findings located in the `analyse` directories, `tidy` runs clang-tidy over the tree's translation units - with the tree's own `.clang-tidy` when it has one, plus an audit run over the `analyse` directories with the engine's check set - and `symbols` lists the defined code symbols and hardening facts of every ELF executable the build produced. `scope` compares the tree's C/C++ files with what the build's tools saw - analysed, covered, tested - against the optional bounds of `policy.toml` (see `docs/scope.md`), and `criteria` judges the coverage totals of the `cov` report against the optional `[criteria.coverage]` thresholds of the same file (see `docs/criteria.md`), and `accepted` judges the findings lists of `build`, `cppcheck` and `tidy` against the verifier's optional `accepted.toml` (see `docs/accepted.md`). `cppcheck`, `tidy`, `test`, `symbols` and `scope` all verify that the release build belongs to the current run before reading it, and `build` invalidates their evidence and verdicts. Each step removes its own build directory under `<work>/build/` first.
 
 Two commands are not steps: `record` saves the deterministic summaries of a finished run as a **reference** - the engine's own regression evidence, tied to the exact tool versions, options and inputs it was recorded with - and `compare` diffs a finished run against one (see `docs/references.md`). Both take only `--out` and `--ref` and never write into `--out`.
 
@@ -35,10 +35,10 @@ An `--out` is bound to its inputs: on first use the engine digests `--tree` and 
 
 ## Verdicts and exit codes
 
-Each step ends with a verdict recorded in `<out>/status.txt`: `OK`, `FINDINGS`, `FAIL`, `ERROR` or `SKIP`. The first line of `status.txt` is the overall verdict (`ERROR` beats `FAIL` beats `OK`; `FINDINGS`/`SKIP` do not raise it). Exit codes:
+Each step ends with a verdict recorded in `<out>/status.txt`: `OK`, `FINDINGS`, `FAIL`, `ERROR` or `SKIP`. The first line of `status.txt` is the overall verdict (`ERROR` beats `FAIL` beats `OK`; `FINDINGS`/`SKIP` do not raise it); when it is `OK` but the `accepted` or `scope` step tolerated findings or files, the line reads `OK (with exceptions: ...)` instead. Exit codes:
 
 - `0` - clean;
-- `1` - `FAIL`, or any step reported `FINDINGS`;
+- `1` - `FAIL`, or a step reported `FINDINGS` the run did not excuse - in an `all` run the `accepted` step judges the `FINDINGS` of `build`, `cppcheck` and `tidy`, so their rows alone do not raise the code;
 - `2` - `ERROR`: bad invocation, missing tools, or the run did not happen.
 
 Every command a step runs is logged with the command as the first line and `[exit N]` as the last, under `<out>/logs/`.
@@ -94,11 +94,14 @@ steps/san.sh             sanitizer build and test run, report summary
 steps/symbols.sh         ELF executables: code symbols, hardening facts
 steps/scope.sh           tree files vs what the tools saw, policy bounds
 steps/criteria.sh        coverage criteria of the verifier policy
+steps/accepted.sh        accepted findings of the run, accepted.toml
 steps/provenance.sh      run id, engine and tree/vav identities
 config/tools.sh          tool arguments and environment knobs
 probe/p_*.c, p_move.cpp  the eight probes
 tools/project_config.py  project.toml loader (Python >= 3.11, stdlib only)
 tools/policy_config.py   policy.toml loader (Python >= 3.11, stdlib only)
+tools/accepted_config.py accepted.toml loader (Python >= 3.11, stdlib only)
+tools/accepted.py        findings split: new, accepted, known defects, stale
 tools/scope.py           tree files vs what the tools saw, set arithmetic
 tools/criteria.py        coverage criteria vs the cov totals
 tools/junit_summary.py   JUnit totals and per-test verdicts
@@ -121,6 +124,7 @@ docs/references.md       what a reference is; record and compare
 docs/records.md          step records and run.json
 docs/ingest.md           judging foreign CI reports instead of running tools
 docs/criteria.md         coverage acceptance criteria of the verifier policy
+docs/accepted.md         the verifier's accepted-findings list
 ```
 
 Target runtime: Linux, bash 5, Python >= 3.11 (stdlib only). Tests use stdlib `unittest`.

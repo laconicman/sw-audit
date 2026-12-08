@@ -23,6 +23,7 @@ Written by `tools/record.py step`, called from `set_status` for every verdict a 
   | `symbols` | `executables`, `unhardened` |
   | `scope` | `unanalysed`, `unanalysed_beyond`, `uncovered`, `uncovered_beyond`, `untested`, `untested_beyond`, `tree_files` |
   | `criteria` | `criteria_set`, `criteria_met`, `criteria_unmet` (only on `OK`/`FAIL`; an `ERROR` "cannot evaluate" records none) |
+  | `accepted` | `findings`, `new`, `accepted`, `known_defects`, `stale` (only on `OK`/`FINDINGS`; an `ERROR` "cannot evaluate" records none) |
   | ingest `diagnostics-text` check | `findings_located`, `findings_unlocated`, `incomplete`, `unparsed`, `findings` (the last one only when the check's findings list was written) |
   | ingest `junit` check | `tests`, `failures`, `errors`, `skipped` |
   | ingest `cobertura` check | `lines_covered`, `lines_total`, `branches_covered`, `branches_total` (the branch pair only when the report carries it) |
@@ -41,11 +42,12 @@ Written by `tools/record.py run` at the end of `all`, before the run is sealed. 
 - `run_id` - the content of `run-id`;
 - `engine` - the engine identity (`engine_id`);
 - `inputs` - the `tree`/`vav` digests of `inputs` as `tree_sha256`/`vav_sha256`, plus `from_sha256` when the run is an `ingest` (the foreign report folder's digest);
-- `verdict` - the worst step verdict (`ERROR` > `FAIL` > `FINDINGS` > `OK`), `ERROR` when any listed step has no record;
+- `verdict` - the worst step verdict (`ERROR` > `FAIL` > `FINDINGS` > `OK`), `ERROR` when any listed step has no record; in a run that has the `accepted` step a `FINDINGS` of `build`, `cppcheck` or `tidy` is judged by it and does not count here (`docs/accepted.md`);
 - `exit_code` - `2` for `ERROR`, `1` for `FAIL` or `FINDINGS`, `0` for `OK`; it equals the process exit code of `all`;
 - `steps` - the record objects verbatim, in canonical step order, only those that exist;
 - `missing_steps` - listed steps without a record;
-- `tools` - the `tools` array of the `versions` record, `[]` when absent.
+- `tools` - the `tools` array of the `versions` record, `[]` when absent;
+- `exceptions` - present only when non-empty: `{"accepted_findings": N, "scope_tolerated": T}` with only the non-zero keys, the same figures `status.txt`'s first line brackets as `OK (with exceptions: ...)` - the accepted step's `accepted` metric and the scope step's tolerated files (listed minus beyond the policy bounds, summed over the three lists).
 
 `run.json` exists only for a complete `all` run: any single-step command removes it together with `sealed`, because the rerun's record would no longer describe the whole run. `record`/`compare` do not read or copy either file - they are not part of `REFERENCE_FILES`.
 
