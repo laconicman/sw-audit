@@ -20,6 +20,10 @@ SCHEMA_RUN = "sw-audit.run/1"
 VERDICTS = ("OK", "FINDINGS", "FAIL", "ERROR")
 # worst-of order for run.json: ERROR > FAIL > FINDINGS > OK
 VERDICT_RANK = {"OK": 0, "FINDINGS": 1, "FAIL": 2, "ERROR": 3}
+# the steps whose FINDINGS the accepted step judges: in a run that
+# has accepted their verdicts do not count toward the run verdict -
+# verdict_rc in lib/common.sh mirrors this list
+FINDINGS_STEPS = ("build", "cppcheck", "tidy")
 METRIC_NAME_RE = re.compile(r"[a-z][a-z0-9_]*")
 METRIC_VALUE_RE = re.compile(r"[0-9]+")
 
@@ -258,9 +262,15 @@ def cmd_run(args):
         if missing:
             verdict = "ERROR"
         else:
-            verdict = max((r["verdict"] for r in steps),
-                          key=lambda v: VERDICT_RANK[v],
-                          default="OK")
+            # a FINDINGS of a findings-producing step is judged by the
+            # accepted step: in a run that has it, their verdicts do
+            # not count (verdict_rc in lib/common.sh mirrors this)
+            excused = "accepted" in args.steps
+            verdict = max(
+                (("OK" if excused and r["verdict"] == "FINDINGS"
+                  and r.get("step") in FINDINGS_STEPS
+                  else r["verdict"]) for r in steps),
+                key=lambda v: VERDICT_RANK[v], default="OK")
         if verdict == "ERROR":
             exit_code = 2
         elif verdict in ("FAIL", "FINDINGS"):
@@ -272,6 +282,30 @@ def cmd_run(args):
             if rec.get("step") == "versions":
                 tools = rec.get("tools", [])
                 break
+        # the run's exceptions, the same figures write_status puts in
+        # status.txt's bracket: accepted findings matched by the
+        # accepted step, tolerated files of the scope step
+        exceptions = {}
+        for rec in steps:
+            metrics = rec.get("metrics")
+            if not isinstance(metrics, dict):
+                continue
+            if rec.get("step") == "accepted":
+                n = metrics.get("accepted")
+                if type(n) is int and n > 0:
+                    exceptions["accepted_findings"] = n
+            elif rec.get("step") == "scope":
+                try:
+                    t = (metrics["unanalysed"]
+                         - metrics["unanalysed_beyond"]
+                         + metrics["uncovered"]
+                         - metrics["uncovered_beyond"]
+                         + metrics["untested"]
+                         - metrics["untested_beyond"])
+                except KeyError:
+                    continue
+                if t > 0:
+                    exceptions["scope_tolerated"] = t
         obj = {
             "schema": SCHEMA_RUN,
             "run_id": run_id,
@@ -283,6 +317,8 @@ def cmd_run(args):
             "missing_steps": missing,
             "tools": tools,
         }
+        if exceptions:
+            obj["exceptions"] = exceptions
         write_json(os.path.join(out, "run.json"), obj)
         # the engine cross-checks this against the status verdict
         # before sealing --out; stdout carries digits only

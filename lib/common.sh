@@ -48,6 +48,14 @@ RECORD_METRICS=()
 # misattribute them. record_step consumes and resets it.
 RECORD_NO_EVIDENCE=0
 
+# One-shot exceptions count a step sets before its final set_status -
+# the accepted step's matched entries, the scope step's tolerated
+# files. set_status stores it as the status record's fourth field and
+# write_status sums the per-step figures into the first line's
+# "(with exceptions: ...)" bracket; like RECORD_METRICS it is consumed
+# by the next set_status.
+STATUS_EXCEPTIONS=0
+
 if command -v sha256sum >/dev/null 2>&1; then
     SHA=(sha256sum)
 else
@@ -64,7 +72,7 @@ run() {
 
 write_status() { # rebuild <out>/status.txt from the .status records
     mkdir -p "$OUT/.status"
-    local worst=OK v vs
+    local worst=OK v vs first exc af tf
     vs=$(
         for v in "${STATUS_STEPS[@]}"; do
             [ -f "$OUT/.status/$v" ] && cut -f2 "$OUT/.status/$v"
@@ -75,25 +83,46 @@ write_status() { # rebuild <out>/status.txt from the .status records
     elif printf '%s\n' "$vs" | grep -qx 'FAIL'; then
         worst=FAIL
     fi
+    first=$worst
+    if [ "$worst" = OK ]; then
+        # the exceptions of the accepted and scope steps ride in the
+        # fourth field of their status records; only a non-zero part
+        # is named, accepted findings first
+        af=$(cut -f4 "$OUT/.status/accepted" 2>/dev/null || true)
+        tf=$(cut -f4 "$OUT/.status/scope" 2>/dev/null || true)
+        case $af in '' | *[!0-9]*) af=0 ;; esac
+        case $tf in '' | *[!0-9]*) tf=0 ;; esac
+        exc=''
+        [ "$af" -gt 0 ] && exc="accepted findings $af"
+        [ "$tf" -gt 0 ] && exc="${exc:+$exc, }scope $tf"
+        [ -n "$exc" ] && first="$worst (with exceptions: $exc)"
+    fi
     {
-        echo "$worst"
+        echo "$first"
         for v in "${STATUS_STEPS[@]}"; do
             [ -f "$OUT/.status/$v" ] || continue
-            IFS=$'\t' read -r st vd dt < "$OUT/.status/$v"
-            printf '%-10s %s %s\n' "$st" "$vd" "$dt"
+            # field 3 alone is the detail: a fourth exceptions field
+            # must not bleed into the row, and an empty detail must
+            # not shift the fields - cut keeps empty fields exact
+            awk -F'\t' '{ printf "%-10s %s %s\n", $1, $2, $3 }' \
+                "$OUT/.status/$v"
         done
     } > "$OUT/status.txt"
 }
 
 set_status() { # <step> <verdict> [detail]
     local step=$1 verdict=$2 detail=${3:-}
+    local exc=${STATUS_EXCEPTIONS:-0}
+    STATUS_EXCEPTIONS=0
+    case $exc in '' | *[!0-9]*) exc=0 ;; esac
     mkdir -p "$OUT/.status"
-    printf '%s\t%s\t%s\n' "$step" "$verdict" "$detail" > "$OUT/.status/$step"
+    printf '%s\t%s\t%s\t%s\n' "$step" "$verdict" "$detail" "$exc" \
+        > "$OUT/.status/$step"
     if ! record_step "$step" "$verdict" "$detail"; then
         # fail closed: a step whose record cannot be written must not
         # keep a non-ERROR verdict
-        printf '%s\t%s\t%s\n' "$step" ERROR \
-            'cannot write step record' > "$OUT/.status/$step"
+        printf '%s\t%s\t%s\t%s\n' "$step" ERROR \
+            'cannot write step record' "$exc" > "$OUT/.status/$step"
         # never delete through a symlinked records/: it would
         # escape --out
         if [ -d "$OUT/records" ] && [ ! -L "$OUT/records" ]; then
@@ -188,17 +217,29 @@ step_rc() { # <step> -> 0/1/2; FINDINGS exits 1 like FAIL
 
 verdict_rc() { # ERROR -> 2, FAIL or any FINDINGS -> 1; fails closed:
     # 2 unless status.txt exists and every step has a status record
-    local s
+    local s pat
     [ -s "$OUT/status.txt" ] || return 2
     for s in "${STATUS_STEPS[@]}"; do
         [ -f "$OUT/.status/$s" ] || return 2
     done
-    case $(head -1 "$OUT/status.txt") in
+    # the first line may carry an exceptions bracket: only its first
+    # word is the verdict
+    case $(head -1 "$OUT/status.txt" | cut -d' ' -f1) in
         ERROR) return 2 ;;
         FAIL) return 1 ;;
     esac
-    if awk 'NR > 1 && $2 == "FINDINGS" { f = 1 } END { exit !f }' \
-        "$OUT/status.txt"; then
+    # shellcheck disable=SC2016
+    pat='NR > 1 && $2 == "FINDINGS"'
+    case " ${STATUS_STEPS[*]} " in
+        *" accepted "*)
+            # the accepted step judges the FINDINGS of the
+            # findings-producing steps: in a run that has it their
+            # rows do not raise the exit code (record.py's run
+            # mirrors this step list)
+            pat="$pat && \$1 !~ /^(build|cppcheck|tidy)$/"
+            ;;
+    esac
+    if awk "$pat { f = 1 } END { exit !f }" "$OUT/status.txt"; then
         return 1
     fi
     return 0
