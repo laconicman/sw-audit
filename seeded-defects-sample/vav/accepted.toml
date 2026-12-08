@@ -1,0 +1,45 @@
+# Accepted findings of the seeded-defects sample - demonstration
+# value, not a recommendation for real projects. Each entry names a
+# finding of the reference run by its fingerprint (docs/findings.md)
+# with the decision and the reason for it; the fingerprints below are
+# those of the ubuntu-26.04 reference run. An entry whose fingerprint
+# matches no finding of a run is stale and the accepted step reports
+# it - the last entry demonstrates exactly that.
+
+[[accepted]]
+# D01: the unused variable is seeded deliberately for the demo.
+fingerprint = "37c91280869d07f788f99925c1a69862"
+tool = "compiler"
+rule = "-Wunused-variable"
+file = "defects/defects.c"
+decision = "deliberate"
+reason = "demonstration defect D01: the unused variable is seeded on purpose to show the build step's warnings"
+
+[[accepted]]
+# the record member is never read by design: it stands for the
+# hardware register layout the sample mimics.
+fingerprint = "2b742371dd5465345251e12c137381d2"
+tool = "cppcheck"
+rule = "unusedStructMember"
+file = "defects/defects.c"
+decision = "not-applicable"
+reason = "demonstration: def_record_t::code stands for a register-layout field that is written but never read on purpose"
+
+[[accepted]]
+# S01: a real seeded defect, accepted as a known defect.
+fingerprint = "8bc2e7ecc8d50a43a09c6b06ceaeda17"
+tool = "cppcheck"
+rule = "zerodiv"
+file = "defects/defects.c"
+decision = "defect"
+reason = "known defect S01: division by zero is seeded deliberately and tracked in DEFECTS.md"
+
+[[accepted]]
+# demonstration value: this fingerprint matches no finding of the
+# run, so the entry is stale and the accepted step reports it.
+fingerprint = "00000000000000000000000000000000"
+tool = "cppcheck"
+rule = "removedRule"
+file = "defects/removed.c"
+decision = "deliberate"
+reason = "demonstration stale entry: matches no finding of this run"
