@@ -246,21 +246,40 @@ def parse_rows(text):
     return rows
 
 
-def tidy_rows(lines, tree):
+def _outside_label(path, tree, work, out):
+    """`path` of a located diagnostic that resolves outside the tree,
+    as a machine-independent label: "<work>/<rel>" or "<out>/<rel>"
+    when the resolved path sits under --work or --out (the labels
+    tidy_summary prints), else the path as printed (toolchain and
+    system headers)."""
+    treal = tree_real(tree)
+    cand = path if os.path.isabs(path) else os.path.join(treal, path)
+    real = os.path.realpath(cand)
+    for base, label in ((work, "<work>"), (out, "<out>")):
+        breal = os.path.realpath(base)
+        if real.startswith(breal + os.sep):
+            return label + "/" + os.path.relpath(real, breal)
+    return path
+
+
+def tidy_rows(lines, tree, work, out):
     """The engine's tidy diagnostic lines (the tidy_diag_lines stream
     of both run logs) -> rows. A located diagnostic
     (file:line:col: severity: message [check]) is listed
-    tree-relative when its file resolves inside the tree and dropped
-    when it does not; a line that is an unlocated diagnostic header
-    (optional tool prefix, then warning:/error:) becomes a row with
-    file "-". Excerpt, caret, note and summary lines produce no row."""
+    tree-relative when its file resolves inside the tree; outside
+    the tree its file is the machine-independent _outside_label and
+    its fingerprint text is the message - nothing outside the tree
+    is read. A line that is an unlocated diagnostic header (optional
+    tool prefix, then warning:/error:) becomes a row with file "-".
+    Excerpt, caret, note and summary lines produce no row."""
     for raw in lines:
         line = raw.rstrip()
         m = _TIDY_LOCATED_RE.match(line)
         if m:
-            rel = tree_rel(tree, m.group(1))
+            path = m.group(1)
+            rel = tree_rel(tree, path)
             if rel is None:
-                continue
+                rel = _outside_label(path, tree, work, out)
             yield (rel, int(m.group(2)), int(m.group(3)),
                    _tidy_rule(m.group(5)),
                    clean_message(m.group(4)))

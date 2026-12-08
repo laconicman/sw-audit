@@ -9,9 +9,9 @@ import tempfile
 import unittest
 
 from helpers import (
-    EngineTestCase, FIXTURE_TREE, bash_major, io_args, make_tree,
-    make_vav, path_without, read_status, tools_on_path,
-    write_cppcheck_shim, write_file, write_shim)
+    EngineTestCase, FIXTURE_TREE, bash_major, gen_header_tree,
+    io_args, make_tree, make_vav, path_without, read_status,
+    tools_on_path, write_cppcheck_shim, write_file, write_shim)
 
 
 @unittest.skipUnless(bash_major() >= 4,
@@ -508,4 +508,87 @@ class StaticStepsTest(EngineTestCase):
             self.assertGreaterEqual(metrics["diagnostics"],
                                     metrics["findings"])
             self.assertGreater(f["col"], 0)
+
+    def test_tidy_outside_tree_diagnostic_is_listed(self):
+        """A located diagnostic outside the tree - the generated
+        header the project pass reports - is a finding like any
+        other: the list carries its <work>/ label and the verdict
+        counts it."""
+        needed = ["cmake", "make", "gcc", "g++", "ctest", "python3",
+                  "clang-tidy"]
+        if not tools_on_path(needed):
+            self.skipTest("build/tidy tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            tree = gen_header_tree(td)
+            vav = make_vav(td, "vav")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            r = self.run_engine("build", *args)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            r = self.run_engine("tidy", *args)
+            self.assertEqual(r.returncode, 1,
+                             r.stderr + read_status(out))
+            rows = self.findings_rows(out, "tidy")
+            self.assertEqual(len(rows), 1, rows)
+            f = rows[0]
+            self.assertEqual(f["tool"], "clang-tidy")
+            self.assertEqual(f["file"], "<work>/build/release/gen.h")
+            self.assertEqual(f["rule"], "modernize-use-nullptr")
+            self.assertEqual(
+                set(f), {"fingerprint", "tool", "rule", "file",
+                         "line", "col", "message"})
+            self.assertEqual(self.findings_metric(out, "tidy"), 1)
+            with open(os.path.join(out, "records", "tidy.json"),
+                      encoding="utf-8") as fh:
+                metrics = json.load(fh)["metrics"]
+            self.assertEqual(metrics["findings"], 1)
+            self.assertGreaterEqual(metrics["diagnostics"], 1)
+            # the summary labels the same path the list does
+            with open(os.path.join(out, "logs", "tidy-summary.txt"),
+                      encoding="utf-8") as fh:
+                self.assertIn("<work>/build/release/gen.h", fh.read())
+
+    def test_tidy_ununderstood_diagnostics_error(self):
+        """Diagnostic-shaped lines the findings list cannot parse -
+        here a source excerpt containing 'error:' - must not make
+        the step FINDINGS on rows nobody can accept: w>0 with an
+        empty list is ERROR 'diagnostics not understood'."""
+        needed = ["cmake", "make", "gcc", "g++", "python3"]
+        if not tools_on_path(needed):
+            self.skipTest("build tools not all on PATH")
+        with tempfile.TemporaryDirectory() as td:
+            tree = make_tree(td, "tree", {
+                "CMakeLists.txt":
+                    "cmake_minimum_required(VERSION 3.16)\n"
+                    "project(t CXX)\n"
+                    "add_executable(t src/main.cpp)\n",
+                "src/main.cpp": "int main() { return 0; }\n"})
+            vav = make_vav(td, "vav")
+            out = os.path.join(td, "out")
+            work = os.path.join(td, "work")
+            args = io_args(tree, vav, out, work)
+            r = self.run_engine("build", *args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            shim = os.path.join(td, "shim")
+            os.makedirs(shim)
+            fake = write_shim(shim, "fake-tidy", (
+                "#!/bin/sh\n"
+                "echo '  3 |     const char *e = \"error: cannot "
+                "open\";'\n"
+                "exit 0\n"))
+            env = dict(os.environ, CLANG_TIDY=fake)
+            r = self.run_engine("tidy", *args, env=env)
+            self.assertEqual(r.returncode, 2,
+                             r.stderr + read_status(out))
+            self.assertIn("diagnostics not understood",
+                          read_status(out))
+            # the list exists and is empty; the metrics still record
+            # what was seen
+            self.assertEqual(self.findings_rows(out, "tidy"), [])
+            with open(os.path.join(out, "records", "tidy.json"),
+                      encoding="utf-8") as fh:
+                metrics = json.load(fh)["metrics"]
+            self.assertEqual(metrics["diagnostics"], 1)
+            self.assertEqual(metrics["findings"], 0)
 

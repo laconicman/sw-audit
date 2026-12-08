@@ -313,15 +313,24 @@ class WriteCliTest(unittest.TestCase):
 
 class ProducerRowsTest(unittest.TestCase):
     """tidy_rows/build_rows: the engine's diagnostic lines -> TSV
-    rows; tree_rel decides which located files are listed."""
+    rows; tree_rel decides which located files are listed and
+    _outside_label names the ones outside the tree."""
 
     def setUp(self):
         self.td = tempfile.TemporaryDirectory()
         self.addCleanup(self.td.cleanup)
         self.tree = os.path.join(self.td.name, "tree")
+        self.work = os.path.join(self.td.name, "work")
+        self.out = os.path.join(self.td.name, "out")
+        for d in (self.tree, self.work, self.out):
+            os.makedirs(d)
         os.makedirs(os.path.join(self.tree, "src"))
         write_file(os.path.join(self.tree, "src", "a.c"),
                    "int a;\n")
+
+    def tidy_rows(self, lines):
+        return list(findings.tidy_rows(
+            lines, self.tree, self.work, self.out))
 
     def test_tidy_rows(self):
         inside = os.path.join(self.tree, "src", "a.c")
@@ -343,10 +352,12 @@ class ProducerRowsTest(unittest.TestCase):
             "17 warnings treated as errors\n",
             "random warning: text mid-line\n",
         ]
-        rows = list(findings.tidy_rows(lines, self.tree))
+        rows = self.tidy_rows(lines)
         self.assertEqual(
             rows,
             [("src/a.c", 3, 5, "some-check", "bad thing"),
+             ("/usr/include/x.h", 9, 1, "header-check",
+              "system header"),
              ("-", 0, 0, "unlocated-check", "unlocated message"),
              ("-", 0, 0, "-", "plain error line"),
              ("-", 0, 0, "clang-diagnostic-error", "fatal problem"),
@@ -355,8 +366,57 @@ class ProducerRowsTest(unittest.TestCase):
         # identical lines collapse in the list, not in the rows
         dup = findings.finding_rows(
             "clang-tidy", self.tree,
-            list(findings.tidy_rows(lines[:1] * 2, self.tree)))
+            self.tidy_rows(lines[:1] * 2))
         self.assertEqual(len(dup), 1)
+
+    def test_tidy_rows_outside_labels(self):
+        """A located diagnostic outside the tree keeps a
+        machine-independent file: '<work>/<rel>' or '<out>/<rel>'
+        under those dirs, the printed path elsewhere - and its
+        fingerprint text is the message, never a file read."""
+        gen = os.path.join(self.work, "build", "release", "gen.h")
+        os.makedirs(os.path.dirname(gen))
+        write_file(gen, "inline int *f() { return 0; }\n")
+        rep = os.path.join(self.out, "report", "x.h")
+        os.makedirs(os.path.dirname(rep))
+        write_file(rep, "int x;\n")
+        lines = [
+            "%s:3:5: warning: generated header [gen-check]\n" % gen,
+            "%s:7:2: warning: report header [rep-check]\n" % rep,
+            "/opt/toolchain/inc/sys.h:11:4: warning: system "
+            "[sys-check]\n",
+        ]
+        rows = self.tidy_rows(lines)
+        self.assertEqual(
+            rows,
+            [("<work>/build/release/gen.h", 3, 5, "gen-check",
+              "generated header"),
+             ("<out>/report/x.h", 7, 2, "rep-check", "report header"),
+             ("/opt/toolchain/inc/sys.h", 11, 4, "sys-check",
+              "system")])
+        # the labels hash like any other file field: the same
+        # diagnostic under a different --work gives the same
+        # fingerprint, and the text hashed is the message (the file
+        # is never read - it lives outside the tree)
+        other_work = os.path.join(self.td.name, "work2")
+        other_out = os.path.join(self.td.name, "out2")
+        os.makedirs(other_work)
+        os.makedirs(other_out)
+        gen2 = os.path.join(other_work, "build", "release", "gen.h")
+        os.makedirs(os.path.dirname(gen2))
+        write_file(gen2, "inline int *f() { return 0; }\n")
+        line2 = "%s:3:5: warning: generated header [gen-check]\n" \
+            % gen2
+        rows2 = list(findings.tidy_rows(
+            [line2], self.tree, other_work, other_out))
+        self.assertEqual(rows2[0][0], "<work>/build/release/gen.h")
+        f1 = findings.finding_rows("clang-tidy", self.tree,
+                                   [rows[0]])
+        f2 = findings.finding_rows("clang-tidy", self.tree,
+                                   [rows2[0]])
+        self.assertEqual(f1[0]["fingerprint"],
+                         f2[0]["fingerprint"])
+        self.assertEqual(f1[0]["message"], "generated header")
 
     def test_tidy_promoted_warning_same_row(self):
         """clang-tidy prints [check,-warnings-as-errors] for a
@@ -374,8 +434,8 @@ class ProducerRowsTest(unittest.TestCase):
         for plain, promoted in pairs:
             with self.subTest(plain=plain.strip()):
                 self.assertEqual(
-                    list(findings.tidy_rows([plain], self.tree)),
-                    list(findings.tidy_rows([promoted], self.tree)))
+                    self.tidy_rows([plain]),
+                    self.tidy_rows([promoted]))
 
     def test_build_rows(self):
         lines = [

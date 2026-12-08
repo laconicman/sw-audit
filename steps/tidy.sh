@@ -132,8 +132,9 @@ print(json.dumps({"Checks": sys.argv[1],
         set_status tidy ERROR 'no translation units in analyse dirs'
         return
     fi
-    # The verdict count and the summary's diagnostic lists both read
-    # tidy_diag_lines, so they cannot drift apart.
+    # w counts the diagnostic-shaped lines of both logs - the
+    # diagnostics metric and the verdict detail; tidy_summary reads
+    # the same tidy_diag_lines stream.
     local w=0 lg
     for lg in "$OUT/logs/tidy-project.log" "$OUT/logs/tidy-audit.log"; do
         [ -f "$lg" ] || continue
@@ -144,15 +145,18 @@ print(json.dumps({"Checks": sys.argv[1],
     # count whenever the project pass ran (skip_project stays empty)
     local units=${#audit_tus[@]}
     [ -z "$skip_project" ] && units=${#proj_tus[@]}
-    # the findings list reads the same tidy_diag_lines stream the
-    # verdict count does, parsed to rows for findings.py
+    # the findings list reads the same tidy_diag_lines stream, parsed
+    # to rows for findings.py; work and out let tidy_rows label a
+    # diagnostic located outside the tree
     if ! { tidy_diag_lines "$OUT/logs/tidy-project.log"
            tidy_diag_lines "$OUT/logs/tidy-audit.log"
          } | python3 -c 'import sys
 sys.path.insert(0, sys.argv[1])
 import findings as F
-for r in F.tidy_rows(sys.stdin, sys.argv[2]):
+for r in F.tidy_rows(sys.stdin, sys.argv[2], sys.argv[3],
+                     sys.argv[4]):
     print("\t".join(map(str, r)))' "$ENGINE_DIR/tools" "$TREE" \
+            "$WORK" "$OUT" \
         | python3 "$ENGINE_DIR/tools/findings.py" write \
             --tool clang-tidy --tree "$TREE" \
             --out "$OUT/findings/tidy.jsonl"; then
@@ -166,7 +170,14 @@ for r in F.tidy_rows(sys.stdin, sys.argv[2]):
         set_status tidy ERROR 'cannot record metrics'
         return
     fi
-    if [ "$w" -gt 0 ]; then
+    # The verdict reads the findings list, not w: a diagnostic-shaped
+    # line the list rejects (an excerpt, a note, the trailer) cannot
+    # make the step FINDINGS. w still feeds the diagnostics metric
+    # and the detail text. Diagnostic-shaped lines with an empty list
+    # mean the parser saw nothing it understands: ERROR, fail closed.
+    if [ "$w" -gt 0 ] && [ "$findings_n" -eq 0 ]; then
+        set_status tidy ERROR 'diagnostics not understood'
+    elif [ "$findings_n" -gt 0 ]; then
         set_status tidy FINDINGS "clang-tidy diagnostics: $w"
     else
         set_status tidy OK
@@ -191,8 +202,8 @@ tidy_promoted_only() {
 }
 
 # tidy_diag_lines <log> - every diagnostic line of a tidy run log
-# (located or not). The summary and the verdict count both read this
-# one stream.
+# (located or not). The summary, the diagnostics metric and the
+# findings list all read this one stream.
 tidy_diag_lines() {
     if [ -f "$1" ]; then
         log_body "$1" | grep -E '(warning|error):' || true

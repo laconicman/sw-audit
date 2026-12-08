@@ -14,7 +14,7 @@ One JSON object per line, UTF-8, `\n` line ends, sorted by `(file, line, col, ru
 
 - `tool` - who reported it: `compiler` for `build`, `cppcheck`, `clang-tidy` for `tidy`, the check's name for an ingest check;
 - `rule` - the detector's id: the trailing `[-W…]` flag of a compiler warning or `-`, the cppcheck error id, the clang-tidy check name, the `[id]` of an ingested diagnostic or `-`;
-- `file` - tree-relative, or `-` when the finding has no location; an ingested finding whose printed path does not resolve inside `--tree` keeps the path as printed;
+- `file` - tree-relative for a finding whose file resolves inside `--tree`; `-` when the finding has no location; a `tidy` diagnostic located outside the tree keeps a machine-independent label - `<work>/<rel>` or `<out>/<rel>` under those dirs, the printed path otherwise (toolchain and system headers); an ingested finding whose printed path does not resolve inside `--tree` keeps the path as printed;
 - `line` - 1-based, `0` together with `file: "-"` for an unlocated finding;
 - `col` - the column the tool reported, `0` when it gives none (always `0` for an unlocated finding);
 - `message` - the diagnostic text with tabs and line separators flattened to spaces;
@@ -23,6 +23,12 @@ One JSON object per line, UTF-8, `\n` line ends, sorted by `(file, line, col, ru
 Rows identical in `(file, line, col, rule, message)` collapse to one line: the list is a set of findings, not a log of reports. That is why a step's `findings` metric counts the list's lines and can be smaller than the number of raw diagnostic lines the step's text summary shows - but only when a tool reports the exact same finding twice; tidy's `diagnostics` metric still counts lines repeated per translation unit, and cppcheck's verdict detail still counts raw in-scope reports; neither changed meaning.
 
 For `tidy` the list holds only real diagnostic headers: a line that merely contains `warning:`/`error:` - a source excerpt, a caret line, a `note:` or the `N warnings treated as errors` trailer - is not a finding, even though tidy's `diagnostics` count and the text summary's "without a location" section still show it.
+
+Every diagnostic that can make a step `FINDINGS` is in the step's list - the accepted step can only judge what is listed:
+
+- `build` - the verdict counts the unique in-tree warnings of `logs/build-warnings.txt` and the list is built from the same lines, so the verdict set and the list are the same set (warnings outside the tree are counted in `warnings_outside` but never reach the verdict);
+- `cppcheck` - the verdict counts in-scope reports and `--findings` emits the same in-scope set as rows, so every in-scope finding is listed (exact duplicates collapse to one row, as everywhere);
+- `tidy` - the verdict reads the list's length: every located diagnostic, in-tree or labelled outside it, and every unlocated diagnostic header is a row. Diagnostic-shaped lines the list rejects cannot make the step `FINDINGS`; when they are all it saw (`diagnostics` > 0, empty list) the step is `ERROR` "diagnostics not understood" instead of `OK`.
 
 ## Fingerprint v1
 
@@ -34,7 +40,7 @@ No line number is hashed: inserting or deleting code above a finding leaves its 
 
 - editing the flagged line's text (on purpose - changed code is examined again);
 - moving the finding to another file, or to a different rule;
-- for an unlocated finding, any change of its message;
+- for a finding whose text falls back to the message - unlocated, or located outside the tree - any change of its message;
 - reordering identical lines: two findings on identical source lines with the same rule are told apart only by their order in the file, so deleting the first shifts the second onto its fingerprint (see `docs/limitations.md`).
 
 The fingerprint does not cover the column, the severity or the tool's message for located findings - a reworded diagnostic keeps its fingerprint across a tool upgrade, a renamed rule does not. The column still matters for identity: two reports on one line with the same rule and message but different columns are two findings with ordinals 0 and 1.
