@@ -47,7 +47,7 @@ Written by `tools/record.py run` at the end of `all`, before the run is sealed. 
 - `steps` - the record objects verbatim, in canonical step order, only those that exist;
 - `missing_steps` - listed steps without a record;
 - `tools` - the `tools` array of the `versions` record, `[]` when absent;
-- `exceptions` - present only when non-empty: `{"accepted_findings": N, "scope_tolerated": T}` with only the non-zero keys, the same figures `status.txt`'s first line brackets as `OK (with exceptions: ...)` - the accepted step's `accepted` metric and the scope step's tolerated files (listed minus beyond the policy bounds, summed over the three lists).
+- `exceptions` - present only when non-empty: `{"accepted_findings": N, "scope_tolerated": T}` with only the non-zero keys, the same figures `status.txt`'s first line brackets as `OK (with exceptions: ...)` - the accepted step's `accepted` metric and the scope step's tolerated figure (listed minus beyond the policy bounds, summed over the three lists - a file tolerated in two lists counts twice).
 
 `run.json` exists only for a complete `all` run: any single-step command removes it together with `sealed`, because the rerun's record would no longer describe the whole run. `record`/`compare` do not read or copy either file - they are not part of `REFERENCE_FILES`.
 

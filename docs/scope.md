@@ -34,6 +34,8 @@ Each list is split into tolerated and beyond-bound entries: a tolerated file is 
 - `ERROR` "beyond the policy: N unanalysed, N uncovered, N untested" (only the non-zero parts are listed) when any list has entries no policy entry tolerates;
 - otherwise `OK` "scope complete".
 
+The tolerated entries also feed the run verdict's exceptions bracket: when every step is `OK` but tolerated entries exist, `status.txt`'s first line reads `OK (with exceptions: scope T)` and `run.json` carries `exceptions.scope_tolerated` - the tolerated entries summed over the three lists, so a file tolerated in two lists counts twice.
+
 The step records the metrics `unanalysed`, `unanalysed_beyond`, `uncovered`, `uncovered_beyond`, `untested`, `untested_beyond` and `tree_files`.
 
 ## Evidence
