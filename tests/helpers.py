@@ -111,7 +111,8 @@ def gen_header_tree(td, sub="tree"):
     os.makedirs(tree, exist_ok=True)
     os.makedirs(os.path.join(tree, "src"), exist_ok=True)
     write_file(os.path.join(tree, ".clang-tidy"),
-               "Checks: 'modernize-use-nullptr'\n")
+               "Checks: 'modernize-use-nullptr'\n"
+               "HeaderFilterRegex: '.*'\n")
     write_file(os.path.join(tree, "CMakeLists.txt"),
                "cmake_minimum_required(VERSION 3.16)\n"
                "project(genhdr CXX)\n"
