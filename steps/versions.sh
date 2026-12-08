@@ -57,6 +57,9 @@ step_versions() {
         echo 'verifier policy:'
         python3 "$ENGINE_DIR/tools/policy_config.py" "$VDESC" --show \
             | sed 's/^/  /'
+        echo 'accepted findings:'
+        python3 "$ENGINE_DIR/tools/accepted_config.py" "$ADESC" --show \
+            | sed 's/^/  /'
         echo 'environment:'
         printf '  JOBS=%s\n' "$JOBS"
         printf '  SAN_CC=%s\n' "$SAN_CC"

@@ -16,8 +16,8 @@
 #
 # Commands: all (every step, then the overall verdict), the steps
 # versions, probe, build, cppcheck, tidy, test, cov, san, symbols,
-# scope, criteria and provenance, ingest which judges the foreign
-# reports --from holds as
+# scope, criteria, accepted and provenance, ingest which judges the
+# foreign reports --from holds as
 # project.toml's [[ingest]] entries describe, and record/compare which
 # work on a finished run's --out and a reference directory instead of
 # a tree. Exit codes: 0 clean,
@@ -60,6 +60,7 @@ commands:
   symbols       symbols and hardening facts of built executables
   scope         tree files vs what the tools saw, policy bounds
   criteria      coverage criteria of the verifier policy
+  accepted      accepted findings of the run, verifier's accepted.toml
   provenance    record run id, engine and tree/vav identities
   ingest        judge the foreign reports --from holds, as the
                 [[ingest]] entries of project.toml describe them
@@ -223,9 +224,12 @@ WORK=$(abs_path "$WORK")
 [ -z "$FROM" ] || FROM=$(abs_path "$FROM")
 PDESC=$VAV/project.toml
 VDESC=$VAV/policy.toml
-# policy.toml is optional - an absent file is the empty policy - but a
-# symlinked one is refused like project.toml
+ADESC=$VAV/accepted.toml
+# policy.toml and accepted.toml are optional - an absent file is the
+# empty policy / no accepted list - but a symlinked one is refused
+# like project.toml
 [ ! -L "$VDESC" ] || die "policy.toml must be a regular file: $VDESC"
+[ ! -L "$ADESC" ] || die "accepted.toml must be a regular file: $ADESC"
 
 # --out and --work must be disjoint from --tree, --vav and the engine
 # directory and from each other, in both directions; --tree and --vav
@@ -263,10 +267,14 @@ if { [ "$CMD" = all ] || [ "$CMD" = ingest ]; } && [ -d "$OUT" ] \
 fi
 
 command -v python3 >/dev/null 2>&1 || die "python3 not found on PATH"
-# one eval of the two loaders' shlex-quoted output: project.toml is
-# required, policy.toml optional (an absent file gives empty bounds)
+# one eval of the loaders' shlex-quoted output: project.toml is
+# required, policy.toml and accepted.toml optional (an absent file
+# gives empty bounds / no accepted list); accepted_config prints
+# nothing for the shell - it validates so a bad file exits 2 before
+# any step runs
 cfg=$(python3 "$ENGINE_DIR/tools/project_config.py" "$PDESC" \
-    && python3 "$ENGINE_DIR/tools/policy_config.py" "$VDESC") \
+    && python3 "$ENGINE_DIR/tools/policy_config.py" "$VDESC" \
+    && python3 "$ENGINE_DIR/tools/accepted_config.py" "$ADESC") \
     || exit 2
 eval "$cfg"
 [ -n "${PROJECT_NAME:-}" ] || die "project description gave no name"
