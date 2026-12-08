@@ -10,4 +10,5 @@ san        FAIL test failure or sanitizer report
 symbols    OK 9 executables
 scope      OK scope complete
 criteria   FAIL criteria not met: 1 of 2
+accepted   FINDINGS new: 38, accepted: 2, known defects: 1, stale: 1
 provenance OK 
