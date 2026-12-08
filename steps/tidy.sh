@@ -12,6 +12,9 @@
 
 step_tidy() {
     fresh_evidence tidy || return
+    # accepted reads this step's findings list: its verdict is stale
+    # the moment the evidence is replaced
+    invalidate_steps accepted
     need_tools tidy clang-tidy python3 || return
     require_release_build tidy || return
     local cc=$WORK/build/release/compile_commands.json

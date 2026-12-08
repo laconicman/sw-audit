@@ -16,8 +16,9 @@ step_build() {
         return
     }
     # a rebuild invalidates the evidence and verdict of every step
-    # that consumes the release build
-    invalidate_steps "${RELEASE_CONSUMERS[@]}"
+    # that consumes the release build, and of accepted whose split
+    # reads this step's findings list
+    invalidate_steps "${RELEASE_CONSUMERS[@]}" accepted
     cmake_build release build-release-configure.log build-release.log \
         Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON || {
         local err

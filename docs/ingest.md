@@ -21,7 +21,7 @@ tools = "reports/a/tools.tsv"      # optional; plain path relative to --from
 same_as = "cov-a"                  # optional; coverage checks only, see below
 ```
 
-Each entry becomes one check of the run, in file order, followed by `provenance`; the run's `status.txt`, records and `run.json` look exactly like an `all` run's. `check` must match `^[a-z0-9][a-z0-9-]*$`, be unique within the list, and not be a reserved name: the engine's step names `versions`, `probe`, `build`, `cppcheck`, `tidy`, `test`, `cov`, `san`, `symbols`, `scope`, `criteria`, `provenance`, or the commands `all`, `record`, `compare`, `ingest`. An absent or empty `ingest` key makes the command exit 2 ("project.toml has no [[ingest]] entries").
+Each entry becomes one check of the run, in file order, followed by `provenance`; the run's `status.txt`, records and `run.json` look exactly like an `all` run's. `check` must match `^[a-z0-9][a-z0-9-]*$`, be unique within the list, and not be a reserved name: the engine's step names `versions`, `probe`, `build`, `cppcheck`, `tidy`, `test`, `cov`, `san`, `symbols`, `scope`, `criteria`, `accepted`, `provenance`, or the commands `all`, `record`, `compare`, `ingest`. An absent or empty `ingest` key makes the command exit 2 ("project.toml has no [[ingest]] entries").
 
 For each entry the engine:
 
