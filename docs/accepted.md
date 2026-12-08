@@ -57,7 +57,7 @@ On `OK` and `FINDINGS` the step records the metrics `findings` (all listed findi
 
 In an `all` run that has the `accepted` step, a `FINDINGS` verdict of `build`, `cppcheck` or `tidy` does not count toward the run verdict - the accepted step judges those findings instead, and its own verdict counts as before. `run.json` agrees: its `verdict`/`exit_code` apply the same rule, and `check_run_agrees` keeps the two computations honest. An `ingest` run has no `accepted` step and nothing changes there.
 
-When every step verdict is `OK` but exceptions exist, the first line of `status.txt` names them: `OK (with exceptions: accepted findings A, scope T)` - `A` the accepted step's `accepted` count, `T` the scope step's tolerated files, each part printed only when non-zero. `run.json` carries the same figures in `exceptions` (`accepted_findings`, `scope_tolerated`; the object is absent when empty). The per-step rows are never rewritten: `build` still reports `FINDINGS` - the tools state facts, the accepted step states the judgement.
+When every step verdict is `OK` but exceptions exist, the first line of `status.txt` names them: `OK (with exceptions: accepted findings A, scope T)` - `A` the accepted step's `accepted` count, `T` the scope step's tolerated figure - entries tolerated summed over its three lists, so a file tolerated in two lists counts twice - each part printed only when non-zero. `run.json` carries the same figures in `exceptions` (`accepted_findings`, `scope_tolerated`; the object is absent when empty). The per-step rows are never rewritten: `build` still reports `FINDINGS` - the tools state facts, the accepted step states the judgement.
 
 ## Adding an entry
 

@@ -83,9 +83,10 @@ step_scope() {
         set_status scope ERROR "cannot check scope"
         return
     fi
-    # the tolerated files - listed minus beyond the policy's bounds,
-    # summed over the three lists - are this step's exceptions figure
-    # for the status.txt bracket
+    # the tolerated entries - listed minus beyond the policy's bounds,
+    # summed over the three lists, so a file tolerated in two lists
+    # counts twice - are this step's exceptions figure for the
+    # status.txt bracket
     STATUS_EXCEPTIONS=$(printf '%s\n' "${lines[@]:1}" | awk -F'\t' '
         { v[$1] = $2 }
         END { t = (v["unanalysed"] - v["unanalysed_beyond"]) + (v["uncovered"] - v["uncovered_beyond"]) + (v["untested"] - v["untested_beyond"]); print (t > 0 ? t : 0) }')
