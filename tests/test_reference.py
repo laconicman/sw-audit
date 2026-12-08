@@ -98,6 +98,30 @@ class ReferenceTest(EngineTestCase):
             r = self.compare(out, ref)
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
 
+    def test_accepted_block_is_not_a_tool_line(self):
+        """The tab-separated entries of the 'accepted findings:'
+        block are basis content, not tool lines: ref_basis must not
+        pick them up as name/version pairs."""
+        with tempfile.TemporaryDirectory() as td:
+            out, ref = self.make_pair(td)
+            vf = os.path.join(out, "logs", "versions.txt")
+            with open(vf, encoding="utf-8") as fh:
+                text = fh.read()
+            fp = "a" * 32
+            text = text.replace(
+                "accepted findings:\n  no accepted list\n",
+                "accepted findings:\n  %s\tcppcheck\tzerodiv\t"
+                "defects/defects.c\tdefect\treason-sha256:0123456789ab\n"
+                % fp)
+            write_file(vf, text)
+            self.assertEqual(self.record(out, ref).returncode, 0)
+            with open(os.path.join(ref, "basis.txt"),
+                      encoding="utf-8") as fh:
+                basis = fh.read()
+            tools, _, rest = basis.partition("project description:")
+            self.assertNotIn(fp, tools)
+            self.assertIn(fp, rest)
+
     def test_basis_change_is_not_comparable(self):
         with tempfile.TemporaryDirectory() as td:
             out, ref = self.make_pair(td)
