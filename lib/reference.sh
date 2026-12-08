@@ -23,7 +23,11 @@ ref_basis() { # <out> -> the run's basis on stdout: the tool
         return 1
     fi
     local tools desc env td tv
-    tools=$(awk -F'\t' 'NF >= 3 { print $1 "\t" $3 }' "$vf")
+    # tool lines are name/path/version tabs above the first block
+    # marker; tab-separated content of the description blocks (the
+    # accepted findings list) is not a tool line
+    tools=$(awk -F'\t' '/^project description:$/{ exit } NF >= 3 {
+        print $1 "\t" $3 }' "$vf")
     desc=$(sed -n '/^project description:$/,/^environment:$/p' "$vf" \
         | sed '$d')
     env=$(sed -n '/^environment:$/,$p' "$vf" | grep -v '^  JOBS=')
