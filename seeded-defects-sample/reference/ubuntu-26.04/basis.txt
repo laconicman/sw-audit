@@ -23,6 +23,11 @@ verifier policy:
   criteria.coverage.lines = 60
   criteria.coverage.branches = 70
   criteria.coverage.functions = not set
+accepted findings:
+  00000000000000000000000000000000	cppcheck	removedRule	defects/removed.c	deliberate	reason-sha256:6d5cce472bee
+  2b742371dd5465345251e12c137381d2	cppcheck	unusedStructMember	defects/defects.c	not-applicable	reason-sha256:64a2b8d747ef
+  37c91280869d07f788f99925c1a69862	compiler	-Wunused-variable	defects/defects.c	deliberate	reason-sha256:7d4409b74b69
+  8bc2e7ecc8d50a43a09c6b06ceaeda17	cppcheck	zerodiv	defects/defects.c	defect	reason-sha256:c243a4c4eb83
 environment:
   SAN_CC=gcc
   SAN_CXX=g++
@@ -43,4 +48,4 @@ environment:
   CPLUS_INCLUDE_PATH=
   LIBRARY_PATH=
 tree sha256 515904658d2620644d4624d6213e8ce27f8e0a33230ca1241f3c30b7d33a592a
-vav sha256 c408ff7a1e39ecbad4f55d16b1e1e38993a99c143a7e63750b2859690e83ee03
+vav sha256 60883a41e021c1e7e5f16c65e5b9530402887f20e8554126a35cacf854e645ac
