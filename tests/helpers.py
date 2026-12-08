@@ -119,6 +119,7 @@ def gen_header_tree(td, sub="tree"):
                "file(WRITE ${CMAKE_BINARY_DIR}/gen.h\n"
                "  [==[\n"
                "#pragma once\n"
+               "#include <cstddef>\n"
                "inline int *gen_value() { return NULL; }\n"
                "]==])\n"
                "add_executable(hello src/main.cpp)\n"
