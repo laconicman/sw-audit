@@ -679,7 +679,9 @@ class AcceptedRunTest(EngineTestCase):
         r = self.run_engine(
             "ingest", "--tree", INGEST_TREE, "--vav", INGEST_VAV,
             "--from", INGEST_FROM, "--out", out)
-        self.assertIn(r.returncode, (0, 1), r.stderr)
+        # the fixture's static-b check ERRORs, so the run can end 2;
+        # status_rows fails if no verdict was written at all
+        self.assertIn(r.returncode, (0, 1, 2), r.stderr)
         _, rows = status_rows(out)
         self.assertNotIn("accepted", rows)
         run = self.run_json(out)
