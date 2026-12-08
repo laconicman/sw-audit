@@ -368,6 +368,8 @@ class ConfigTest(unittest.TestCase):
             'report = "r"\n',
             '[[ingest]]\ncheck = "criteria"\nformat = "junit"\n'
             'report = "r"\n',
+            '[[ingest]]\ncheck = "accepted"\nformat = "junit"\n'
+            'report = "r"\n',
             '[[ingest]]\ncheck = "provenance"\nformat = "junit"\n'
             'report = "r"\n',
             '[[ingest]]\ncheck = "all"\nformat = "junit"\n'

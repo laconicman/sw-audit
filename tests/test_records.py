@@ -526,10 +526,17 @@ class RecordEngineTest(EngineTestCase):
             #  want rc, want sealed, want run.json)
             ({}, "OK\n", 0, False, "0", True, True),
             ({}, "OK\n", 1, False, "3", False, False),
-            ({"tidy": "FINDINGS"}, "OK\n", 1, False,
+            ({"symbols": "FINDINGS"}, "OK\n", 1, False,
              "1", True, True),
-            ({"tidy": "FINDINGS"}, "OK\n", 0, False,
+            ({"symbols": "FINDINGS"}, "OK\n", 0, False,
              "3", False, False),
+            # a findings-producing step's FINDINGS is judged by the
+            # accepted step present in every run: it does not count
+            ({"build": "FINDINGS"}, "OK\n", 0, False,
+             "0", True, True),
+            # the accepted step's own FINDINGS counts as before
+            ({"accepted": "FINDINGS"}, "OK\n", 1, False,
+             "1", True, True),
             ({}, "OK\n", 0, True, "4", False, True),
         ]
         for i, (verdicts, head, jrc, sdir, want_rc,

@@ -355,7 +355,7 @@ class CliTest(EngineTestCase):
 
         steps = ("versions", "probe", "build", "cppcheck", "tidy",
                  "test", "cov", "san", "symbols", "scope", "criteria",
-                 "provenance")
+                 "accepted", "provenance")
         ok_records = {s: "OK" for s in steps}
         with tempfile.TemporaryDirectory() as td:
             # no status.txt at all
@@ -370,6 +370,14 @@ class CliTest(EngineTestCase):
             out = make_out(
                 td, "ok", ok_records,
                 "OK\nversions   OK \nprobe      OK \nprovenance OK \n")
+            self.assertEqual(rc(out), 0)
+            # the exceptions bracket on the first line is not the
+            # verdict: only its first word counts
+            out = make_out(
+                td, "bracket", ok_records,
+                "OK (with exceptions: accepted findings 2, "
+                "scope 1)\nversions   OK \nprobe      OK \n"
+                "provenance OK \n")
             self.assertEqual(rc(out), 0)
             # ERROR overall -> 2, FAIL overall -> 1
             out = make_out(
