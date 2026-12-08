@@ -29,7 +29,7 @@ COVERAGE_FORMATS = ("cobertura", "llvm-cov-text")
 # this tool cannot read the bash arrays.
 INGEST_RESERVED = frozenset(
     "versions probe build cppcheck tidy test cov san symbols scope "
-    "criteria provenance all record compare ingest".split())
+    "criteria accepted provenance all record compare ingest".split())
 _CHECK_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 # A project name is path-like segments of [A-Za-z0-9_.-]; no empty
 # segments, no leading/trailing slash. The ".." component is rejected

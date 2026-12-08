@@ -12,9 +12,10 @@
 
 step_cppcheck() {
     fresh_evidence cppcheck || return
-    # scope reads this step's file list: its verdict is stale the
-    # moment the evidence is replaced
-    invalidate_steps scope
+    # scope reads this step's file list and accepted its findings
+    # list: their verdicts are stale the moment the evidence is
+    # replaced
+    invalidate_steps scope accepted
     need_tools cppcheck python3 || return
     require_release_build cppcheck || return
     local cc=$WORK/build/release/compile_commands.json

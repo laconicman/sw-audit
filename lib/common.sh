@@ -5,7 +5,13 @@
 
 # The canonical step order, also the order of lines in status.txt.
 STATUS_STEPS=(versions probe build cppcheck tidy test cov san symbols
-    scope criteria provenance)
+    scope criteria accepted provenance)
+
+# The steps whose evidence the accepted step reads - the findings
+# lists of build, cppcheck and tidy. Each of them invalidates
+# accepted's status, record and evidence at its start, so a rerun
+# cannot leave accepted's verdict describing findings that are gone.
+ACCEPTED_INPUTS=(build cppcheck tidy)
 
 # The steps that consume <work>/build/release: each verifies the run
 # stamp before reading it, and step_build invalidates the evidence and
@@ -319,7 +325,8 @@ REFERENCE_FILES=(status.txt logs/probe-summary.txt
     logs/build-warnings.txt logs/cppcheck-summary.txt
     logs/tidy-summary.txt logs/test-summary.txt coverage/summary.txt
     logs/san-summary.txt logs/symbols-summary.txt
-    logs/scope-summary.txt logs/criteria-summary.txt)
+    logs/scope-summary.txt logs/criteria-summary.txt
+    logs/accepted-summary.txt)
 
 evidence_of() { # <step> - fill EVIDENCE_PATHS with the evidence paths
     # the step owns; the step's own fresh_evidence call and build's
@@ -355,6 +362,7 @@ evidence_of() { # <step> - fill EVIDENCE_PATHS with the evidence paths
         scope) EVIDENCE_PATHS=("$OUT/logs/scope-ctest.log" \
             "$OUT/logs/scope-summary.txt" "$OUT/scope") ;;
         criteria) EVIDENCE_PATHS=("$OUT/logs/criteria-summary.txt") ;;
+        accepted) EVIDENCE_PATHS=("$OUT/logs/accepted-summary.txt") ;;
         provenance) EVIDENCE_PATHS=("$OUT/provenance.txt") ;;
         # an ingest check owns its copied report and summary under
         # $OUT/ingest/<check>/
