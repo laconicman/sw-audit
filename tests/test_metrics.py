@@ -90,6 +90,8 @@ EXPECTED = {
               "uncovered_beyond", "untested", "untested_beyond",
               "tree_files"},
     "criteria": {"criteria_set", "criteria_met", "criteria_unmet"},
+    "accepted": {"findings", "new", "accepted", "known_defects",
+                 "stale"},
 }
 NO_METRICS = {"versions", "provenance"}
 

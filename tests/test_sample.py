@@ -67,6 +67,7 @@ class SampleCliTest(unittest.TestCase):
         self.assertEqual(lines.get("symbols"), "OK")
         self.assertEqual(lines.get("scope"), "OK")
         self.assertEqual(lines.get("criteria"), "FAIL")
+        self.assertEqual(lines.get("accepted"), "FINDINGS")
 
     def test_overlay_static_defects_visible(self):
         """Every seeded static defect (S01-S10, see
@@ -210,6 +211,28 @@ class SampleCliTest(unittest.TestCase):
                                    f["rule"], f["message"]))
                 self.assertEqual(tuples, sorted(tuples))
 
+    def test_overlay_accepted_summary(self):
+        """The accepted step splits the run's findings against the
+        sample's accepted.toml. Counts of matched entries depend on
+        the tool versions, so only the structure and the
+        demonstration stale entry are pinned."""
+        _, out = self.run_sample("overlay", SAMPLE_TREE, SAMPLE_VAV)
+        with open(os.path.join(out, "logs", "accepted-summary.txt"),
+                  encoding="utf-8") as fh:
+            summary = fh.read()
+        self.assertIn("accepted list: 4 entries", summary)
+        self.assertRegex(
+            summary,
+            r"new: \d+, accepted: \d+, known defects: \d+, "
+            r"stale: \d+")
+        for section in ("new findings:", "accepted entries:",
+                        "known defects:", "stale entries:",
+                        "remarks:"):
+            self.assertIn(section, summary)
+        # the demonstration stale entry matches no finding on any
+        # tool version
+        self.assertIn("0" * 32, summary)
+
     def test_overlay_coverage_gaps_visible(self):
         _, out = self.run_sample("overlay", SAMPLE_TREE, SAMPLE_VAV)
         with open(os.path.join(out, "coverage", "summary.txt"),
@@ -244,6 +267,7 @@ class SampleCliTest(unittest.TestCase):
                     "logs/symbols-summary.txt",
                     "logs/scope-summary.txt",
                     "logs/criteria-summary.txt",
+                    "logs/accepted-summary.txt",
                     "sast/cppcheck-files.txt", "sast/tidy-files.txt"):
             with open(os.path.join(out, rel), encoding="utf-8") as fh:
                 new = fh.read()
