@@ -41,4 +41,4 @@ The fingerprint does not cover the column, the severity or the tool's message fo
 
 ## What it is for
 
-The lists are the input of the accepted-findings step (`docs/` update in a later change): a verifier records examined findings by fingerprint and the engine then splits new from accepted. They are deliberately **not** part of `REFERENCE_FILES` - references stay the text summaries, so this change does not alter what `record`/`compare` see.
+The lists are the input of the accepted-findings step (`docs/accepted.md`): a verifier records examined findings by fingerprint in `accepted.toml` and the engine then splits new from accepted. They are deliberately **not** part of `REFERENCE_FILES` - references stay the text summaries, so this change does not alter what `record`/`compare` see.
