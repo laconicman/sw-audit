@@ -1,44 +1,44 @@
 accepted summary
-accepted list: 4 entries
-findings: 41
-new: 38, accepted: 2, known defects: 1, stale: 1
+accepted list: 5 entries
+findings: 42
+new: 38, accepted: 2, known defects: 2, stale: 1
 new by tool: clang-tidy 14, compiler 6, cppcheck 18
 new findings:
   0bffdf0209b5bca2f5b7f390d6701dc2 clang-tidy clang-analyzer-unix.Malloc defects/defects.c:76:9
   0c4ae964a7c8c74437391ad0ade83bab compiler -Wimplicit-fallthrough= defects/defects.c:35:11
-  0f6c11cf22c0b4da1b2f3ff1a9fd97d0 compiler -Wunused-function defects/defects.c:158:12
+  0f6c11cf22c0b4da1b2f3ff1a9fd97d0 compiler -Wunused-function defects/defects.c:175:12
   13c47af17605ee2b0f80c37412353071 cppcheck memleak defects/defects.c:87:5
-  24bcb23d07fd5f68c95029539a06189a clang-tidy clang-analyzer-security.ArrayBound defects/defects.c:124:12
+  24bcb23d07fd5f68c95029539a06189a clang-tidy clang-analyzer-security.ArrayBound defects/defects.c:141:12
   33c3691fd5cf5304d4f45c1cea05f07d clang-tidy clang-analyzer-deadcode.DeadStores defects/defects.c:18:9
-  3a007dcf7fbed85fcc90cc0d4cd1fbda cppcheck doubleFree defects/defects.c:135:5
-  3f2a3ec9173f9a1b4d2640f1083d8841 clang-tidy clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling defects/defects.c:169:5
-  45c5d0384811729d831d9d97a727322c cppcheck bufferAccessOutOfBounds defects/defects.c:169:12
+  3a007dcf7fbed85fcc90cc0d4cd1fbda cppcheck doubleFree defects/defects.c:152:5
+  3f2a3ec9173f9a1b4d2640f1083d8841 clang-tidy clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling defects/defects.c:186:5
+  45c5d0384811729d831d9d97a727322c cppcheck bufferAccessOutOfBounds defects/defects.c:186:12
   52d2c018081af10ba86c780fd9368842 cppcheck unusedFunction defects/defects.c:16:5
-  55d53dbcaaa78be67badc0f780135fc2 clang-tidy clang-analyzer-unix.Malloc defects/defects.c:135:5
+  55d53dbcaaa78be67badc0f780135fc2 clang-tidy clang-analyzer-unix.Malloc defects/defects.c:152:5
   599fbf9f29d90122dc339e317e029bae cppcheck unusedFunction defects/defects.c:22:5
-  616618fa20d4dafe47075ff8e4c3e627 cppcheck constVariablePointer defects/defects.c:139:10
+  616618fa20d4dafe47075ff8e4c3e627 cppcheck constVariablePointer defects/defects.c:156:10
   61f858675e2d87a753e4b2919579fc53 cppcheck unreadVariable defects/defects.c:18:16
-  687c2050a8e94dc87abb56ba90665ce6 cppcheck nullPointer defects/defects.c:141:13
-  747a8e302fa3610adddb2700ae2080b8 clang-tidy clang-analyzer-unix.Malloc defects/defects.c:151:17
+  687c2050a8e94dc87abb56ba90665ce6 cppcheck nullPointer defects/defects.c:158:13
+  747a8e302fa3610adddb2700ae2080b8 clang-tidy clang-analyzer-unix.Malloc defects/defects.c:168:17
   784caf949fd055b0b28ae072f8195beb clang-tidy modernize-use-nullptr defects/defects.cpp:21:17
   7cb85ea7bfe4c0a5c732a16a81b3a39e cppcheck unreadVariable defects/defects.c:18:9
-  7f5161d63c8f81ca8aafbd5d9d2b8e74 cppcheck unusedFunction defects/defects.c:158:12
-  824191ae19fe9250bc5d7b8a978676c7 clang-tidy clang-analyzer-core.DivideZero defects/defects.c:118:14
+  7f5161d63c8f81ca8aafbd5d9d2b8e74 cppcheck unusedFunction defects/defects.c:175:12
+  824191ae19fe9250bc5d7b8a978676c7 clang-tidy clang-analyzer-core.DivideZero defects/defects.c:135:14
   881d910e613b904bed129be806e0568a cppcheck shiftTooManyBits defects/defects.c:92:14
-  92696ba840ac27ac708e0a91ac5ce0cd clang-tidy clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling defects/defects.c:165:5
+  92696ba840ac27ac708e0a91ac5ce0cd clang-tidy clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling defects/defects.c:182:5
   95cc0d05af05cddd6387f9929db6e1e7 cppcheck unusedFunction defects/defects.c:109:5
-  96e55eba0e45089f8b1b02758b0d9b16 compiler -Wuse-after-free defects/defects.c:135:5
+  96e55eba0e45089f8b1b02758b0d9b16 compiler -Wuse-after-free defects/defects.c:152:5
   9887bdcef74562f5d264a98d52f46982 cppcheck unusedFunction defects/defects.c:31:5
-  9a3ebf8f2a064f22f9e80d745cb84ff0 cppcheck arrayIndexOutOfBounds defects/defects.c:124:17
+  9a3ebf8f2a064f22f9e80d745cb84ff0 cppcheck arrayIndexOutOfBounds defects/defects.c:141:17
   9c040cb166a13820b699abe1ae9697f5 cppcheck deallocuse defects/defects.c:76:9
   a3a01f8ecfb64f25c3d43c8c09c61174 clang-tidy clang-analyzer-unix.Malloc defects/defects.c:87:5
-  b3f509e0d314d325e68ff0b1b641670c cppcheck arrayIndexOutOfBoundsCond defects/defects.c:182:20
+  b3f509e0d314d325e68ff0b1b641670c cppcheck arrayIndexOutOfBoundsCond defects/defects.c:199:20
   bc7557197fc62513333c182d67113919 compiler -Wsign-compare defects/defects.c:25:13
   c77dcfd78a11762eaf4ad741141317dd cppcheck accessMoved defects/defects.cpp:16:29
-  d06e720669e0c1842deb11fdcc5b179b cppcheck memleak defects/defects.c:151:9
+  d06e720669e0c1842deb11fdcc5b179b cppcheck memleak defects/defects.c:168:9
   d17c296b49288d32ec7d9e350d8b46ef clang-tidy clang-analyzer-core.BitwiseShift defects/defects.c:92:14
   d645da61eb9114ac20a98e731b64eb6a clang-tidy clang-analyzer-cplusplus.Move defects/defects.cpp:16:29
-  d6e238027f00998fd15e12cf78dc8536 clang-tidy clang-analyzer-core.NullDereference defects/defects.c:141:12
+  d6e238027f00998fd15e12cf78dc8536 clang-tidy clang-analyzer-core.NullDereference defects/defects.c:158:12
   e5ba570350099a39228423cfa8394f86 compiler -Wshift-count-overflow defects/defects.c:92:14
   f1597a07f24a6ae751d198109aa6e246 clang-tidy bugprone-use-after-move defects/defects.cpp:16:29
   f57d858d3689aeb66da2745e0305a511 compiler -Wuse-after-free defects/defects.c:76:7
@@ -48,6 +48,8 @@ accepted entries:
   37c91280869d07f788f99925c1a69862 compiler -Wunused-variable defects/defects.c deliberate
     reason: demonstration defect D01: the unused variable is seeded on purpose to show the build step's warnings
 known defects:
+  63669a6227d23634367591eb24726041 fuzz-replay asan:heap-buffer-overflow defects/defects.c defect
+    reason: known defect D11: def_fuzz_read trusts a length byte inside the buffer - heap out-of-bounds read seeded deliberately and tracked in DEFECTS.md
   8bc2e7ecc8d50a43a09c6b06ceaeda17 cppcheck zerodiv defects/defects.c defect
     reason: known defect S01: division by zero is seeded deliberately and tracked in DEFECTS.md
 stale entries:

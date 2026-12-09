@@ -17,13 +17,13 @@
   clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling: 2
   clang-analyzer-unix.Malloc: 4
   diagnostics:
-    defects/defects.c:118:14 clang-analyzer-core.DivideZero
-    defects/defects.c:124:12 clang-analyzer-security.ArrayBound
-    defects/defects.c:135:5 clang-analyzer-unix.Malloc
-    defects/defects.c:141:12 clang-analyzer-core.NullDereference
-    defects/defects.c:151:17 clang-analyzer-unix.Malloc
-    defects/defects.c:165:5 clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
-    defects/defects.c:169:5 clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
+    defects/defects.c:135:14 clang-analyzer-core.DivideZero
+    defects/defects.c:141:12 clang-analyzer-security.ArrayBound
+    defects/defects.c:152:5 clang-analyzer-unix.Malloc
+    defects/defects.c:158:12 clang-analyzer-core.NullDereference
+    defects/defects.c:168:17 clang-analyzer-unix.Malloc
+    defects/defects.c:182:5 clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
+    defects/defects.c:186:5 clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
     defects/defects.c:18:9 clang-analyzer-deadcode.DeadStores
     defects/defects.c:76:9 clang-analyzer-unix.Malloc
     defects/defects.c:87:5 clang-analyzer-unix.Malloc

@@ -1,14 +1,15 @@
 FAIL
 versions   OK 
-probe      OK 12 detectors fired
+probe      OK 13 detectors fired
 build      FINDINGS compiler warnings in tree: 7
 cppcheck   FINDINGS findings in scope: 20
 tidy       FINDINGS clang-tidy diagnostics: 14
-test       OK 8 tests, 0 skipped
-cov        OK lines 162/251, branches 89/144
+test       OK 9 tests, 0 skipped
+cov        OK lines 172/262, branches 92/148
 san        FAIL test failure or sanitizer report
-symbols    OK 9 executables
+fuzz       FINDINGS 1 findings in 1 of 5 inputs
+symbols    OK 10 executables
 scope      OK scope complete
 criteria   FAIL criteria not met: 1 of 2
-accepted   FINDINGS new: 38, accepted: 2, known defects: 1, stale: 1
+accepted   FINDINGS new: 38, accepted: 2, known defects: 2, stale: 1
 provenance OK 

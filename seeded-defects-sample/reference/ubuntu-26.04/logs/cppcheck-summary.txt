@@ -2,7 +2,7 @@ check level: exhaustive
 checkers report: yes
 cppcheck 2.19.0
 active checkers: 183/975
-files analysed: 13
+files analysed: 14
 findings in scope: 20, outside scope: 0
 incomplete analysis: none
 incomplete analysis outside scope: none
@@ -36,13 +36,13 @@ findings in scope:
   defects/defects.c:87:5 error memleak Memory leak: p
   defects/defects.c:92:14 error shiftTooManyBits Shifting 32-bit value by 33 bits is undefined behaviour
   defects/defects.c:109:5 style unusedFunction The function 'def_cov_never_called' is never used.
-  defects/defects.c:118:14 error zerodiv Division by zero.
-  defects/defects.c:124:17 error arrayIndexOutOfBounds Array 'table[4]' accessed at index 9, which is out of bounds.
-  defects/defects.c:135:5 error doubleFree Memory pointed to by 'p' is freed twice.
-  defects/defects.c:139:10 style constVariablePointer Variable 'p' can be declared as pointer to const
-  defects/defects.c:141:13 error nullPointer Null pointer dereference: p
-  defects/defects.c:151:9 error memleak Memory leak: buf
-  defects/defects.c:158:12 style unusedFunction The function 'def_unused_function' is never used.
-  defects/defects.c:169:12 error bufferAccessOutOfBounds Buffer is accessed out of bounds: small
-  defects/defects.c:182:20 warning arrayIndexOutOfBoundsCond Either the condition 'i<=8' is redundant or the array 'vals[8]' is accessed at index 8, which is out of bounds.
+  defects/defects.c:135:14 error zerodiv Division by zero.
+  defects/defects.c:141:17 error arrayIndexOutOfBounds Array 'table[4]' accessed at index 9, which is out of bounds.
+  defects/defects.c:152:5 error doubleFree Memory pointed to by 'p' is freed twice.
+  defects/defects.c:156:10 style constVariablePointer Variable 'p' can be declared as pointer to const
+  defects/defects.c:158:13 error nullPointer Null pointer dereference: p
+  defects/defects.c:168:9 error memleak Memory leak: buf
+  defects/defects.c:175:12 style unusedFunction The function 'def_unused_function' is never used.
+  defects/defects.c:186:12 error bufferAccessOutOfBounds Buffer is accessed out of bounds: small
+  defects/defects.c:199:20 warning arrayIndexOutOfBoundsCond Either the condition 'i<=8' is redundant or the array 'vals[8]' is accessed at index 8, which is out of bounds.
   defects/defects.cpp:16:29 warning accessMoved Access of moved variable 'code'.

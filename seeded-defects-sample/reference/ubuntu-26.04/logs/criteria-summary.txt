@@ -1,5 +1,5 @@
 criteria summary
-coverage lines: 162/251 (64.54 %), criterion >= 60 %: met
-coverage branches: 89/144 (61.80 %), criterion >= 70 %: not met
-coverage functions: 25/39 (64.10 %): measurement, no criterion
+coverage lines: 172/262 (65.64 %), criterion >= 60 %: met
+coverage branches: 92/148 (62.16 %), criterion >= 70 %: not met
+coverage functions: 27/41 (65.85 %): measurement, no criterion
 criteria set: 2, met: 1, not met: 1

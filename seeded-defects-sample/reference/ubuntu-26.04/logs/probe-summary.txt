@@ -9,4 +9,5 @@ p_uaf.c     asan       fired AddressSanitizer: heap-use-after-free
 p_voidptr.c gcc        fired [-Wpointer-arith]
 p_unused.c  cppcheck   fired [unusedFunction],[knownConditionTrueFalse]
 p_move.cpp  clang-tidy fired [bugprone-use-after-move]
+p_fuzz.c    replay     fired AddressSanitizer: heap-buffer-overflow
 p_branch.c  gcovr      fired line 10 never executed

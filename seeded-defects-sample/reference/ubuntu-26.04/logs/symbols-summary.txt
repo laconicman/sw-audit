@@ -53,7 +53,7 @@ stack: yes
 fortify: yes
 nx: yes
 == test_d04_oob
-code symbols: 27
+code symbols: 28
   t __do_global_dtors_aux
   T _fini
   T _init
@@ -67,6 +67,7 @@ code symbols: 27
   T def_double_free
   T def_errpath_leak
   T def_fallthrough
+  T def_fuzz_read
   T def_index_offbyone
   T def_leak
   T def_null_deref
@@ -87,7 +88,7 @@ stack: yes
 fortify: no
 nx: yes
 == test_d05_uaf
-code symbols: 27
+code symbols: 28
   t __do_global_dtors_aux
   T _fini
   T _init
@@ -101,6 +102,7 @@ code symbols: 27
   T def_double_free
   T def_errpath_leak
   T def_fallthrough
+  T def_fuzz_read
   T def_index_offbyone
   T def_leak
   T def_null_deref
@@ -121,7 +123,7 @@ stack: yes
 fortify: no
 nx: yes
 == test_d06_leak
-code symbols: 27
+code symbols: 28
   t __do_global_dtors_aux
   T _fini
   T _init
@@ -135,6 +137,7 @@ code symbols: 27
   T def_double_free
   T def_errpath_leak
   T def_fallthrough
+  T def_fuzz_read
   T def_index_offbyone
   T def_leak
   T def_null_deref
@@ -155,7 +158,7 @@ stack: yes
 fortify: no
 nx: yes
 == test_d07_shift
-code symbols: 27
+code symbols: 28
   t __do_global_dtors_aux
   T _fini
   T _init
@@ -169,6 +172,7 @@ code symbols: 27
   T def_double_free
   T def_errpath_leak
   T def_fallthrough
+  T def_fuzz_read
   T def_index_offbyone
   T def_leak
   T def_null_deref
@@ -189,7 +193,7 @@ stack: yes
 fortify: no
 nx: yes
 == test_d08_overflow
-code symbols: 27
+code symbols: 28
   t __do_global_dtors_aux
   T _fini
   T _init
@@ -203,6 +207,42 @@ code symbols: 27
   T def_double_free
   T def_errpath_leak
   T def_fallthrough
+  T def_fuzz_read
+  T def_index_offbyone
+  T def_leak
+  T def_null_deref
+  T def_oob_read
+  T def_shift_wide
+  T def_sign_compare
+  T def_signed_overflow
+  T def_uaf_read
+  T def_unused_var
+  T def_wrong_size_copy
+  t deregister_tm_clones
+  t frame_dummy
+  T main
+  t register_tm_clones
+pie: yes
+relro: full
+stack: yes
+fortify: no
+nx: yes
+== test_d11_fuzz
+code symbols: 28
+  t __do_global_dtors_aux
+  T _fini
+  T _init
+  T _start
+  W data_start
+  T def_carriers
+  T def_const_oob
+  T def_cov_branch
+  T def_cov_never_called
+  T def_div_zero
+  T def_double_free
+  T def_errpath_leak
+  T def_fallthrough
+  T def_fuzz_read
   T def_index_offbyone
   T def_leak
   T def_null_deref
@@ -244,7 +284,7 @@ stack: yes
 fortify: yes
 nx: yes
 == test_static
-code symbols: 30
+code symbols: 31
   t __do_global_dtors_aux
   T _fini
   T _init
@@ -258,6 +298,7 @@ code symbols: 30
   T def_double_free
   T def_errpath_leak
   T def_fallthrough
+  T def_fuzz_read
   T def_index_offbyone
   T def_leak
   T def_null_deref
