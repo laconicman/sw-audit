@@ -19,7 +19,7 @@ try:
 except ImportError:  # Python older than 3.11 - tomllib is not in stdlib
     tomllib = None
 
-KEYS = ("name", "analyse", "cmake_args", "ingest")
+KEYS = ("name", "analyse", "cmake_args", "ingest", "fuzz")
 INGEST_FORMATS = ("diagnostics-text", "junit", "cobertura",
                   "llvm-cov-text")
 # the formats that measure coverage; only they may declare same_as
@@ -28,9 +28,16 @@ COVERAGE_FORMATS = ("cobertura", "llvm-cov-text")
 # command; kept in sync with STATUS_STEPS in lib/common.sh by hand -
 # this tool cannot read the bash arrays.
 INGEST_RESERVED = frozenset(
-    "versions probe build cppcheck tidy test cov san symbols scope "
+    "versions probe build cppcheck tidy test cov san fuzz symbols scope "
     "criteria accepted provenance all record compare ingest".split())
 _CHECK_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
+# A [[fuzz]] target name has the check-name shape; it is not a step,
+# so it may not collide with one but is held to the same alphabet.
+# Harness entries are C/C++ source paths under --vav; link is the
+# CMake library target the harness links to, written into a generated
+# CMake file as data, so it is held to CMake's target-name alphabet.
+_FUZZ_HARNESS_RE = re.compile(r"[A-Za-z0-9_./+-]+\.(?:c|cc|cpp|cxx)")
+_FUZZ_LINK_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.+-]*")
 # A project name is path-like segments of [A-Za-z0-9_.-]; no empty
 # segments, no leading/trailing slash. The ".." component is rejected
 # separately below.
@@ -132,6 +139,65 @@ def _check_ingest(path, value):
     return out
 
 
+def _check_fuzz(path, value):
+    """The [[fuzz]] array of tables: verifier fuzz targets whose
+    corpus and stored crash inputs the fuzz step replays under the
+    sanitizers. Harness paths are relative to --vav; corpus and
+    crashes likewise."""
+    if not isinstance(value, list):
+        _err(path, "fuzz: must be a list of tables")
+    out = []
+    seen = set()
+    for i, entry in enumerate(value):
+        if not isinstance(entry, dict):
+            _err(path, f"fuzz: entry {i} is not a table")
+        keys = set(entry)
+        if not {"target", "harness", "link", "corpus"} <= keys \
+                or not keys <= {"target", "harness", "link", "corpus",
+                                "crashes"}:
+            _err(path, f"fuzz: entry {i} must have the keys target, "
+                       "harness, link, corpus and optional crashes")
+        target = entry["target"]
+        if not isinstance(target, str) \
+                or not _CHECK_NAME_RE.fullmatch(target):
+            _err(path, f"fuzz: target {target!r} is not a valid name")
+        if target in seen:
+            _err(path, f"fuzz: duplicate target '{target}'")
+        seen.add(target)
+        harness = entry["harness"]
+        if not isinstance(harness, list) or not harness:
+            _err(path, f"fuzz: target '{target}' harness must be a "
+                       "non-empty list")
+        harness = [
+            _rel_path(path, f"fuzz target '{target}' harness", h)
+            for h in harness]
+        for h in harness:
+            if not _FUZZ_HARNESS_RE.fullmatch(h):
+                _err(path, f"fuzz: harness '{h}' of target '{target}' "
+                           "is not a .c, .cc, .cpp or .cxx file")
+        link = entry["link"]
+        if not isinstance(link, str) \
+                or not _FUZZ_LINK_RE.fullmatch(link):
+            _err(path, f"fuzz: target '{target}' link {link!r} is not "
+                       "a valid CMake target name")
+        corpus = _rel_path(path, f"fuzz target '{target}' corpus",
+                           entry["corpus"])
+        if any(ord(c) < 32 or ord(c) == 127 for c in corpus):
+            _err(path, f"fuzz: corpus {corpus!r} contains a control "
+                       "character")
+        crashes = entry.get("crashes")
+        if crashes is not None:
+            crashes = _rel_path(path, f"fuzz target '{target}' "
+                                "crashes", crashes)
+            if any(ord(c) < 32 or ord(c) == 127 for c in crashes):
+                _err(path, f"fuzz: crashes {crashes!r} contains a "
+                           "control character")
+        out.append({"target": target, "harness": harness,
+                    "link": link, "corpus": corpus,
+                    "crashes": crashes})
+    return out
+
+
 def _check_cmake_args(path, value):
     if not isinstance(value, list):
         _err(path, "cmake_args: must be a list of strings")
@@ -181,8 +247,9 @@ def load(path):
     analyse = _check_analyse(path, cfg["analyse"])
     cmake_args = _check_cmake_args(path, cfg.get("cmake_args", []))
     ingest = _check_ingest(path, cfg.get("ingest", []))
+    fuzz = _check_fuzz(path, cfg.get("fuzz", []))
     return {"name": name, "analyse": analyse, "cmake_args": cmake_args,
-            "ingest": ingest}
+            "ingest": ingest, "fuzz": fuzz}
 
 
 def _array(values):
@@ -199,6 +266,10 @@ def emit(cfg):
         f"INGEST_REPORTS={_array([e['report'] for e in cfg['ingest']])}\n"
         f"INGEST_TOOLS={_array([e['tools'] or '' for e in cfg['ingest']])}\n"
         f"INGEST_SAME_AS={_array([e['same_as'] or '' for e in cfg['ingest']])}\n"
+        f"FUZZ_TARGETS={_array([e['target'] for e in cfg['fuzz']])}\n"
+        f"FUZZ_LINKS={_array([e['link'] for e in cfg['fuzz']])}\n"
+        f"FUZZ_CORPORA={_array([e['corpus'] for e in cfg['fuzz']])}\n"
+        f"FUZZ_CRASHES={_array([e['crashes'] or '' for e in cfg['fuzz']])}\n"
     )
 
 
@@ -222,6 +293,15 @@ def show(cfg):
             line += ", tools = %s" % json.dumps(e["tools"])
         if e["same_as"] is not None:
             line += ", same_as = %s" % json.dumps(e["same_as"])
+        out += line + "}\n"
+    for e in cfg["fuzz"]:
+        line = ("fuzz = {target = %s, harness = %s, link = %s, "
+                "corpus = %s" % (json.dumps(e["target"]),
+                                 _toml_list(e["harness"]),
+                                 json.dumps(e["link"]),
+                                 json.dumps(e["corpus"])))
+        if e["crashes"] is not None:
+            line += ", crashes = %s" % json.dumps(e["crashes"])
         out += line + "}\n"
     return out
 
