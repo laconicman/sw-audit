@@ -41,7 +41,7 @@ step_san() {
         --timeout "$SAN_TIMEOUT" --output-junit "$OUT/tests/san.xml"
     # the report entries feed both the summary and the metric count
     local san_entries sanrep
-    san_entries=$(san_report_entries)
+    san_entries=$(san_report_entries "$OUT/logs/san-test.log")
     san_summary "$san_entries" > "$OUT/logs/san-summary.txt" || {
         set_status san ERROR \
             "cannot write $(status_rel "$OUT/logs/san-summary.txt")"
@@ -69,94 +69,6 @@ step_san() {
     else
         set_status san OK "$JUNIT_TESTS tests, $JUNIT_SKIPPED skipped"
     fi
-}
-
-# san_report_entries - the de-duplicated sanitizer reports of the san
-# test log, one "  kind" (+ optional "    loc") block each; locations
-# are made relative to the tree or work dir and addresses normalised,
-# so the entries have no absolute paths or addresses. Shared by
-# san_summary and the sanitizer_reports metric.
-san_report_entries() {
-    local tsed rsed
-    tsed=$(esc_re "$TREE")
-    rsed=$(esc_re "$WORK")
-    awk -v tree="$TREE/" -v root="$WORK/" '
-            function choose_loc(  i) {
-                bestloc = ""
-                for (i = 1; i <= nlocs; i++) {
-                    if (index(locs[i], tree) == 1 || index(locs[i], root) == 1) {
-                        bestloc = locs[i]
-                        return
-                    }
-                }
-                if (nlocs > 0) bestloc = locs[1]
-            }
-            function flush() {
-                if (kind == "") return
-                choose_loc()
-                key = kind "\x1f" bestloc
-                if (!(key in seen)) {
-                    seen[key] = 1
-                    print "  " kind
-                    if (bestloc != "") print "    " bestloc
-                }
-                kind = ""; bestloc = ""; nlocs = 0; delete locs
-            }
-            /^SUMMARY:/ { next }
-            /Sanitizer:|runtime error:/ {
-                flush()
-                line = $0
-                sub(/^==[0-9]+==[ ]*/, "", line)
-                sub(/^[A-Za-z]*ERROR: /, "", line)
-                if (line ~ /runtime error:/) {
-                    p = index(line, "runtime error:")
-                    pre = substr(line, 1, p - 1)
-                    sub(/: $/, "", pre)
-                    loc = pre
-                    if (loc ~ /:[0-9]+:[0-9]+$/) sub(/:[0-9]+$/, "", loc)
-                    nlocs = 1; locs[1] = loc
-                    kind = "runtime error:" substr(line, p + 14)
-                    gsub(/0x[0-9a-fA-F]+/, "0xADDR", kind)
-                } else {
-                    kind = line
-                    sub(/ on address.*$/, "", kind)
-                    sub(/ at pc.*$/, "", kind)
-                    sub(/ bp .*$/, "", kind)
-                    sub(/ sp .*$/, "", kind)
-                    sub(/[[:space:]]+$/, "", kind)
-                }
-                next
-            }
-            kind != "" && $0 ~ /^[ \t]*#[0-9]+[ \t]+0x[0-9a-fA-F]+[ \t]+in[ \t]/ {
-                # tree/work paths may contain spaces: take the location
-                # from the literal prefix to the :line[:col] at end of
-                # line; fall back to the last token for other paths
-                start = 0
-                t = index($0, tree)
-                r = index($0, root)
-                if (t > 0 && (start == 0 || t < start)) start = t
-                if (r > 0 && (start == 0 || r < start)) start = r
-                loc = ""
-                if (start > 0) {
-                    cand = substr($0, start)
-                    sub(/[ \t]+$/, "", cand)
-                    if (cand ~ /:[0-9]+(:[0-9]+)?$/) loc = cand
-                }
-                if (loc == "" \
-                    && match($0, /[^ \t]+:[0-9]+(:[0-9]+)?[ \t]*$/)) {
-                    loc = substr($0, RSTART, RLENGTH)
-                    sub(/[ \t]+$/, "", loc)
-                }
-                if (loc != "") {
-                    if (loc ~ /:[0-9]+:[0-9]+$/) sub(/:[0-9]+$/, "", loc)
-                    if (nlocs < 16) { nlocs++; locs[nlocs] = loc }
-                }
-                next
-            }
-            kind != "" && nlocs > 0 { flush() }
-            END { flush() }
-        ' < <(strip_ansi < "$OUT/logs/san-test.log") 2>/dev/null \
-            | sed -E "s|$tsed/||g; s|$rsed/||g"
 }
 
 # san_summary <report-entries> - flags, environment, junit totals and

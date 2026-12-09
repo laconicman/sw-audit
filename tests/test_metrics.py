@@ -85,6 +85,8 @@ EXPECTED = {
             "branches_covered", "branches_total"},
     "san": {"tests", "failures", "errors", "skipped",
             "sanitizer_reports"},
+    "fuzz": {"targets", "inputs", "failing_inputs",
+             "sanitizer_reports", "findings"},
     "symbols": {"executables", "unhardened"},
     "scope": {"unanalysed", "unanalysed_beyond", "uncovered",
               "uncovered_beyond", "untested", "untested_beyond",

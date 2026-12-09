@@ -2,7 +2,8 @@
 """Verify that every C/C++ translation unit of the tree was compiled
 with the instrumentation flags a step requires.
 
-Usage: check_instrumented.py <compile_commands.json> <tree> <marker>...
+Usage: check_instrumented.py <compile_commands.json> <tree>
+       [--also=DIR]... <marker>...
 
 Markers are command-line tokens the compile command must carry:
 - '--coverage' is satisfied by a '--coverage' token or by both
@@ -14,8 +15,10 @@ Markers are command-line tokens the compile command must carry:
 - any other marker must appear as a literal token.
 
 "C/C++ translation unit of the tree" is defined once, in
-tools/compile_tus.py; entries outside <tree> and non-C/C++ sources
-(.S, .s, .asm, ...) are skipped. On success one line goes to stdout,
+tools/compile_tus.py; entries outside <tree> (and the optional
+--also=DIR roots, whose translation units are checked the same way)
+and non-C/C++ sources (.S, .s, .asm, ...) are skipped. On success one
+line goes to stdout,
 e.g. 'instrumented: 4 translation units, skipped: 1 non-C/C++'.
 Exit 0 when every tree C/C++ translation unit is instrumented; exit 1
 with a one-line reason on stderr otherwise.
@@ -59,26 +62,41 @@ def _carries(tokens, marker, sanitizers):
 
 
 def main(argv):
-    if len(argv) < 3:
+    pos = []
+    also = []
+    for arg in argv:
+        if arg.startswith("--also="):
+            also.append(arg.split("=", 1)[1])
+        else:
+            pos.append(arg)
+    if len(pos) < 3:
         print("usage: check_instrumented.py <compile_commands.json> "
-              "<tree> <marker>...", file=sys.stderr)
+              "<tree> [--also=DIR]... <marker>...", file=sys.stderr)
         return 2
-    cc_path, tree, markers = argv[0], argv[1], argv[2:]
+    cc_path, tree, markers = pos[0], pos[1], pos[2:]
     name = os.path.basename(cc_path)
     try:
         entries = load_entries(cc_path)
         total = bad = skipped = 0
         missing = []
-        for rel, is_cpp, tokens in iter_tree_entries(entries, tree):
-            if not is_cpp:
-                skipped += 1
-                continue
-            total += 1
-            sanitizers = _sanitizer_set(tokens)
-            if not all(_carries(tokens, m, sanitizers)
-                       for m in markers):
-                bad += 1
-                missing.append(rel)
+        seen = set()
+        for root in [tree] + also:
+            root_real = os.path.realpath(root)
+            for rel, is_cpp, tokens in iter_tree_entries(entries,
+                                                       root):
+                real = os.path.realpath(os.path.join(root_real, rel))
+                if real in seen:
+                    continue
+                seen.add(real)
+                if not is_cpp:
+                    skipped += 1
+                    continue
+                total += 1
+                sanitizers = _sanitizer_set(tokens)
+                if not all(_carries(tokens, m, sanitizers)
+                           for m in markers):
+                    bad += 1
+                    missing.append(rel)
     except OSError as exc:
         # strerror, not str(exc): the latter embeds the absolute path
         print(f"cannot read {name}: {exc.strerror or exc}",

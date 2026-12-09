@@ -254,15 +254,15 @@ def sample_vav_text(analyse, cmake_args=None):
 # test_helper_lists_match_common_sh in tests/test_reference.py keeps
 # them equal to STATUS_STEPS and REFERENCE_FILES in lib/common.sh
 STATUS_STEP_NAMES = ["versions", "probe", "build", "cppcheck", "tidy",
-                     "test", "cov", "san", "symbols", "scope",
+                     "test", "cov", "san", "fuzz", "symbols", "scope",
                      "criteria", "accepted", "provenance"]
 REFERENCE_FILES = ["status.txt", "logs/probe-summary.txt",
                    "logs/build-warnings.txt",
                    "logs/cppcheck-summary.txt",
                    "logs/tidy-summary.txt", "logs/test-summary.txt",
                    "coverage/summary.txt", "logs/san-summary.txt",
-                   "logs/symbols-summary.txt", "logs/scope-summary.txt",
-                   "logs/criteria-summary.txt",
+                   "logs/fuzz-summary.txt", "logs/symbols-summary.txt",
+                   "logs/scope-summary.txt", "logs/criteria-summary.txt",
                    "logs/accepted-summary.txt"]
 
 

@@ -4,14 +4,14 @@
 # sourced the same way and define step_<name>() functions.
 
 # The canonical step order, also the order of lines in status.txt.
-STATUS_STEPS=(versions probe build cppcheck tidy test cov san symbols
+STATUS_STEPS=(versions probe build cppcheck tidy test cov san fuzz symbols
     scope criteria accepted provenance)
 
 # The steps whose evidence the accepted step reads - the findings
-# lists of build, cppcheck and tidy. Each of them invalidates
+# lists of build, cppcheck, tidy and fuzz. Each of them invalidates
 # accepted's status, record and evidence at its start, so a rerun
 # cannot leave accepted's verdict describing findings that are gone.
-ACCEPTED_INPUTS=(build cppcheck tidy)
+ACCEPTED_INPUTS=(build cppcheck tidy fuzz)
 
 # The steps that consume <work>/build/release: each verifies the run
 # stamp before reading it, and step_build invalidates the evidence and
@@ -236,7 +236,7 @@ verdict_rc() { # ERROR -> 2, FAIL or any FINDINGS -> 1; fails closed:
             # findings-producing steps: in a run that has it their
             # rows do not raise the exit code (record.py's run
             # mirrors this step list)
-            pat="$pat && \$1 !~ /^(build|cppcheck|tidy)$/"
+            pat="$pat && \$1 !~ /^(build|cppcheck|tidy|fuzz)$/"
             ;;
     esac
     if awk "$pat { f = 1 } END { exit !f }" "$OUT/status.txt"; then
@@ -365,7 +365,8 @@ status_rel() { # <path> - a status-detail-safe label for a path under
 REFERENCE_FILES=(status.txt logs/probe-summary.txt
     logs/build-warnings.txt logs/cppcheck-summary.txt
     logs/tidy-summary.txt logs/test-summary.txt coverage/summary.txt
-    logs/san-summary.txt logs/symbols-summary.txt
+    logs/san-summary.txt logs/fuzz-summary.txt
+    logs/symbols-summary.txt
     logs/scope-summary.txt logs/criteria-summary.txt
     logs/accepted-summary.txt)
 
@@ -398,6 +399,13 @@ evidence_of() { # <step> - fill EVIDENCE_PATHS with the evidence paths
         san) EVIDENCE_PATHS=("$OUT/logs/san-configure.log" \
             "$OUT/logs/san-build.log" "$OUT/logs/san-test.log" \
             "$OUT/logs/san-summary.txt" "$OUT/tests/san.xml") ;;
+        fuzz) EVIDENCE_PATHS=("$OUT/logs/fuzz-configure.log" \
+            "$OUT/logs/fuzz-build.log" "$OUT/logs/fuzz-summary.txt" \
+            "$OUT/findings/fuzz.jsonl")
+            local t
+            for t in "${FUZZ_TARGETS[@]}"; do
+                EVIDENCE_PATHS+=("$OUT/logs/fuzz-replay-$t.log")
+            done ;;
         symbols) EVIDENCE_PATHS=("$OUT/logs/symbols" \
             "$OUT/logs/symbols-summary.txt") ;;
         scope) EVIDENCE_PATHS=("$OUT/logs/scope-ctest.log" \
@@ -464,22 +472,29 @@ work_subdir() { # <relative> - print <work>/<relative> resolved
 }
 
 cmake_build() { # <kind> <configure-log> <build-log> <build-type>
-    # [extra cmake args...] - wipe <work>/build/<kind>, configure
-    # (-DCMAKE_BUILD_TYPE plus the extras, then the project's
+    # [extra cmake args...] - configure and build the tree itself
+    cmake_build_src "$TREE" "$@"
+}
+
+cmake_build_src() { # <src> <kind> <configure-log> <build-log>
+    # <build-type> [extra cmake args...] - like cmake_build but the
+    # source dir is <src> instead of $TREE; the fuzz overlay build uses
+    # it with the generated overlay dir. Wipe <work>/build/<kind>,
+    # configure (-DCMAKE_BUILD_TYPE plus the extras, then the project's
     # cmake_args) and build it; the logs are <out>/logs/<configure-log>
     # and <out>/logs/<build-log>. On success the directory is stamped
     # with this run's id and inputs so a later step can prove the build
     # belongs to this run. Returns 1 when either stage failed;
     # CMAKE_BUILD_BAD names the stages.
-    local kind=$1 cfglog=$2 buildlog=$3 btype=$4 bd bad=''
-    shift 4
+    local src=$1 kind=$2 cfglog=$3 buildlog=$4 btype=$5 bd bad=''
+    shift 5
     bd=$(work_subdir "build/$kind") || {
         CMAKE_BUILD_BAD="work path escapes --work"
         return 1
     }
     rm -rf "$bd"
     mkdir -p "$bd" "$OUT/logs"
-    run "$OUT/logs/$cfglog" cmake -S "$TREE" -B "$bd" \
+    run "$OUT/logs/$cfglog" cmake -S "$src" -B "$bd" \
         -DCMAKE_BUILD_TYPE="$btype" "$@" "${CMAKE_ARGS[@]}"
     run "$OUT/logs/$buildlog" cmake --build "$bd" --parallel "$JOBS"
     [ "$(tail -1 "$OUT/logs/$cfglog")" = '[exit 0]' ] \
@@ -492,6 +507,101 @@ cmake_build() { # <kind> <configure-log> <build-log> <build-type>
         printf '%s\n' "$RUN_ID"
         cat "$OUT/inputs"
     } > "$bd/.sw-audit-run" || return 1
+}
+
+san_report_entries() { # [--cols] <log>... - the de-duplicated
+    # sanitizer reports of the given run logs, one "  kind" (+ optional
+    # "    loc") block each; locations are made relative to the tree or
+    # work dir and addresses normalised, so the entries have no
+    # absolute paths or addresses. --cols keeps the location's column
+    # (path:line:col) for consumers that need it; the default strips
+    # it, as the summaries always did. Shared by san_summary, the
+    # sanitizer_reports metric and the fuzz step.
+    local cols=0
+    [ "${1:-}" = --cols ] && { cols=1; shift; }
+    [ "$#" -gt 0 ] || return 0
+    local tsed rsed
+    tsed=$(esc_re "$TREE")
+    rsed=$(esc_re "$WORK")
+    awk -v tree="$TREE/" -v root="$WORK/" -v cols="$cols" '
+            function choose_loc(  i) {
+                bestloc = ""
+                for (i = 1; i <= nlocs; i++) {
+                    if (index(locs[i], tree) == 1 || index(locs[i], root) == 1) {
+                        bestloc = locs[i]
+                        return
+                    }
+                }
+                if (nlocs > 0) bestloc = locs[1]
+            }
+            function flush() {
+                if (kind == "") return
+                choose_loc()
+                key = kind "\x1f" bestloc
+                if (!(key in seen)) {
+                    seen[key] = 1
+                    print "  " kind
+                    if (bestloc != "") print "    " bestloc
+                }
+                kind = ""; bestloc = ""; nlocs = 0; delete locs
+            }
+            /^SUMMARY:/ { next }
+            /Sanitizer:|runtime error:/ {
+                flush()
+                line = $0
+                sub(/^==[0-9]+==[ ]*/, "", line)
+                sub(/^[A-Za-z]*ERROR: /, "", line)
+                if (line ~ /runtime error:/) {
+                    p = index(line, "runtime error:")
+                    pre = substr(line, 1, p - 1)
+                    sub(/: $/, "", pre)
+                    loc = pre
+                    if (cols == 0 && loc ~ /:[0-9]+:[0-9]+$/) \
+                        sub(/:[0-9]+$/, "", loc)
+                    nlocs = 1; locs[1] = loc
+                    kind = "runtime error:" substr(line, p + 14)
+                    gsub(/0x[0-9a-fA-F]+/, "0xADDR", kind)
+                } else {
+                    kind = line
+                    sub(/ on address.*$/, "", kind)
+                    sub(/ at pc.*$/, "", kind)
+                    sub(/ bp .*$/, "", kind)
+                    sub(/ sp .*$/, "", kind)
+                    sub(/[[:space:]]+$/, "", kind)
+                }
+                next
+            }
+            kind != "" && $0 ~ /^[ \t]*#[0-9]+[ \t]+0x[0-9a-fA-F]+[ \t]+in[ \t]/ {
+                # tree/work paths may contain spaces: take the location
+                # from the literal prefix to the :line[:col] at end of
+                # line; fall back to the last token for other paths
+                start = 0
+                t = index($0, tree)
+                r = index($0, root)
+                if (t > 0 && (start == 0 || t < start)) start = t
+                if (r > 0 && (start == 0 || r < start)) start = r
+                loc = ""
+                if (start > 0) {
+                    cand = substr($0, start)
+                    sub(/[ \t]+$/, "", cand)
+                    if (cand ~ /:[0-9]+(:[0-9]+)?$/) loc = cand
+                }
+                if (loc == "" \
+                    && match($0, /[^ \t]+:[0-9]+(:[0-9]+)?[ \t]*$/)) {
+                    loc = substr($0, RSTART, RLENGTH)
+                    sub(/[ \t]+$/, "", loc)
+                }
+                if (loc != "") {
+                    if (cols == 0 && loc ~ /:[0-9]+:[0-9]+$/) \
+                        sub(/:[0-9]+$/, "", loc)
+                    if (nlocs < 16) { nlocs++; locs[nlocs] = loc }
+                }
+                next
+            }
+            kind != "" && nlocs > 0 { flush() }
+            END { flush() }
+        ' < <(cat -- "$@" 2>/dev/null | strip_ansi) 2>/dev/null \
+            | sed -E "s|$tsed/||g; s|$rsed/||g"
 }
 
 build_stamp_ok() { # <kind> -> 0 when <work>/build/<kind>/.sw-audit-run

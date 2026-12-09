@@ -15,8 +15,8 @@
 #   --from  foreign report folder of ingest - must exist, never written
 #
 # Commands: all (every step, then the overall verdict), the steps
-# versions, probe, build, cppcheck, tidy, test, cov, san, symbols,
-# scope, criteria, accepted and provenance, ingest which judges the
+# versions, probe, build, cppcheck, tidy, test, cov, san, fuzz,
+# symbols, scope, criteria, accepted and provenance, ingest which judges the
 # foreign reports --from holds as
 # project.toml's [[ingest]] entries describe, and record/compare which
 # work on a finished run's --out and a reference directory instead of
@@ -57,6 +57,7 @@ commands:
   test          run the CTest suite of the release build
   cov           build with coverage, run tests, collect gcovr report
   san           build with sanitizers, run tests under them
+  fuzz          replay the declared fuzz targets' inputs under them
   symbols       symbols and hardening facts of built executables
   scope         tree files vs what the tools saw, policy bounds
   criteria      coverage criteria of the verifier policy

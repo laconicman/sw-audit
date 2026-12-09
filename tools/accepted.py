@@ -41,7 +41,7 @@ import accepted_config  # noqa: E402
 # the steps whose findings lists this tool reads - the same names
 # verdict_rc in lib/common.sh and record.py's run excuse; keep the
 # three lists in step
-FINDINGS_STEPS = ("build", "cppcheck", "tidy")
+FINDINGS_STEPS = ("build", "cppcheck", "tidy", "fuzz")
 # a step's list is evidence only when its verdict says findings were
 # evaluated; anything else has no verdict to judge
 EVALUABLE = ("OK", "FINDINGS")

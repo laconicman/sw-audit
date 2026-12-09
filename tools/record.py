@@ -23,7 +23,7 @@ VERDICT_RANK = {"OK": 0, "FINDINGS": 1, "FAIL": 2, "ERROR": 3}
 # the steps whose FINDINGS the accepted step judges: in a run that
 # has accepted their verdicts do not count toward the run verdict -
 # verdict_rc in lib/common.sh mirrors this list
-FINDINGS_STEPS = ("build", "cppcheck", "tidy")
+FINDINGS_STEPS = ("build", "cppcheck", "tidy", "fuzz")
 METRIC_NAME_RE = re.compile(r"[a-z][a-z0-9_]*")
 METRIC_VALUE_RE = re.compile(r"[0-9]+")
 
