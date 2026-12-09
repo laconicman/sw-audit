@@ -2,3 +2,9 @@
 # sw-audit CLI tests.
 name = "minimal"
 analyse = ["src"]
+
+[[fuzz]]
+target = "pool-sum"
+harness = ["fuzz/pool-sum/harness.c"]
+link = "pool"
+corpus = "fuzz/pool-sum/corpus"
