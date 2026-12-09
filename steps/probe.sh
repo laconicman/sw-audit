@@ -1,5 +1,5 @@
 # shellcheck shell=bash disable=SC2154
-# step_probe - detector self-check: eight small probes, each expected to
+# step_probe - detector self-check: nine small probes, each expected to
 # be caught by a specific tool.
 #
 # ГОСТ Р МЭК 60880-2010, 14.3.2 «Аттестация инструментальных программ», п. 14.3.2.3
@@ -34,6 +34,7 @@ PROBE_EXPECT=(
     'p_unused.c|cppcheck|cppcheck|[unusedFunction]'
     'p_unused.c|cppcheck|cppcheck|[knownConditionTrueFalse]'
     'p_move.cpp|clang-tidy|tidy|[bugprone-use-after-move]'
+    'p_fuzz.c|replay|fuzz|AddressSanitizer: heap-buffer-overflow'
 )
 
 step_probe() {
@@ -74,6 +75,20 @@ step_probe() {
                 "$SAN_TIMEOUT" env "${SAN_ENV[@]}" "./$n"
         fi
     done
+
+    # the replay probe: the harness plus the engine's plain-file
+    # driver, built like the sanitizer probes and run on its stored
+    # input - the same shape the fuzz step's replay takes
+    sflags=$PROBE_SAN_FLAGS
+    # shellcheck disable=SC2086
+    run "$OUT/logs/probe/fuzz-build-p_fuzz.log" "$SAN_CC" $sflags \
+        "$ENGINE_DIR/probe/p_fuzz.c" "$ENGINE_DIR/lib/fuzz_driver.c" \
+        -o "$PB/p_fuzz"
+    if [ -x "$PB/p_fuzz" ]; then
+        cp "$ENGINE_DIR/probe/p_fuzz.input" "$PB/p_fuzz.input"
+        run_in "$PB" "$OUT/logs/probe/fuzz-p_fuzz.log" timeout \
+            "$SAN_TIMEOUT" env "${SAN_ENV[@]}" "./p_fuzz" p_fuzz.input
+    fi
 
     # 3. cppcheck over the C probes, with the same effective arguments
     # the cppcheck step uses.
