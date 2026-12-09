@@ -44,7 +44,7 @@ if(LOCKER_DEFECTS)
     target_include_directories(test_static PRIVATE tests)
     add_test(NAME test_static COMMAND test_static)
 
-    foreach(d IN ITEMS d04_oob d05_uaf d06_leak d07_shift d08_overflow)
+    foreach(d IN ITEMS d04_oob d05_uaf d06_leak d07_shift d08_overflow d11_fuzz)
         add_executable(test_${d} defects/tests/test_${d}.c)
         target_link_libraries(test_${d} PRIVATE locker_defects)
         add_test(NAME test_${d} COMMAND test_${d})

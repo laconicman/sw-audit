@@ -1,6 +1,6 @@
 # Deliberate defects in the sample tree
 
-`seeded-defects-sample/tree/defects/` is compiled only with `-DLOCKER_DEFECTS=ON` (the sample `project.toml` sets it through `cmake_args`). Every defect carries a `deliberate defect: <id>` comment. Dynamic defects are exercised by dedicated CTest executables: they pass in the release and coverage builds and are reported by the sanitizers. Static defects sit behind carrier functions that `tests/test_static.cpp` calls with a false flag, so static analysers see the calls while no run executes the bodies.
+`seeded-defects-sample/tree/defects/` is compiled only with `-DLOCKER_DEFECTS=ON` (the sample `project.toml` sets it through `cmake_args`). Every defect carries a `deliberate defect: <id>` comment. Dynamic defects are exercised by dedicated CTest executables: they pass in the release and coverage builds and are reported by the sanitizers. D11 is the exception: its test calls the function with a valid buffer only, so `san` stays clean on it - the defect fires on the one stored crash input of the `fuzz` step's replay (`vav/fuzz/def-fuzz/crashes/`). Static defects sit behind carrier functions that `tests/test_static.cpp` calls with a false flag, so static analysers see the calls while no run executes the bodies.
 
 ## Identifiers
 
@@ -18,6 +18,7 @@ The ids are local to this sample and come from no external catalogue. The letter
 | D08 | signed integer overflow            | defects/defects.c `def_signed_overflow` | UBSan                   | san-summary.txt: signed integer overflow, defects.c:97        |
 | D09 | uncovered branch                   | defects/defects.c `def_cov_branch` | coverage                     | coverage/summary.txt: untaken branch / line without execution in def_cov_branch |
 | D10 | never-called function              | defects/defects.c `def_cov_never_called` | coverage                | coverage/summary.txt: functions without calls: def_cov_never_called, defects.c:109 |
+| D11 | heap out-of-bounds read via a trusted length byte | defects/defects.c `def_fuzz_read` | ASan (fuzz replay) | fuzz-summary.txt: heap-buffer-overflow, defects.c |
 | S01 | division by zero                   | defects/defects.c `def_div_zero`   | cppcheck + clang-tidy       | cppcheck-summary.txt: zerodiv, defects.c:118; tidy-summary.txt: clang-analyzer-core.DivideZero, defects.c:118 |
 | S02 | constant array index out of bounds | defects/defects.c `def_const_oob`  | cppcheck + clang-tidy       | cppcheck-summary.txt: arrayIndexOutOfBounds, defects.c:124; tidy-summary.txt: clang-analyzer-security.ArrayBound, defects.c:124 |
 | S03 | double free                        | defects/defects.c `def_double_free`| cppcheck + clang-tidy + GCC | cppcheck-summary.txt: doubleFree, defects.c:135; tidy-summary.txt: clang-analyzer-unix.Malloc, defects.c:135; build-warnings.txt: pointer 'p' used after 'free', defects.c:135 |
@@ -45,11 +46,12 @@ tidy       FINDINGS clang-tidy diagnostics: 14
 test       OK 
 cov        OK 
 san        FAIL test failure or sanitizer report
+fuzz       FINDINGS 1 findings in 1 of 5 inputs
 symbols    OK 
 provenance OK 
 ```
 
-`build` reports the D01-D03 warnings plus what the compiler says about the static defects (`-Wuse-after-free`, `-Wunused-function`, `-Wshift-count-overflow`). `cppcheck` reads every translation unit of the build - the `def_*` callers in `tests/` are seen, so only the functions nothing calls are `unusedFunction` - and `tidy` report the S-rows above plus further hits on the same functions. `san` fails on the D04-D08 reports. `symbols` checks the release executables and finds the toolchain's hardening facts (PIE, full RELRO, stack protector, FORTIFY, NX all present on this toolchain).
+`build` reports the D01-D03 warnings plus what the compiler says about the static defects (`-Wuse-after-free`, `-Wunused-function`, `-Wshift-count-overflow`). `cppcheck` reads every translation unit of the build - the `def_*` callers in `tests/` are seen, so only the functions nothing calls are `unusedFunction` - and `tidy` report the S-rows above plus further hits on the same functions. `san` fails on the D04-D08 reports. `fuzz` replays the `def-fuzz` target's four corpus inputs and one stored crash input: the crash input's lying length byte makes `def_fuzz_read` read past the buffer, and the report lands on D11. `symbols` checks the release executables and finds the toolchain's hardening facts (PIE, full RELRO, stack protector, FORTIFY, NX all present on this toolchain).
 
 With the overlay off (`analyse = ["src", "include"]`, no `LOCKER_DEFECTS`) the same tree exits **0**:
 

@@ -3,6 +3,9 @@
 #ifndef LOCKER_DEFECTS_H
 #define LOCKER_DEFECTS_H
 
+#include <stddef.h>
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -19,6 +22,7 @@ unsigned def_shift_wide(unsigned x);
 int def_signed_overflow(int a, int b);
 int def_cov_branch(int x);
 int def_cov_never_called(void);
+int def_fuzz_read(const uint8_t *buf, size_t len);
 
 /* Static defects: bodies reachable only through the carriers below,
    which tests call with flag == 0 so analysers see the calls while the

@@ -1,4 +1,4 @@
-/* Deliberate-defect overlay (C): seeded defects D01-D10 and S01-S09.
+/* Deliberate-defect overlay (C): seeded defects D01-D11 and S01-S09.
    Part of the fabricated sample used to verify sw-audit; the defects
    are intentional and listed in seeded-defects-sample/DEFECTS.md. */
 #include "defects.h"
@@ -109,6 +109,23 @@ int def_cov_branch(int x) {
 int def_cov_never_called(void) {
     /* deliberate defect: D10 - no caller anywhere in the tree */
     return 42;
+}
+
+int def_fuzz_read(const uint8_t *buf, size_t len) {
+    size_t  n, i;
+    uint8_t acc = 0;
+
+    if (len < 1) {
+        return -1;
+    }
+    /* deliberate defect: D11 - trusts the length byte inside the
+       buffer over the real length, so a lying first byte reads past
+       the end */
+    n = buf[0];
+    for (i = 1; i <= n; ++i) {
+        acc += buf[i];
+    }
+    return (int)acc;
 }
 
 /* --- static defects -------------------------------------------------- */

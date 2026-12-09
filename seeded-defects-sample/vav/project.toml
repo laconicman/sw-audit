@@ -4,3 +4,10 @@
 name = "seeded-defects-sample"
 analyse = ["src", "include", "defects"]
 cmake_args = ["-DLOCKER_DEFECTS=ON"]
+
+[[fuzz]]
+target = "def-fuzz"
+harness = ["fuzz/def-fuzz/harness.c"]
+link = "locker_defects"
+corpus = "fuzz/def-fuzz/corpus"
+crashes = "fuzz/def-fuzz/crashes"
