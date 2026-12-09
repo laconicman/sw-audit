@@ -3,7 +3,7 @@
 ГОСТ Р МЭК 60880-2010, 8.1 «Процедура верификации программного обеспечения», п. 8.1.7
 (paraphrase: the verification group must have the necessary grounds for formulating its conclusions - each accepted finding carries its reason)
 
-The `accepted` step judges the findings lists of `build`, `cppcheck` and `tidy` against the verifier's accepted list, `accepted.toml` in `--vav` beside `project.toml` and `policy.toml`. A finding the verifier has examined and accepted stops raising the run's verdict; every other finding still counts. This is not the reference mechanism of `docs/references.md`: a reference pins the engine's own output for regression comparison, while the accepted list is the verifier's judgement about the project's findings, recorded with a reason for each.
+The `accepted` step judges the findings lists of `build`, `cppcheck`, `tidy` and `fuzz` against the verifier's accepted list, `accepted.toml` in `--vav` beside `project.toml` and `policy.toml`. A finding the verifier has examined and accepted stops raising the run's verdict; every other finding still counts. This is not the reference mechanism of `docs/references.md`: a reference pins the engine's own output for regression comparison, while the accepted list is the verifier's judgement about the project's findings, recorded with a reason for each.
 
 The file is optional; an absent `accepted.toml` means no finding is accepted. It is part of the `vav` digest like everything else in `--vav`, and its effective list is written into `logs/versions.txt` between the verifier policy and the environment blocks, so it is part of the reference basis. Changing the file therefore changes the `vav` digest: a run bound to the old description is finished, and the new list needs a fresh `--out`.
 
@@ -30,7 +30,7 @@ The key set is closed: top level only `accepted`, each entry exactly `fingerprin
 
 ## The split
 
-The step reads `<out>/findings/{build,cppcheck,tidy}.jsonl` and splits every finding:
+The step reads `<out>/findings/{build,cppcheck,tidy,fuzz}.jsonl` and splits every finding:
 
 - **new** - no entry carries its fingerprint;
 - **accepted** - an entry matches and the decision is `false-positive`, `deliberate` or `not-applicable`;
@@ -51,17 +51,17 @@ On `OK` and `FINDINGS` the step records the metrics `findings` (all listed findi
 
 ## Evidence
 
-`<out>/logs/accepted-summary.txt` is the deterministic summary a reference compares byte for byte (`REFERENCE_FILES` in `lib/common.sh`): header counts, new findings per tool and one line per new finding as `fingerprint tool rule file:line:col` - the lines a verifier copies into `accepted.toml` - then the accepted and known-defect entries with their reasons, the stale entries, and a remark listing reason texts shared by more than one entry (a remark only, never a verdict input). A rerun of `build`, `cppcheck` or `tidy` invalidates the step's status, record and evidence at its start: accepted's verdict never outlives the findings it judged.
+`<out>/logs/accepted-summary.txt` is the deterministic summary a reference compares byte for byte (`REFERENCE_FILES` in `lib/common.sh`): header counts, new findings per tool and one line per new finding as `fingerprint tool rule file:line:col` - the lines a verifier copies into `accepted.toml` - then the accepted and known-defect entries with their reasons, the stale entries, and a remark listing reason texts shared by more than one entry (a remark only, never a verdict input). A rerun of `build`, `cppcheck`, `tidy` or `fuzz` invalidates the step's status, record and evidence at its start: accepted's verdict never outlives the findings it judged.
 
 ## The run verdict
 
-In an `all` run that has the `accepted` step, a `FINDINGS` verdict of `build`, `cppcheck` or `tidy` does not count toward the run verdict - the accepted step judges those findings instead, and its own verdict counts as before. `run.json` agrees: its `verdict`/`exit_code` apply the same rule, and `check_run_agrees` keeps the two computations honest. An `ingest` run has no `accepted` step and nothing changes there.
+In an `all` run that has the `accepted` step, a `FINDINGS` verdict of `build`, `cppcheck`, `tidy` or `fuzz` does not count toward the run verdict - the accepted step judges those findings instead, and its own verdict counts as before. `run.json` agrees: its `verdict`/`exit_code` apply the same rule, and `check_run_agrees` keeps the two computations honest. An `ingest` run has no `accepted` step and nothing changes there.
 
 When every step verdict is `OK` but exceptions exist, the first line of `status.txt` names them: `OK (with exceptions: accepted findings A, scope T)` - `A` the accepted step's `accepted` count, `T` the scope step's tolerated figure - entries tolerated summed over its three lists, so a file tolerated in two lists counts twice - each part printed only when non-zero. `run.json` carries the same figures in `exceptions` (`accepted_findings`, `scope_tolerated`; the object is absent when empty). The per-step rows are never rewritten: `build` still reports `FINDINGS` - the tools state facts, the accepted step states the judgement.
 
 ## Adding an entry
 
-1. Run the engine (`all`, or the single steps `build`, `cppcheck`, `tidy` on an existing `--out`).
+1. Run the engine (`all`, or the single steps `build`, `cppcheck`, `tidy`, `fuzz` on an existing `--out`).
 2. Open `<out>/logs/accepted-summary.txt`; the `new findings:` lines carry `fingerprint tool rule file:line:col`.
 3. Copy the fingerprint and the `tool`/`rule`/`file` fields into a `[[accepted]]` entry in `accepted.toml`, choose the decision and write the reason.
 4. Re-run into a fresh `--out` - the changed `accepted.toml` is a changed `--vav`.
@@ -70,4 +70,4 @@ The fingerprint survives edits elsewhere in the file and reworded messages, but 
 
 ## What it does not do
 
-Only the findings of `build`, `cppcheck` and `tidy` can be accepted: `san` and `test` report failures, not findings, and `symbols`, `scope` and `criteria` have no findings lists. An ingest run has no `accepted` step at all. The acceptance discussion - why a finding was accepted - lives in the `reason` text of `accepted.toml`; nothing else of it is exported into the run's evidence beyond that file's digest in `versions.txt`. The remaining caveats are in `docs/limitations.md`.
+Only the findings of `build`, `cppcheck`, `tidy` and `fuzz` can be accepted: `san` and `test` report failures, not findings, and `symbols`, `scope` and `criteria` have no findings lists. An ingest run has no `accepted` step at all. The acceptance discussion - why a finding was accepted - lives in the `reason` text of `accepted.toml`; nothing else of it is exported into the run's evidence beyond that file's digest in `versions.txt`. The remaining caveats are in `docs/limitations.md`.

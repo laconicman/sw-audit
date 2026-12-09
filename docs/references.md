@@ -15,7 +15,7 @@ A **reference** is the set of deterministic summaries of one finished run of `sw
 
 Excluded on purpose: the date line, `uname`, the os-release lines, the run id and the engine identity - the reference is committed in the engine's repository, so its commit can never equal the commit of the run that produced it; `compare` is the check on the engine.
 
-The compared files (`REFERENCE_FILES` in `lib/common.sh`) are `status.txt`, the probe/build-warnings/cppcheck/tidy/test/san/symbols/scope/criteria/accepted summaries and `coverage/summary.txt` - the deterministic output of a complete run.
+The compared files (`REFERENCE_FILES` in `lib/common.sh`) are `status.txt`, the probe/build-warnings/cppcheck/tidy/test/san/fuzz/symbols/scope/criteria/accepted summaries and `coverage/summary.txt` - the deterministic output of a complete run.
 
 ## Recording and comparing
 

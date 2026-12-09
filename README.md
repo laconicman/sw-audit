@@ -8,9 +8,9 @@ A verification engine for C and C++ source trees. It is given a tree under verif
 sw-audit all --tree DIR --vav DIR --out DIR [--work DIR]
 ```
 
-`all` runs every step in order - `versions`, `probe`, `build`, `cppcheck`, `tidy`, `test`, `cov`, `san`, `symbols`, `scope`, `criteria`, `accepted`, `provenance` - then reports the overall verdict. A single step can also be run on its own (`sw-audit versions ...`, `sw-audit probe ...`, ...); it continues an existing `--out` so evidence of one run can be built up step by step. `all` requires `--out` to be absent or empty - evidence of two runs is never mixed.
+`all` runs every step in order - `versions`, `probe`, `build`, `cppcheck`, `tidy`, `test`, `cov`, `san`, `fuzz`, `symbols`, `scope`, `criteria`, `accepted`, `provenance` - then reports the overall verdict. A single step can also be run on its own (`sw-audit versions ...`, `sw-audit probe ...`, ...); it continues an existing `--out` so evidence of one run can be built up step by step. `all` requires `--out` to be absent or empty - evidence of two runs is never mixed.
 
-The dynamic steps expect a CMake/CTest project: `build` configures and compiles the tree in Release, `test` runs its CTest suite, `cov` repeats the build with coverage flags and collects a gcovr report for the `analyse` directories, `san` repeats it under the sanitizers. The static steps read the release build's `compile_commands.json`: `cppcheck` analyses every translation unit of the build - whole-program checks need the callers - and reports the findings located in the `analyse` directories, `tidy` runs clang-tidy over the tree's translation units - with the tree's own `.clang-tidy` when it has one, plus an audit run over the `analyse` directories with the engine's check set - and `symbols` lists the defined code symbols and hardening facts of every ELF executable the build produced. `scope` compares the tree's C/C++ files with what the build's tools saw - analysed, covered, tested - against the optional bounds of `policy.toml` (see `docs/scope.md`), and `criteria` judges the coverage totals of the `cov` report against the optional `[criteria.coverage]` thresholds of the same file (see `docs/criteria.md`), and `accepted` judges the findings lists of `build`, `cppcheck` and `tidy` against the verifier's optional `accepted.toml` (see `docs/accepted.md`). `cppcheck`, `tidy`, `test`, `symbols` and `scope` all verify that the release build belongs to the current run before reading it, and `build` invalidates their evidence and verdicts. Each step removes its own build directory under `<work>/build/` first.
+The dynamic steps expect a CMake/CTest project: `build` configures and compiles the tree in Release, `test` runs its CTest suite, `cov` repeats the build with coverage flags and collects a gcovr report for the `analyse` directories, `san` repeats it under the sanitizers, and `fuzz` replays the corpus and stored crash inputs of the `[[fuzz]]` targets `project.toml` declares - each input one process under the same sanitizers, no fuzzer run (see `docs/fuzzing.md`). The static steps read the release build's `compile_commands.json`: `cppcheck` analyses every translation unit of the build - whole-program checks need the callers - and reports the findings located in the `analyse` directories, `tidy` runs clang-tidy over the tree's translation units - with the tree's own `.clang-tidy` when it has one, plus an audit run over the `analyse` directories with the engine's check set - and `symbols` lists the defined code symbols and hardening facts of every ELF executable the build produced. `scope` compares the tree's C/C++ files with what the build's tools saw - analysed, covered, tested - against the optional bounds of `policy.toml` (see `docs/scope.md`), and `criteria` judges the coverage totals of the `cov` report against the optional `[criteria.coverage]` thresholds of the same file (see `docs/criteria.md`), and `accepted` judges the findings lists of `build`, `cppcheck`, `tidy` and `fuzz` against the verifier's optional `accepted.toml` (see `docs/accepted.md`). `cppcheck`, `tidy`, `test`, `symbols` and `scope` all verify that the release build belongs to the current run before reading it, and `build` invalidates their evidence and verdicts. Each step removes its own build directory under `<work>/build/` first.
 
 Two commands are not steps: `record` saves the deterministic summaries of a finished run as a **reference** - the engine's own regression evidence, tied to the exact tool versions, options and inputs it was recorded with - and `compare` diffs a finished run against one (see `docs/references.md`). Both take only `--out` and `--ref` and never write into `--out`.
 
@@ -81,23 +81,28 @@ setup/install-tools.sh user --work <work> --bundle offline-bundle  # gcovr wheel
 ```
 sw-audit                 entry point (bash)
 lib/common.sh            shared helpers: logging, status, run id, digests
+lib/fuzz_driver.c        plain-file driver of the fuzz replay build
 lib/reference.sh         record/compare: references of finished runs
 lib/ingest.sh            the ingest command's checks over foreign reports
 steps/versions.sh        record the toolchain and environment
-steps/probe.sh           detector self-check: eight probes, expected hits
+steps/probe.sh           detector self-check: nine probes, expected hits
 steps/build.sh           Release configure+build, in-tree warning list
 steps/cppcheck.sh        cppcheck over every translation unit of the build
 steps/tidy.sh            clang-tidy project + audit runs
 steps/test.sh            CTest run of the release build, JUnit summary
 steps/cov.sh             coverage build, gcovr report and summary
 steps/san.sh             sanitizer build and test run, report summary
+steps/fuzz.sh            fuzz-target input replay under the sanitizers
 steps/symbols.sh         ELF executables: code symbols, hardening facts
 steps/scope.sh           tree files vs what the tools saw, policy bounds
 steps/criteria.sh        coverage criteria of the verifier policy
 steps/accepted.sh        accepted findings of the run, accepted.toml
 steps/provenance.sh      run id, engine and tree/vav identities
 config/tools.sh          tool arguments and environment knobs
-probe/p_*.c, p_move.cpp  the eight probes
+probe/p_*.c, p_move.cpp, p_fuzz.input  the nine probes
+tools/fuzz_overlay.py    generated CMake overlay of the [[fuzz]] targets
+tools/fuzz_replay.py      corpus/crash input replay, one process each
+tools/fuzz_findings.py    sanitizer report entries -> findings rows
 tools/project_config.py  project.toml loader (Python >= 3.11, stdlib only)
 tools/policy_config.py   policy.toml loader (Python >= 3.11, stdlib only)
 tools/accepted_config.py accepted.toml loader (Python >= 3.11, stdlib only)
@@ -125,6 +130,7 @@ docs/records.md          step records and run.json
 docs/ingest.md           judging foreign CI reports instead of running tools
 docs/criteria.md         coverage acceptance criteria of the verifier policy
 docs/accepted.md         the verifier's accepted-findings list
+docs/fuzzing.md          the fuzz step: replay of declared fuzz targets
 ```
 
 Target runtime: Linux, bash 5, Python >= 3.11 (stdlib only). Tests use stdlib `unittest`.
@@ -138,6 +144,19 @@ cmake_args = ["-DFOO=ON"]            # optional: extra cmake arguments, literal 
 ```
 
 `analyse` entries are plain relative directory paths (no absolute paths, no `.`/`..` components); each must exist inside `--tree`. `cmake_args` entries are project options only, `-D<name>[:<type>]=<value>` with `type` one of `BOOL`, `STRING`, `PATH`, `FILEPATH`, `INTERNAL`; names starting with `CMAKE_` are rejected as the engine's namespace (it owns build type, compilers and flags). Other cmake options (`-C`, `-P`, `-G`, `-U`, `--toolchain`) are rejected. Values are passed to every cmake configure verbatim - no expansion of any kind. The allow-list of option forms grows by need.
+
+`[[fuzz]]` tables declare the verifier's fuzz targets; the `fuzz` step replays their stored inputs under the sanitizers (rationale and norm text in `docs/fuzzing.md`):
+
+```toml
+[[fuzz]]
+target = "frame-parse"                  # required: [a-z0-9][a-z0-9-]*, unique
+harness = ["fuzz/frame-parse/harness.c"]  # required: non-empty list of .c/.cc/.cpp/.cxx paths relative to --vav
+link = "mylib"                          # required: CMake library target of the tree the harness links to
+corpus = "fuzz/frame-parse/corpus"      # required: directory relative to --vav
+crashes = "fuzz/frame-parse/crashes"    # optional: directory of stored crash inputs relative to --vav
+```
+
+The key set is closed; `target` must be unique, `harness` entries plain relative paths of C/C++ sources inside `--vav`, `link` a CMake target-name token, `corpus`/`crashes` plain relative directories inside `--vav` without control characters. The `fuzz` step builds one `swa-fuzz-<target>` executable per entry - the harness sources plus the engine's `lib/fuzz_driver.c`, linked against `link` - in an out-of-source overlay under `--work` that configures the tree as a CMake subdirectory, then runs every regular file directly inside `corpus` (and `crashes`, when declared) as one process. Inputs are not fuzzed or mutated: this step is replay only.
 
 ## policy.toml
 
@@ -164,7 +183,8 @@ See `docs/scope.md` and `docs/criteria.md`.
 ```sh
 sw-audit all --tree seeded-defects-sample/tree --vav seeded-defects-sample/vav --out OUT --work WORK
 # exits 1: build FINDINGS (compiler warnings), cppcheck/tidy FINDINGS
-# (static defects), san FAIL (sanitizer reports)
+# (static defects), san FAIL (sanitizer reports), fuzz FINDINGS
+# (the stored D11 crash input)
 ```
 
 With the overlay off (`analyse = ["src", "include"]`, no `cmake_args`) every step is OK and `all` exits 0: cppcheck reads every translation unit of the build, so the library API's callers in `tests/` and `app/` are seen and nothing is reported unused.

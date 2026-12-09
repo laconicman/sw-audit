@@ -1,8 +1,8 @@
 # Findings lists
 
-Every step that reports findings also writes a machine-readable list of them: `<out>/findings/<step>.jsonl` for `build`, `cppcheck` and `tidy`, and `<out>/ingest/<check>/findings.jsonl` for an ingested `diagnostics-text` check. The list is one of the step's evidence files, so it is hashed into the step's record and cleared by `fresh_evidence` on a rerun.
+Every step that reports findings also writes a machine-readable list of them: `<out>/findings/<step>.jsonl` for `build`, `cppcheck`, `tidy` and `fuzz`, and `<out>/ingest/<check>/findings.jsonl` for an ingested `diagnostics-text` check. The list is one of the step's evidence files, so it is hashed into the step's record and cleared by `fresh_evidence` on a rerun.
 
-Only `build`, `cppcheck`, `tidy` and ingested `diagnostics-text` checks produce lists; `san` and `test` report failures, not findings, and have none.
+Only `build`, `cppcheck`, `tidy`, `fuzz` and ingested `diagnostics-text` checks produce lists; `san` and `test` report failures, not findings, and have none.
 
 ## Format
 
@@ -12,7 +12,7 @@ One JSON object per line, UTF-8, `\n` line ends, sorted by `(file, line, col, ru
 {"fingerprint":"4b56f36d0dbb37cbc29c1d1b6aca2025","tool":"compiler","rule":"-Wunused","file":"src/a.c","line":2,"col":5,"message":"unused variable 'x'"}
 ```
 
-- `tool` - who reported it: `compiler` for `build`, `cppcheck`, `clang-tidy` for `tidy`, the check's name for an ingest check;
+- `tool` - who reported it: `compiler` for `build`, `cppcheck`, `clang-tidy` for `tidy`, `fuzz-replay` for `fuzz`, the check's name for an ingest check;
 - `rule` - the detector's id: the trailing `[-W…]` flag of a compiler warning or `-`, the cppcheck error id, the clang-tidy check name, the `[id]` of an ingested diagnostic or `-`;
 - `file` - tree-relative for a finding whose file resolves inside `--tree`; `-` when the finding has no location; a `tidy` diagnostic located outside the tree keeps a machine-independent label - `<work>/<rel>` or `<out>/<rel>` under those dirs, the printed path otherwise (toolchain and system headers); an ingested finding whose printed path does not resolve inside `--tree` keeps the path as printed;
 - `line` - 1-based, `0` together with `file: "-"` for an unlocated finding;
