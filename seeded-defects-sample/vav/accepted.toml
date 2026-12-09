@@ -35,6 +35,16 @@ decision = "defect"
 reason = "known defect S01: division by zero is seeded deliberately and tracked in DEFECTS.md"
 
 [[accepted]]
+# D11: a real seeded defect, accepted as a known defect; the fuzz
+# step's replay of the stored crash input reports it.
+fingerprint = "63669a6227d23634367591eb24726041"
+tool = "fuzz-replay"
+rule = "asan:heap-buffer-overflow"
+file = "defects/defects.c"
+decision = "defect"
+reason = "known defect D11: def_fuzz_read trusts a length byte inside the buffer - heap out-of-bounds read seeded deliberately and tracked in DEFECTS.md"
+
+[[accepted]]
 # demonstration value: this fingerprint matches no finding of the
 # run, so the entry is stale and the accepted step reports it.
 fingerprint = "00000000000000000000000000000000"
