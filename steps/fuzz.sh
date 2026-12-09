@@ -187,7 +187,7 @@ PY
         entries=$(san_report_entries --cols "$rlog")
         prows=$(printf '%s\n' "$entries" \
             | python3 "$ENGINE_DIR/tools/fuzz_findings.py" \
-                --tree "$TREE")
+                --tree "$TREE" --target "$t")
         orows=$(fuzz_outcome_rows "$t" "$rlog")
         [ -n "$prows" ] && findings_tsv+="$prows"$'\n'
         [ -n "$orows" ] && findings_tsv+="$orows"$'\n'

@@ -360,6 +360,18 @@ class FindingsToolTest(unittest.TestCase):
         self.assertEqual(rows[0][:4], ["-", "0", "0", "ubsan"])
         self.assertEqual(rows[1][:4], ["-", "0", "0", "lsan:leak"])
 
+    def test_unlocated_carries_target(self):
+        r = subprocess.run(
+            [sys.executable, FINDINGS_TOOL, "--tree", self.tree,
+             "--target", "demo"],
+            input="  AddressSanitizer: SEGV on unknown address\n",
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        row = r.stdout.splitlines()[0].split("\t")
+        self.assertEqual(row[:4], ["-", "0", "0",
+                                   "asan:SEGV"])
+        self.assertTrue(row[4].endswith(" in target demo"), row)
+
 
 TREE_FILES = {
     "CMakeLists.txt": """\

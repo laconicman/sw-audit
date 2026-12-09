@@ -8,11 +8,13 @@ stdin carries san_report_entries --cols output (the "  kind" /
 row per report for findings.py write: file, line, col, rule, message.
 
 file/line/col are the report's location when it resolves to a regular
-file inside --tree, else "-"/0/0. rule is "asan:<kind>" for
-'AddressSanitizer: <kind>', "lsan:leak" for LeakSanitizer and "ubsan"
-for 'runtime error:' lines; anything else keeps its headline as the
-rule. message is the report headline with addresses normalised - no
-input names, absolute paths or pids.
+file inside --tree, else "-"/0/0. An unlocated row carries the target
+name in its message, so findings of different targets never share a
+fingerprint. rule is "asan:<kind>" for 'AddressSanitizer: <kind>',
+"lsan:leak" for LeakSanitizer and "ubsan" for 'runtime error:' lines;
+anything else keeps its headline as the rule. message is the report
+headline with addresses normalised - no input names, absolute paths
+or pids.
 """
 
 import argparse
@@ -71,6 +73,7 @@ def main(argv):
         prog="fuzz_findings.py",
         description="sanitizer report entries -> findings TSV rows")
     ap.add_argument("--tree", required=True)
+    ap.add_argument("--target")
     args = ap.parse_args(argv)
 
     tree_real = os.path.realpath(args.tree)
@@ -90,6 +93,8 @@ def main(argv):
                 rel = _resolve(tree_real, path)
                 if rel is not None:
                     file, line, col = rel, lno, cno
+        if file == "-" and args.target:
+            message += " in target " + args.target
         rows.append((file, line, col, rule, message))
         kind = None
         loc = None
