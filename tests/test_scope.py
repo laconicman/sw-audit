@@ -467,7 +467,7 @@ class ScopeEngineTest(EngineTestCase):
         with open(os.path.join(out, "logs", "scope-summary.txt"),
                   encoding="utf-8") as fh:
             summary = fh.read()
-        self.assertIn("tree files: 1", summary)
+        self.assertIn("tree files: 3", summary)
         self.assertIn("0 beyond the policy", summary)
 
     def test_orphan_source_errors_then_policy_tolerates(self):

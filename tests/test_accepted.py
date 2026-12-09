@@ -21,7 +21,7 @@ INGEST_TREE = os.path.join(HERE, "fixtures", "ingest", "tree")
 INGEST_VAV = os.path.join(HERE, "fixtures", "ingest", "vav")
 INGEST_FROM = os.path.join(HERE, "fixtures", "ingest", "from")
 
-FINDINGS_STEPS = ("build", "cppcheck", "tidy")
+FINDINGS_STEPS = ("build", "cppcheck", "tidy", "fuzz")
 
 
 def fp(ch):
@@ -451,7 +451,9 @@ def findings_tree(td):
                "project(minimal C)\n"
                "enable_testing()\n"
                "add_compile_options(-Wall -Wextra)\n"
+               "add_library(pool STATIC src/pool.c)\n"
                "add_executable(hello src/hello.c)\n"
+               "target_link_libraries(hello PRIVATE pool)\n"
                "add_test(NAME hello COMMAND hello)\n")
     write_file(os.path.join(tree, "src", "hello.c"),
                "int main(void) {\n"
@@ -706,7 +708,7 @@ class AcceptedInvalidateTest(EngineTestCase):
         self.work = os.path.join(self.td.name, "work")
         self.args = io_args(FIXTURE_TREE, FIXTURE_VAV,
                             self.out, self.work)
-        for step in ("build", "cppcheck", "tidy", "accepted"):
+        for step in ("build", "cppcheck", "tidy", "fuzz", "accepted"):
             r = self.run_engine(step, *self.args)
             self.assertIn(r.returncode, (0, 1),
                           f"{step}: {r.stderr}")

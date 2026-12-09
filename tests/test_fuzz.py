@@ -385,7 +385,18 @@ int demo_sum(const uint8_t *buf, size_t len) {
     return sum;
 }
 """,
-    "src/main.c": "int main(void) { return 0; }\n",
+    "src/main.c": """\
+#include <stddef.h>
+#include <stdint.h>
+
+int demo_sum(const uint8_t *buf, size_t len);
+
+int main(void)
+{
+    const uint8_t input[] = {1, 42};
+    return demo_sum(input, sizeof(input)) == 42 ? 0 : 1;
+}
+""",
 }
 
 HARNESS_C = """\
@@ -494,7 +505,10 @@ class FuzzStepTest(EngineTestCase):
         r = self.run_step("fuzz")
         self.assertEqual(r.returncode, 1, r.stderr)
         first, rows = status_rows(self.out)
-        self.assertEqual(first, "FINDINGS")
+        # the first line is the worst ERROR/FAIL verdict; a lone
+        # FINDINGS row leaves it OK and the exit code comes from
+        # step_rc
+        self.assertEqual(first, "OK")
         self.assertEqual(rows["fuzz"][0], "FINDINGS")
         findings = [json.loads(ln) for ln in read_text(os.path.join(self.out, "findings", "fuzz.jsonl")).splitlines()]
         located = [f for f in findings
@@ -565,34 +579,32 @@ class FuzzStepTest(EngineTestCase):
                    'tool = "%s"\n' % f["tool"] +
                    'rule = "%s"\n' % f["rule"] +
                    'file = "%s"\n' % f["file"] +
-                   'decision = "defect"\n'
-                   'reason = "test: known defect"\n')
+                   'decision = "deliberate"\n'
+                   'reason = "test: seeded on purpose"\n')
         # 'all' seals its --out: the accepted rerun needs a fresh pair
         out2 = os.path.join(self.td.name, "out2")
         work2 = os.path.join(self.td.name, "work2")
         r = self.run_engine("all", *io_args(self.tree, self.vav,
                                             out2, work2))
-        self.assertEqual(r.returncode, 1, r.stderr)
+        # the replay finding is the run's only one: accepted as a
+        # known defect it no longer counts, so the run is clean
+        self.assertEqual(r.returncode, 0, r.stderr)
         first, rows = status_rows(out2)
-        # fuzz still FINDINGS; accepted judges it a known defect
         self.assertEqual(rows["fuzz"][0], "FINDINGS")
         self.assertEqual(rows["accepted"][0], "OK")
         # run.json agrees with the step records
         run = json.loads(read_text(os.path.join(
             out2, "run.json")))
-        self.assertEqual(run["exit_code"], 1)
+        self.assertEqual(run["exit_code"], 0)
         self.assertIn("fuzz", [s["step"] for s in run["steps"]])
 
     def test_fuzz_rerun_invalidates_accepted(self):
-        # fuzz FINDINGS, then accepted judges it
-        r = self.run_step("fuzz")
-        self.assertEqual(r.returncode, 1, r.stderr)
-        r = self.run_engine("accepted", *io_args(
-            self.tree, self.vav, self.out, self.work))
+        # an 'all' run leaves an accepted verdict; a fuzz rerun
+        # replaces the evidence it judged, so the verdict is stale
+        r = self.run_step("all")
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertTrue(os.path.exists(
             os.path.join(self.out, ".status", "accepted")))
-        # a fuzz rerun replaces the evidence: accepted is stale
         r = self.run_step("fuzz")
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertFalse(os.path.exists(

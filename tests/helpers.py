@@ -350,6 +350,8 @@ vav sha256 %s
         "logs/test-summary.txt": "test summary\ntests 1, failures 0\n",
         "coverage/summary.txt": "coverage summary\nline coverage 100%%\n",
         "logs/san-summary.txt": "san summary\nclean\n",
+        "logs/fuzz-summary.txt":
+            "fuzz summary\nno fuzz targets declared\n",
         "logs/symbols-summary.txt": "symbols summary\n9 executables\n",
         "logs/scope-summary.txt": "scope summary\ntree files: 1\n",
         "logs/criteria-summary.txt":

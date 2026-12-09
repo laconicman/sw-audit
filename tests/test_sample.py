@@ -64,6 +64,7 @@ class SampleCliTest(unittest.TestCase):
         self.assertEqual(lines.get("test"), "OK")
         self.assertEqual(lines.get("cov"), "OK")
         self.assertEqual(lines.get("san"), "FAIL")
+        self.assertEqual(lines.get("fuzz"), "FINDINGS")
         self.assertEqual(lines.get("symbols"), "OK")
         self.assertEqual(lines.get("scope"), "OK")
         self.assertEqual(lines.get("criteria"), "FAIL")
@@ -220,7 +221,7 @@ class SampleCliTest(unittest.TestCase):
         with open(os.path.join(out, "logs", "accepted-summary.txt"),
                   encoding="utf-8") as fh:
             summary = fh.read()
-        self.assertIn("accepted list: 4 entries", summary)
+        self.assertIn("accepted list: 5 entries", summary)
         self.assertRegex(
             summary,
             r"new: \d+, accepted: \d+, known defects: \d+, "
@@ -242,7 +243,7 @@ class SampleCliTest(unittest.TestCase):
         self.assertIn("defects.c", summary)
         with open(os.path.join(out, "logs", "test-summary.txt"),
                   encoding="utf-8") as fh:
-            self.assertIn("tests 8, failures 0", fh.read())
+            self.assertIn("tests 9, failures 0", fh.read())
 
     def test_overlay_tree_unchanged(self):
         # the snapshot in setUpClass predates every sample run
@@ -261,7 +262,8 @@ class SampleCliTest(unittest.TestCase):
         _, out0 = self.run_sample("overlay", SAMPLE_TREE, SAMPLE_VAV)
         for rel in ("status.txt", "logs/build-warnings.txt",
                     "logs/test-summary.txt", "coverage/summary.txt",
-                    "logs/san-summary.txt", "logs/probe-summary.txt",
+                    "logs/san-summary.txt", "logs/fuzz-summary.txt",
+                    "logs/probe-summary.txt",
                     "logs/cppcheck-summary.txt",
                     "logs/tidy-summary.txt",
                     "logs/symbols-summary.txt",

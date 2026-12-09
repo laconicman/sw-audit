@@ -439,7 +439,9 @@ class StaticStepsTest(EngineTestCase):
                 content = fh.read()
             with open(cm, "w", encoding="utf-8") as fh:
                 fh.write(content.replace("src/hello.c",
-                                         '"s\'rc/hello.c"'))
+                                         '"s\'rc/hello.c"')
+                         .replace("src/pool.c",
+                                  '"s\'rc/pool.c"'))
             vav = os.path.join(td, "vav")
             os.makedirs(vav)
             write_file(os.path.join(vav, "project.toml"),

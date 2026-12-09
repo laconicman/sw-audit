@@ -142,7 +142,7 @@ class VersionsProbeTest(EngineTestCase):
                 if len(parts) < 3:
                     continue
                 detector, verdict = parts[1], parts[2]
-                if detector in ("asan", "ubsan", "lsan"):
+                if detector in ("asan", "ubsan", "lsan", "replay"):
                     saw_san = True
                     self.assertEqual(verdict, "SILENT", ln)
                 else:
