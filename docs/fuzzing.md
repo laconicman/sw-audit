@@ -1,6 +1,6 @@
-# Fuzz targets and the replay step
+# Fuzz targets, the replay step and campaigns
 
-What the engine does with fuzzing, how, and why it is done this way. This page covers the `fuzz` step, which replays kept inputs; running a fuzzer is a separate, longer activity the engine does not start from `all`.
+What the engine does with fuzzing, how, and why it is done this way. The first part covers the `fuzz` step, which replays kept inputs in every run; the second part covers the `campaign` command, which runs the fuzzer - a separate, longer activity the engine never starts from `all`.
 
 ## What the norm asks
 
@@ -80,4 +80,70 @@ See `docs/limitations.md`. The main ones: harnesses are read from `--vav` only; 
 
 ## Campaigns
 
-TODO(lead)
+A campaign is the fuzzer actually running: `sw-audit campaign` builds every declared target for AFL++, fuzzes it until a stop rule fires, keeps what the fuzzer wrote and judges it. It is a command of its own, never part of `all`: it takes minutes to hours, its output differs from run to run, and so it can be neither a step of a deterministic run nor a reference.
+
+```sh
+sw-audit campaign --tree DIR --vav DIR --out DIR [--work DIR]
+```
+
+### What happens, and why
+
+1. **Self-check.** The fuzzer is first pointed at the engine's own probe harness, which has a deliberate defect. If it does not find it, the row `selfcheck` is `ERROR`: a campaign that reports no crashes proves something only when the same set-up was shown to find one.
+2. **Two builds of the same harness.** The fuzzer build uses the instrumenting compiler (`FUZZ_CC`), so the fuzzer sees which branches an input takes, and the sanitizers, so that an error becomes a crash. The replay build uses a plain compiler with the same sanitizers and the driver of the `fuzz` step; findings are taken from it, not from the fuzzer's own bookkeeping.
+3. **Fuzzing.** One AFL++ process per target, `FUZZ_JOBS` targets at a time. The seed corpus is the target's `corpus`; `dict`, when declared, gives the fuzzer the format's keywords.
+4. **Evidence.** `fuzzer_stats`, `plot_data`, the final queue, the saved crashes and hangs are copied to `<out>/campaign/<target>/` as the fuzzer wrote them.
+5. **Replay and findings.** Every queue entry, saved crash and saved hang is replayed on the replay build, exactly as the `fuzz` step replays inputs. Sanitizer reports become findings with the same fingerprints the `fuzz` step gives them, so a failure found by a campaign and the same failure replayed in a later `all` run are recognisably one finding.
+
+### Core dumps: why the fuzzer build carries `lib/fuzz_nodump.c`
+
+A fuzzer learns about a crash from the kernel, when the crashed process is gone. On many systems the kernel hands the memory image of a crashed process to a handler program (the `core_pattern` setting starts with `|`), and it does so even when the process asked for no core file. For a process under AddressSanitizer that takes far longer than a normal execution - long enough to exceed the fuzzer's execution timeout. The crash is then counted as a timeout: it does not land among the saved crashes, and the fuzzer slows down by an order of magnitude.
+
+AFL++ warns about this and suggests changing the setting for the whole host, which needs administrator rights and affects everything else running there. The engine instead links a few lines into the fuzzer build that mark the target process as not dumpable. No host setting changes, it works inside a container, and it costs nothing when the host has no handler. Nothing is lost for analysis: findings come from the replay build, where the sanitizer prints its full report.
+
+### When to stop
+
+A campaign has two possible stop rules, and the run says which one ended it:
+
+- `no_new_path_seconds` of `[criteria.fuzz]` in `policy.toml`: stop when the fuzzer has found no new path for that long. A "path" is an input that made the program behave in a way no earlier input did; when none appear for hours the fuzzer has most likely exhausted what it can reach from this corpus with this harness. This is the completion criterion;
+- `FUZZ_MAX_SECONDS`: a cap on the run time. A capped run that ended before the criterion was met is `FAIL` - a short campaign on a branch is useful, but it must not look like a completed one.
+
+The time without a new path is computed as the fuzzer's last update minus its last find. AFL++'s own `time_wo_finds` field is the longest gap of the whole run, not the time since the last find, so it is recorded but not used for the criterion.
+
+### Reading the row of a target
+
+| Metric | What it tells |
+|---|---|
+| `run_seconds`, `stopped_by_cap` | how long the fuzzer ran and whether the cap ended it |
+| `seconds_without_new_path` | the completion criterion's measure |
+| `corpus_seed`, `corpus_final` | inputs the fuzzer accepted at the start and holds at the end; the difference is what it discovered |
+| `edges_found`, `edges_total` | branch transitions seen, of those the instrumentation knows. It steers the fuzzer and is not a code coverage figure |
+| `stability_bp` | how reproducibly an input takes the same path, in hundredths of a percent. Low stability means leftover state between executions or timing-dependent code; the fuzzer then cannot tell useful mutations from noise |
+| `execs`, `execs_per_second` | work done. A target far slower than its peers is usually crashing on most inputs |
+| `saved_crashes`, `saved_hangs`, `crashing_execs` | inputs the fuzzer kept as failures, and how many executions failed in all. Many crashing executions with few saved crashes is one shallow defect hit over and over |
+| `timeouts` | executions over the fuzzer's own time limit. A large number beside few crashes is the core dump symptom described above |
+| `findings` | findings of the replay, the number the verdict uses |
+
+### Verdicts
+
+- `ERROR` - the campaign did not happen for this target: it did not build, the fuzzer did not start (an unusable seed corpus or dictionary, for one), or it left no statistics the engine understands;
+- `FAIL` - a criterion of `[criteria.fuzz]` is not met;
+- `FINDINGS` - the replay of saved crashes and hangs gave findings;
+- `OK` - none of the above.
+
+A saved crash that does not fail on the replay build is a finding too (`not-reproduced`): something made the target fail under the fuzzer, and that needs a look.
+
+### After a campaign
+
+The engine never writes to `--vav`. The verifier decides what to keep: new queue entries worth having go into the target's `corpus`, crash inputs into `crashes`, and from then on every `all` run replays them. A defect that stays for now is recorded in `accepted.toml` with its reason, by the fingerprint the campaign's findings list shows.
+
+### What experience says about harnesses and corpora
+
+- **Seeds must not hit a known defect.** The fuzzer refuses a corpus whose inputs crash, and a campaign should show that it reaches the defect by itself.
+- **A shallow defect starves the campaign.** When every second input crashes on the same line the fuzzer spends its time restarting the target. Fix it, or guard it in the harness with a note, before judging deeper code by that campaign.
+- **A checksum is a wall.** A mutated input almost never carries a valid checksum, so the code behind the check is never reached. Keep one target on the raw input for the check itself and give a second one a harness that computes the checksum.
+- **Arguments that belong to the caller are not fuzzer input.** Let the fuzzer choose them only among values a real caller passes.
+- **Reset all state on every call.** The fuzzer runs the harness many times in one process; leftovers show as low stability.
+
+### What a campaign does not judge yet
+
+Coverage of the code by the final corpus, and its growth against the seed corpus, are not measured (`docs/limitations.md`).
