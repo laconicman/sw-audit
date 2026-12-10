@@ -220,5 +220,57 @@ class StepMetricsTest(EngineTestCase):
                 self.assertNotIn("metrics", rec)
 
 
+class SanReportEntriesTest(unittest.TestCase):
+    """lib/common.sh san_report_entries: sanitizer report blocks ->
+    '  kind'/'    loc' entries; every LeakSanitizer leak block is an
+    entry of its own, deduplicated by kind and location."""
+
+    def entries(self, text, tree="/tree", work="/work"):
+        with tempfile.TemporaryDirectory() as td:
+            log = os.path.join(td, "log.txt")
+            with open(log, "w") as fh:
+                fh.write(text)
+            r = subprocess.run(
+                ["bash", "-c",
+                 'source "$1"; TREE="$2"; WORK="$3"; '
+                 'san_report_entries "$4"',
+                 "bash", COMMON_SH, tree, work, log],
+                capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0, r.stderr
+        return r.stdout
+
+    def test_each_leak_block_is_an_entry(self):
+        out = self.entries(
+            "==1==ERROR: LeakSanitizer: detected memory leaks\n"
+            "\n"
+            "Direct leak of 64 byte(s) in 1 object(s) allocated from:\n"
+            "    #0 0x1111 in malloc /usr/lib/x.c:1\n"
+            "    #1 0x2222 in foo /tree/src/a.c:10:5\n"
+            "\n"
+            "Indirect leak of 32 byte(s) in 1 object(s) allocated from:\n"
+            "    #0 0x1111 in malloc /usr/lib/x.c:1\n"
+            "    #1 0x2222 in bar /tree/src/b.c:20:7\n"
+            "\n"
+            "SUMMARY: LeakSanitizer: detected memory leaks\n")
+        self.assertEqual(out, (
+            "  LeakSanitizer: detected memory leaks\n"
+            "    src/a.c:10\n"
+            "  LeakSanitizer: detected memory leaks\n"
+            "    src/b.c:20\n"))
+
+    def test_same_location_dedupes(self):
+        out = self.entries(
+            "==1==ERROR: LeakSanitizer: detected memory leaks\n"
+            "\n"
+            "Direct leak of 64 byte(s) in 1 object(s) allocated from:\n"
+            "    #1 0x2222 in foo /tree/src/a.c:10:5\n"
+            "\n"
+            "Indirect leak of 32 byte(s) in 1 object(s) allocated from:\n"
+            "    #1 0x2222 in foo /tree/src/a.c:10:5\n")
+        self.assertEqual(out, (
+            "  LeakSanitizer: detected memory leaks\n"
+            "    src/a.c:10\n"))
+
+
 if __name__ == "__main__":
     unittest.main()

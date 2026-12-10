@@ -546,6 +546,16 @@ san_report_entries() { # [--cols] <log>... - the de-duplicated
                 kind = ""; bestloc = ""; nlocs = 0; delete locs
             }
             /^SUMMARY:/ { next }
+            # a LeakSanitizer report holds several leak blocks
+            # ("Direct leak of", "Indirect leak of"), each with its own
+            # allocation stack: every block is an entry of its own,
+            # lkind keeps the kind of the report across the blank
+            # lines that flush the previous block
+            lkind != "" && $0 ~ /^(Direct|Indirect) leak of/ {
+                if (blk) flush()
+                kind = lkind; blk = 1
+                next
+            }
             /Sanitizer:|runtime error:/ {
                 flush()
                 line = $0
@@ -569,6 +579,8 @@ san_report_entries() { # [--cols] <log>... - the de-duplicated
                     sub(/ sp .*$/, "", kind)
                     sub(/[[:space:]]+$/, "", kind)
                 }
+                blk = 0
+                lkind = (kind ~ /^LeakSanitizer/) ? kind : ""
                 next
             }
             kind != "" && $0 ~ /^[ \t]*#[0-9]+[ \t]+0x[0-9a-fA-F]+[ \t]+in[ \t]/ {

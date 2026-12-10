@@ -458,6 +458,20 @@ class FindingsToolTest(unittest.TestCase):
         self.assertEqual(row[:4], ["-", "0", "0", "sanitizer"])
         self.assertIn("SomethingEngine", row[4])
 
+    def test_each_leak_block_is_a_row(self):
+        """Two leak blocks at two locations give two findings rows."""
+        write_file(os.path.join(self.tree, "src", "other.c"), "y\n")
+        r = self.run_findings(
+            "  LeakSanitizer: detected memory leaks\n"
+            "    %s/src/lib.c:10\n"
+            "  LeakSanitizer: detected memory leaks\n"
+            "    %s/src/other.c:20\n" % (self.tree, self.tree))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rows = [ln.split("\t") for ln in r.stdout.splitlines()]
+        self.assertEqual(len(rows), 2, rows)
+        self.assertEqual({row[0] for row in rows},
+                         {"src/lib.c", "src/other.c"})
+
 
 TREE_FILES = {
     "CMakeLists.txt": """\
