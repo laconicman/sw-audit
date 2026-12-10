@@ -564,6 +564,25 @@ exit "${AFL_STUB_RC:-0}"
         self.assertTrue(os.path.isfile(os.path.join(
             self.out, "campaign", "demo", "afl-log.txt")))
 
+    def test_selfcheck_ignores_stale_workspace(self):
+        # a second campaign on the same --work must not pass on the
+        # first run's saved crash: the selfcheck dir is wiped and the
+        # stub that writes nothing gives ERROR
+        r1 = self.run_campaign("crash")
+        self.assertEqual(r1.returncode, 1, r1.stderr)
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["selfcheck"][0], "OK")
+        self.write_stub("nothing")
+        out2 = os.path.join(self.td.name, "out2")
+        env = dict(os.environ)
+        env["PATH"] = self.shim + os.pathsep + env["PATH"]
+        env["AFL_STUB_LOG"] = self.stub_log
+        r2 = self.run_engine("campaign", *io_args(
+            self.tree, self.vav, out2, self.work), env=env)
+        self.assertEqual(r2.returncode, 2, r2.stderr)
+        first, rows = status_rows(out2)
+        self.assertEqual(rows["selfcheck"][0], "ERROR")
+
     def test_selfcheck_error_stub(self):
         r = self.run_campaign("nothing")
         self.assertEqual(r.returncode, 2, r.stderr)

@@ -54,6 +54,13 @@ campaign_selfcheck() {
             "$(status_rel "$WORK/campaign/selfcheck") leaves --work"
         return
     }
+    # a reused --work must not let a previous run's binary, seeds or
+    # saved crashes pass for this invocation's
+    rm -rf "$pd" || {
+        set_status selfcheck ERROR \
+            "cannot clear $(status_rel "$pd")"
+        return
+    }
     mkdir -p "$pd/in" "$OUT/logs" || {
         set_status selfcheck ERROR \
             "cannot create $(status_rel "$pd")"
@@ -68,7 +75,8 @@ campaign_selfcheck() {
         -fsanitize=fuzzer \
         "$ENGINE_DIR/probe/p_fuzz.c" "$ENGINE_DIR/lib/fuzz_nodump.c" \
         -o "$pd/p_fuzz"
-    if [ ! -x "$pd/p_fuzz" ]; then
+    if [ "$(tail -1 "$OUT/logs/selfcheck-build.log")" != '[exit 0]' ] \
+            || [ ! -x "$pd/p_fuzz" ]; then
         set_status selfcheck ERROR \
             "selfcheck build failed: see $(status_rel "$OUT/logs/selfcheck-build.log")"
         return
