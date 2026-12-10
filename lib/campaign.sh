@@ -421,8 +421,8 @@ campaign_summary() {
         sed 's/^/  /' "$met"
         echo "findings: $fn"
         if [ -n "$CRIT_FUZZ_NO_NEW_PATH" ]; then
-            printf 'criterion no_new_path_seconds: measured %ss without ' \
-                'a new path, required %ss\n' "$swp" "$CRIT_FUZZ_NO_NEW_PATH"
+            printf 'criterion no_new_path_seconds: measured %ss without a new path, required %ss\n' \
+                "$swp" "$CRIT_FUZZ_NO_NEW_PATH"
         else
             echo 'criterion no_new_path_seconds: not set'
         fi

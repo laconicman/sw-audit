@@ -383,6 +383,8 @@ exit 0
         self.assertIn("cap=none", summary)
         self.assertIn("ended by: no-new-path criterion", summary)
         self.assertIn("stability", summary)
+        self.assertIn("criterion no_new_path_seconds: measured 200s "
+                      "without a new path, required 100s", summary)
         # inputs binding carries the command marker
         self.assertIn("command campaign\n",
                       read_text(os.path.join(self.out, "inputs")))
