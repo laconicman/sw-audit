@@ -394,6 +394,10 @@ if [ "$mode" != nothing ]; then
             sed 's/^stability : .*/stability : 80.0/' \
                 "$out/default/fuzzer_stats" > "$out/default/fs.tmp" \
                 && mv "$out/default/fs.tmp" "$out/default/fuzzer_stats" ;;
+        stab8004)
+            sed 's/^stability : .*/stability : 80.04/' \
+                "$out/default/fuzzer_stats" > "$out/default/fs.tmp" \
+                && mv "$out/default/fs.tmp" "$out/default/fuzzer_stats" ;;
     esac
 fi
 # the selfcheck's p_fuzz always 'finds' its defect unless the stub is
@@ -583,6 +587,34 @@ exit "${AFL_STUB_RC:-0}"
             self.out, "campaign", "demo", "fuzzer_stats")))
         self.assertTrue(os.path.isfile(os.path.join(
             self.out, "campaign", "demo", "afl-log.txt")))
+
+    def test_stability_bp_threshold(self):
+        # measured stability is 8004 bp; the required percent is
+        # compared as an integer threshold rounded up, so equal is
+        # met and anything above 8004 bp is unmet
+        cases = [
+            ("80.04", "OK"),    # equal -> met
+            ("80.05", "FAIL"),  # 8005 bp required
+            ("80.041", "FAIL"),  # ceil(8004.1) = 8005
+            ("80.039", "OK"),   # ceil(8003.9) = 8004
+        ]
+        for i, (pct, want) in enumerate(cases):
+            with self.subTest(stability=pct):
+                self.out = os.path.join(self.td.name, "out-bp-%d" % i)
+                self.work = os.path.join(self.td.name,
+                                         "work-bp-%d" % i)
+                r = self.run_campaign(
+                    "stab8004",
+                    policy="[criteria.fuzz]\n"
+                           "no_new_path_seconds = 100\n"
+                           "stability = %s\n" % pct)
+                first, rows = status_rows(self.out)
+                self.assertEqual(rows["fuzz-demo"][0], want,
+                                 rows["fuzz-demo"])
+                if want == "FAIL":
+                    self.assertIn("8004bp", rows["fuzz-demo"][1])
+                    self.assertIn("required %s percent" % pct,
+                                  rows["fuzz-demo"][1])
 
     def test_selfcheck_ignores_stale_workspace(self):
         # a second campaign on the same --work must not pass on the

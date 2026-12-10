@@ -29,6 +29,7 @@ import math
 import os
 import shlex
 import sys
+from decimal import Decimal, ROUND_CEILING
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -201,12 +202,23 @@ def emit(cfg):
     fuzz = cfg["criteria"]["fuzz"]
     nnp = fuzz["no_new_path_seconds"]
     stb = fuzz["stability"]
+    stb_bp = (_stability_bp(stb) if stb is not None else None)
     out += (f"CRIT_FUZZ_NO_NEW_PATH="
             f"{shlex.quote(str(nnp) if nnp is not None else '')}\n"
             f"CRIT_FUZZ_STABILITY="
             f"{shlex.quote(_num(stb) if stb is not None else '')}\n"
+            f"CRIT_FUZZ_STABILITY_BP="
+            f"{shlex.quote(str(stb_bp) if stb_bp is not None else '')}\n"
             f"CRIT_FUZZ_REQUIRED={project_config._array(fuzz['required'])}\n")
     return out
+
+
+def _stability_bp(value):
+    """-> the stability threshold in basis points, rounded UP: the
+    campaign compares integers, and a percent like 80.041 must not
+    round down to a threshold a measured 8004 bp would pass."""
+    return int((Decimal(str(value)) * 100).to_integral_value(
+        rounding=ROUND_CEILING))
 
 
 def _num(value):

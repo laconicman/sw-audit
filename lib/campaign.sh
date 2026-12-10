@@ -384,11 +384,9 @@ campaign_target() {
             && [ "$swp" -lt "$CRIT_FUZZ_NO_NEW_PATH" ]; then
         unmet="no new path for ${swp}s (required ${CRIT_FUZZ_NO_NEW_PATH}s)"
     fi
-    if [ -n "$CRIT_FUZZ_STABILITY" ]; then
-        if awk -v bp="$stb" -v req="$CRIT_FUZZ_STABILITY" \
-                'BEGIN { exit !(bp < req * 100) }'; then
-            unmet="${unmet:+$unmet; }stability ${stb}bp, required ${CRIT_FUZZ_STABILITY} percent"
-        fi
+    if [ -n "$CRIT_FUZZ_STABILITY_BP" ] \
+            && [ "$stb" -lt "$CRIT_FUZZ_STABILITY_BP" ]; then
+        unmet="${unmet:+$unmet; }stability ${stb}bp, required ${CRIT_FUZZ_STABILITY} percent"
     fi
     if [ -n "$unmet" ]; then
         [ "$findings_n" -gt 0 ] && unmet="$unmet; $findings_n findings"

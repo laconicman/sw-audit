@@ -48,6 +48,7 @@ class PolicyConfigTest(unittest.TestCase):
             "SCOPE_UNANALYSED=()\nSCOPE_UNCOVERED=()\n"
             "SCOPE_UNTESTED=()\n"
             "CRIT_FUZZ_NO_NEW_PATH=''\nCRIT_FUZZ_STABILITY=''\n"
+            "CRIT_FUZZ_STABILITY_BP=''\n"
             "CRIT_FUZZ_REQUIRED=()\n")
         self.assertEqual(r.stderr, "")
         r = self.run_cfg(path, "--show")
@@ -74,6 +75,7 @@ class PolicyConfigTest(unittest.TestCase):
             "SCOPE_UNCOVERED=(app)\n"
             "SCOPE_UNTESTED=(locker-app)\n"
             "CRIT_FUZZ_NO_NEW_PATH=''\nCRIT_FUZZ_STABILITY=''\n"
+            "CRIT_FUZZ_STABILITY_BP=''\n"
             "CRIT_FUZZ_REQUIRED=()\n")
         r = self.run_cfg(path, "--show")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -98,6 +100,7 @@ class PolicyConfigTest(unittest.TestCase):
             "SCOPE_UNANALYSED=()\nSCOPE_UNCOVERED=()\n"
             "SCOPE_UNTESTED=()\n"
             "CRIT_FUZZ_NO_NEW_PATH=''\nCRIT_FUZZ_STABILITY=''\n"
+            "CRIT_FUZZ_STABILITY_BP=''\n"
             "CRIT_FUZZ_REQUIRED=()\n")
 
     def test_unknown_top_level_key_rejected(self):
@@ -180,6 +183,7 @@ class PolicyConfigTest(unittest.TestCase):
             "SCOPE_UNANALYSED=()\nSCOPE_UNCOVERED=()\n"
             "SCOPE_UNTESTED=()\n"
             "CRIT_FUZZ_NO_NEW_PATH=''\nCRIT_FUZZ_STABILITY=''\n"
+            "CRIT_FUZZ_STABILITY_BP=''\n"
             "CRIT_FUZZ_REQUIRED=()\n")
         r = self.run_cfg(path, "--show")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -253,6 +257,7 @@ class PolicyConfigTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("CRIT_FUZZ_NO_NEW_PATH=120\n", r.stdout)
         self.assertIn("CRIT_FUZZ_STABILITY=85.5\n", r.stdout)
+        self.assertIn("CRIT_FUZZ_STABILITY_BP=8550\n", r.stdout)
         self.assertIn("CRIT_FUZZ_REQUIRED=(demo other)\n", r.stdout)
         r = self.run_cfg(path, "--show")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -261,6 +266,19 @@ class PolicyConfigTest(unittest.TestCase):
         self.assertIn("criteria.fuzz.stability = 85.5\n", r.stdout)
         self.assertIn('criteria.fuzz.required = ["demo", "other"]\n',
                       r.stdout)
+
+    def test_criteria_fuzz_stability_bp_rounds_up(self):
+        # the integer threshold the campaign compares: percent times
+        # 100, rounded UP so a measured basis point count below the
+        # exact requirement can never pass
+        for pct, bp in (("80.04", "8004"), ("80.05", "8005"),
+                        ("80.041", "8005"), ("80.039", "8004"),
+                        ("95", "9500"), ("85.5", "8550"),
+                        ("100", "10000")):
+            with self.subTest(stability=pct):
+                out = self.eval_emit(
+                    "[criteria.fuzz]\nstability = %s\n" % pct)
+                self.assertEqual(out["CRIT_FUZZ_STABILITY_BP"], bp)
 
     def test_criteria_fuzz_show_normalises(self):
         r = self.run_cfg(self.write_toml(
