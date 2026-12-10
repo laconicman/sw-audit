@@ -3,7 +3,9 @@
  * own process - '<binary> <file>' - the way a stored input is meant
  * to be re-run. Exit 2 means the driver itself failed (bad argument
  * count, unreadable file); it is distinct from any result the harness
- * or the code under test produced. */
+ * or the code under test produced. The harness's return value is not
+ * a result either: the interface reserves it for the fuzzer (0, or
+ * -1 to reject an input), so the driver ignores it. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,7 +17,6 @@ int main(int argc, char **argv)
     FILE    *fh;
     uint8_t *buf;
     long     size;
-    int      rc;
 
     if (argc != 2) {
         fprintf(stderr, "usage: %s <file>\n", argv[0]);
@@ -46,7 +47,7 @@ int main(int argc, char **argv)
         return 2;
     }
     fclose(fh);
-    rc = LLVMFuzzerTestOneInput(buf, (size_t)size);
+    (void)LLVMFuzzerTestOneInput(buf, (size_t)size);
     free(buf);
-    return rc;
+    return 0;
 }
