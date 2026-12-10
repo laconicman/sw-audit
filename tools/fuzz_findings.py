@@ -28,6 +28,10 @@ import findings  # noqa: E402
 _ADDR_RE = re.compile(r"0x[0-9a-fA-F]+")
 _LOC_COLON_RE = re.compile(r"^(.*):([0-9]+):([0-9]+)$")
 _LOC_LINE_RE = re.compile(r"^(.*):([0-9]+)$")
+# ubsan messages carry the runtime operand values; they are not part
+# of the finding, so every number collapses to N before the row is
+# built (two inputs hitting one place with different values dedupe)
+_UBSAN_NUM_RE = re.compile(r"-?\d+")
 
 
 def _rule(kind):
@@ -86,6 +90,8 @@ def main(argv):
         if kind is None:
             return
         rule, message = _rule(kind)
+        if rule == "ubsan":
+            message = _UBSAN_NUM_RE.sub("N", message)
         file, line, col = "-", 0, 0
         if loc:
             path, lno, cno = _loc_path_line_col(loc)
@@ -108,6 +114,7 @@ def main(argv):
             loc = line[4:]
     emit()
 
+    rows = list(dict.fromkeys(rows))
     for file, line, col, rule, message in rows:
         sys.stdout.write("\t".join(
             [file, str(line), str(col), rule, message]) + "\n")

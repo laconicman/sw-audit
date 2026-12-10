@@ -486,6 +486,23 @@ class FindingsToolTest(unittest.TestCase):
         self.assertEqual(row[:4], ["-", "0", "0", "sanitizer"])
         self.assertIn("SomethingEngine", row[4])
 
+    def test_ubsan_operand_values_collapse(self):
+        """Two ubsan reports at one location with different operand
+        values are one finding: every number in the message becomes
+        N and the duplicate row drops."""
+        r = self.run_findings(
+            "  runtime error: signed integer overflow: 2147483647 + 1 "
+            "cannot be represented in type 'int'\n"
+            "    %s/src/lib.c:7:12\n"
+            "  runtime error: signed integer overflow: -5 + 2 cannot be "
+            "represented in type 'int'\n"
+            "    %s/src/lib.c:7:12\n" % (self.tree, self.tree))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rows = r.stdout.splitlines()
+        self.assertEqual(len(rows), 1, rows)
+        self.assertIn("N + N", rows[0])
+        self.assertNotIn("2147483647", rows[0])
+
     def test_each_leak_block_is_a_row(self):
         """Two leak blocks at two locations give two findings rows."""
         write_file(os.path.join(self.tree, "src", "other.c"), "y\n")

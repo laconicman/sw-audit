@@ -60,7 +60,7 @@ The replay answers two questions on every run: do the inputs that are supposed t
 
 ## What counts as a finding
 
-- a sanitizer report: one finding per kind of report and location, however many inputs trigger it;
+- a sanitizer report: one finding per kind of report and location, however many inputs trigger it. The values a report prints (operands, sizes) are not part of the finding, so two inputs that hit one place with different numbers give one finding;
 - an input that exceeds the time limit;
 - an input that ends abnormally without a sanitizer report.
 
