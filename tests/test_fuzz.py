@@ -174,7 +174,8 @@ corpus = "c2"
 
 class OverlayTest(unittest.TestCase):
     """fuzz_overlay.py: the generated CMakeLists carries the tree,
-    vav and driver only as cache variables - never as paths."""
+    vav and driver only as cache variables - never as paths; harness
+    files must be regular files inside --vav."""
 
     def setUp(self):
         self.td = tempfile.TemporaryDirectory()
@@ -182,6 +183,16 @@ class OverlayTest(unittest.TestCase):
         self.toml = os.path.join(self.td.name, "project.toml")
         self.out = os.path.join(self.td.name, "overlay")
         os.makedirs(self.out)
+        self.vav = os.path.join(self.td.name, "vav")
+        for rel in ("fuzz/demo/harness.c", "fuzz/demo/extra.cpp",
+                    "f/h.cpp"):
+            write_file(os.path.join(self.vav, rel), "int x;\n")
+
+    def run_overlay(self):
+        return subprocess.run(
+            [sys.executable, OVERLAY, self.toml, self.out,
+             "--vav", self.vav],
+            capture_output=True, text=True, timeout=30)
 
     def test_two_targets_no_paths(self):
         write_file(self.toml, FUZZ_TOML + """
@@ -191,10 +202,12 @@ harness = ["f/h.cpp"]
 link = "otherlib"
 corpus = "f/corpus"
 """)
-        r = subprocess.run(
-            [sys.executable, OVERLAY, self.toml, self.out],
-            capture_output=True, text=True, timeout=30)
+        r = self.run_overlay()
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(
+            r.stdout.splitlines(),
+            ["demo\tfuzz/demo/harness.c,fuzz/demo/extra.cpp",
+             "other\tf/h.cpp"])
         cmake = read_text(os.path.join(self.out, "CMakeLists.txt"))
         self.assertIn("cmake_minimum_required(VERSION 3.16)", cmake)
         self.assertIn("project(sw-audit-fuzz LANGUAGES C CXX)", cmake)
@@ -216,6 +229,38 @@ corpus = "f/corpus"
         # no absolute location leaks in at all
         self.assertNotIn(self.toml, cmake)
         self.assertNotRegex(cmake, r"/[^\s\"]*sw-audit")
+
+    def test_missing_harness_is_error(self):
+        write_file(self.toml, FUZZ_TOML)
+        os.unlink(os.path.join(self.vav, "fuzz", "demo", "extra.cpp"))
+        r = self.run_overlay()
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stderr.strip(), "fuzz/demo/extra.cpp")
+        self.assertFalse(os.path.exists(
+            os.path.join(self.out, "CMakeLists.txt")))
+
+    def test_symlinked_harness_is_error(self):
+        write_file(self.toml, FUZZ_TOML)
+        p = os.path.join(self.vav, "fuzz", "demo", "harness.c")
+        real = os.path.join(self.td.name, "real-harness.c")
+        shutil.move(p, real)
+        os.symlink(real, p)
+        r = self.run_overlay()
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stderr.strip(), "fuzz/demo/harness.c")
+
+    def test_harness_escaping_vav_is_error(self):
+        # a symlinked parent dir resolves the harness outside --vav
+        outside = os.path.join(self.td.name, "outside")
+        os.makedirs(os.path.join(outside, "demo"))
+        for name in ("harness.c", "extra.cpp"):
+            write_file(os.path.join(outside, "demo", name), "int x;\n")
+        shutil.rmtree(os.path.join(self.vav, "fuzz"))
+        os.symlink(outside, os.path.join(self.vav, "fuzz"))
+        write_file(self.toml, FUZZ_TOML)
+        r = self.run_overlay()
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stderr.strip(), "fuzz/demo/harness.c")
 
 
 class ReplayToolTest(unittest.TestCase):
@@ -320,6 +365,39 @@ exit 0
         self.assertEqual(r.returncode, 2)
         self.assertIn("symlink", r.stderr)
 
+    def test_symlinked_dir_is_error(self):
+        real = os.path.join(self.td.name, "real-corpus")
+        os.makedirs(real)
+        write_file(os.path.join(real, "x"), "x")
+        link = os.path.join(self.td.name, "link-corpus")
+        os.symlink(real, link)
+        r = subprocess.run(
+            [sys.executable, REPLAY, self.bin, self.log, "2",
+             self.work, "--corpus", link],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("symlink", r.stderr)
+
+    def test_control_char_name_is_error(self):
+        write_file(os.path.join(self.corpus, "a\nb"), "x")
+        r = self.run_replay()
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("control character", r.stderr)
+        # the name is reported escaped, never raw
+        self.assertIn("a\\nb", r.stderr)
+        self.assertNotIn("a\nb", r.stderr)
+
+    def test_unexecutable_binary_is_error(self):
+        notexec = os.path.join(self.td.name, "notexec")
+        write_file(notexec, "x")
+        r = subprocess.run(
+            [sys.executable, REPLAY, notexec, self.log, "2",
+             self.work, "--corpus", self.corpus],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("cannot exec", r.stderr)
+        self.assertNotIn("exit:127", r.stdout)
+
 
 class FindingsToolTest(unittest.TestCase):
     """fuzz_findings.py: san_report_entries --cols blocks -> findings
@@ -371,6 +449,14 @@ class FindingsToolTest(unittest.TestCase):
         self.assertEqual(row[:4], ["-", "0", "0",
                                    "asan:SEGV"])
         self.assertTrue(row[4].endswith(" in target demo"), row)
+
+    def test_unknown_headline_gets_sanitizer_rule(self):
+        r = self.run_findings(
+            "  SomethingEngine: peculiar failure\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        row = r.stdout.splitlines()[0].split("\t")
+        self.assertEqual(row[:4], ["-", "0", "0", "sanitizer"])
+        self.assertIn("SomethingEngine", row[4])
 
 
 TREE_FILES = {
@@ -575,6 +661,55 @@ class FuzzStepTest(EngineTestCase):
         first, rows = status_rows(self.out)
         self.assertEqual(rows["fuzz"][0], "ERROR")
         self.assertIn("harness", rows["fuzz"][1])
+
+    def test_harness_return_value_is_ignored(self):
+        # the LLVMFuzzerTestOneInput return is the fuzzer's contract,
+        # not a result: -1 and 2 must replay as ok, not exit:255 /
+        # driver exit 2
+        toml = read_text(os.path.join(self.vav, "project.toml"))
+        write_file(os.path.join(self.vav, "project.toml"),
+                   toml.replace('crashes = "fuzz/demo/crashes"\n', ""))
+        hpath = os.path.join(self.vav, "fuzz", "demo", "harness.c")
+        for i, rv in enumerate(("-1", "2")):
+            write_file(hpath, HARNESS_C.replace("return 0;",
+                                                "return %s;" % rv))
+            out = os.path.join(self.td.name, "out-rv%d" % i)
+            work = os.path.join(self.td.name, "work-rv%d" % i)
+            r = self.run_engine("fuzz", *io_args(self.tree, self.vav,
+                                                out, work))
+            self.assertEqual(r.returncode, 0, rv + ": " + r.stderr)
+            first, rows = status_rows(out)
+            self.assertEqual(rows["fuzz"][0], "OK", rv)
+            self.assertIn("3 inputs of 1 targets", rows["fuzz"][1])
+            tsv = read_text(os.path.join(work, "fuzz",
+                                         "rows-demo.tsv"))
+            self.assertEqual(
+                [ln.rsplit("\t", 1)[1] for ln in
+                 tsv.splitlines()], ["ok"] * 3)
+
+    def test_corpus_escaping_vav_is_error(self):
+        # a symlinked parent dir must not smuggle in outside inputs
+        outside = os.path.join(self.td.name, "outside-corpus")
+        os.makedirs(os.path.join(outside, "corpus"))
+        write_bin(os.path.join(outside, "corpus", "x"), b"\x01")
+        vav = os.path.join(self.td.name, "vav-esc")
+        os.makedirs(os.path.join(vav, "fuzz", "demo"))
+        write_file(os.path.join(vav, "fuzz", "demo", "harness.c"),
+                   HARNESS_C)
+        os.symlink(outside, os.path.join(vav, "data"))
+        write_file(os.path.join(vav, "project.toml"),
+                   'name = "fuzzdemo"\nanalyse = ["src"]\n'
+                   '[[fuzz]]\ntarget = "demo"\n'
+                   'harness = ["fuzz/demo/harness.c"]\n'
+                   'link = "fuzzlib"\n'
+                   'corpus = "data/corpus"\n')
+        out = os.path.join(self.td.name, "out-esc")
+        work = os.path.join(self.td.name, "work-esc")
+        r = self.run_engine("fuzz", *io_args(self.tree, vav, out, work))
+        self.assertEqual(r.returncode, 2, r.stderr)
+        first, rows = status_rows(out)
+        self.assertEqual(rows["fuzz"][0], "ERROR")
+        self.assertIn("corpus leaves --vav", rows["fuzz"][1])
 
     def test_all_exit_codes_and_accepted(self):
         r = self.run_step("all")
