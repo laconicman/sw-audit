@@ -29,6 +29,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 
 def _fail(msg):
@@ -75,12 +76,34 @@ def _child_setup():
     os.setsid()
 
 
+def _group_alive(pgid):
+    """True while the process group still has members."""
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _kill_group(pgid):
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
 def _run_one(binary, path, timeout, workdir):
     """-> (result, output): result ok|exit:N|signal:N|timeout.
 
     The child's output goes to a file, not a pipe: a descendant that
     left the process group and still holds the output open cannot
-    block the replay, because nothing waits on it."""
+    block the replay, because nothing waits on it. A worker the code
+    under test forked into the same process group is waited for: the
+    input is not finished until the group empties or the timeout,
+    counted from the start, expires - then the group is killed and
+    the result is timeout whatever the driver's own exit status."""
     fd, out_path = tempfile.mkstemp(prefix="replay-", dir=workdir)
     try:
         with os.fdopen(fd, "wb") as out_f:
@@ -91,23 +114,30 @@ def _run_one(binary, path, timeout, workdir):
                     stderr=subprocess.STDOUT, preexec_fn=_child_setup)
             except OSError as exc:
                 raise _ExecError(f"cannot exec {binary}: {exc}")
+            deadline = time.monotonic() + timeout
             try:
                 rc = proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError):
-                    pass
-                proc.wait()
                 rc = None
-        if rc is None:
-            result = "timeout"
-        elif rc == 0:
-            result = "ok"
-        elif rc < 0:
-            result = f"signal:{-rc}"
-        else:
-            result = f"exit:{rc}"
+            if rc is None:
+                _kill_group(proc.pid)
+                proc.wait()
+                result = "timeout"
+            else:
+                while _group_alive(proc.pid):
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        break
+                    time.sleep(min(0.05, left))
+                if _group_alive(proc.pid):
+                    _kill_group(proc.pid)
+                    result = "timeout"
+                elif rc == 0:
+                    result = "ok"
+                elif rc < 0:
+                    result = f"signal:{-rc}"
+                else:
+                    result = f"exit:{rc}"
         with open(out_path, "rb") as fh:
             out = fh.read()
         return result, out

@@ -435,6 +435,46 @@ sleep 15
         self.assertEqual(len(rows), 4)
         self.assertTrue(all(row[2] == "timeout" for row in rows), rows)
 
+    def test_late_group_output_is_captured(self):
+        """A worker forked into the driver's process group that
+        outlives it still counts: the replay waits for the group, so
+        the worker's late report lands in the log block."""
+        write_file(self.bin, """#!/bin/sh
+( sleep 1; echo "runtime error: late" ) &
+exit 0
+""")
+        os.chmod(self.bin, os.stat(self.bin).st_mode | stat.S_IXUSR
+                 | stat.S_IXGRP | stat.S_IXOTH)
+        r = subprocess.run(
+            [sys.executable, REPLAY, self.bin, self.log, "3",
+             self.work, "--corpus", self.corpus],
+            capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("runtime error: late", read_text(self.log))
+        rows = [ln.split("\t") for ln in r.stdout.splitlines()]
+        self.assertTrue(all(row[2] == "ok" for row in rows), rows)
+
+    def test_group_worker_past_deadline_is_timeout(self):
+        """A worker still in the group when the input's deadline
+        expires makes the input a timeout, whatever the driver's own
+        exit status was."""
+        write_file(self.bin, """#!/bin/sh
+sleep 15 &
+exit 0
+""")
+        os.chmod(self.bin, os.stat(self.bin).st_mode | stat.S_IXUSR
+                 | stat.S_IXGRP | stat.S_IXOTH)
+        one = os.path.join(self.td.name, "one")
+        os.makedirs(one)
+        write_file(os.path.join(one, "x"), "x")
+        r = subprocess.run(
+            [sys.executable, REPLAY, self.bin, self.log, "1",
+             self.work, "--corpus", one],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(),
+                         ["corpus\tx\ttimeout"])
+
 
 class FindingsToolTest(unittest.TestCase):
     """fuzz_findings.py: san_report_entries --cols blocks -> findings

@@ -55,3 +55,4 @@
 50. One finding exists per de-duplicated sanitizer report kind and location; which inputs triggered it is in the summary only, and an unlocated finding (a timeout, an abnormal exit, a report with no in-tree frame) is told apart by target and message only.
 51. Sanitizer report text is not guaranteed stable across compiler versions: the rule and message of an unlocated finding can change with the toolchain and so change its fingerprint.
 52. The replay driver reserves exit status 2 for its own failures, so a fuzz target whose code ends the process with exit status 2 is reported as a driver failure - an `ERROR` of the step, not a finding.
+53. The replay waits for and kills the input's process group only; a descendant that leaves the group (for example through `setsid`) is neither waited for nor killed, and what it prints later is lost.
