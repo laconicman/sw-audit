@@ -24,6 +24,9 @@ verifier policy:
   criteria.coverage.lines = 60
   criteria.coverage.branches = 70
   criteria.coverage.functions = not set
+  criteria.fuzz.no_new_path_seconds = not set
+  criteria.fuzz.stability = not set
+  criteria.fuzz.required = []
 accepted findings:
   00000000000000000000000000000000	cppcheck	removedRule	defects/removed.c	deliberate	reason-sha256:6d5cce472bee
   2b742371dd5465345251e12c137381d2	cppcheck	unusedStructMember	defects/defects.c	not-applicable	reason-sha256:64a2b8d747ef
@@ -39,6 +42,12 @@ environment:
   COV_FLAGS=-O0 -g --coverage -fprofile-update=atomic
   TEST_TIMEOUT=300
   CLANG_TIDY=clang-tidy
+  FUZZ_CC=afl-clang-fast
+  FUZZ_CXX=afl-clang-fast++
+  FUZZ_REPLAY_CC=clang
+  FUZZ_REPLAY_CXX=clang++
+  FUZZ_MAX_SECONDS=
+  FUZZ_JOBS=1
   CC=
   CXX=
   CFLAGS=
