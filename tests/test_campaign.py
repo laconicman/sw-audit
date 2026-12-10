@@ -406,7 +406,7 @@ if [ "$mode" != nothing ] \
 elif [ "$mode" = clean ]; then
     mkdir -p "$out/default/crashes" "$out/default/hangs"
 fi
-exit 0
+exit "${AFL_STUB_RC:-0}"
 """ % mode)
 
     def run_campaign(self, mode="crash", env_extra=None,
@@ -548,6 +548,21 @@ exit 0
         self.assertEqual(rows["fuzz-demo"][0], "FAIL")
         self.assertIn("8000bp", rows["fuzz-demo"][1])
         self.assertIn("required 95 percent", rows["fuzz-demo"][1])
+
+    def test_nonzero_fuzzer_exit_is_error(self):
+        # valid evidence but afl-fuzz exited 1: ERROR, metrics and
+        # findings are not judged as a completed run
+        r = self.run_campaign("clean",
+                              env_extra={"AFL_STUB_RC": "1"})
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["fuzz-demo"][0], "ERROR")
+        self.assertIn("afl-fuzz exited with status 1",
+                      rows["fuzz-demo"][1])
+        # the evidence was still copied before the verdict
+        self.assertTrue(os.path.isfile(os.path.join(
+            self.out, "campaign", "demo", "fuzzer_stats")))
+        self.assertTrue(os.path.isfile(os.path.join(
+            self.out, "campaign", "demo", "afl-log.txt")))
 
     def test_selfcheck_error_stub(self):
         r = self.run_campaign("nothing")

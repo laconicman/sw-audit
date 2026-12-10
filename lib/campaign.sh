@@ -281,6 +281,14 @@ campaign_target() {
             "cannot copy $(status_rel "$tdir")"
         return
     }
+    # a non-zero afl-fuzz status is a failed run even when it left
+    # parseable stats behind: the evidence stays, the row is ERROR
+    if [ "$res" != 0 ]; then
+        last=$(campaign_last_log_line "$tdir/afl-log.txt")
+        set_status "$row" ERROR \
+            "afl-fuzz exited with status $res${last:+: $last}"
+        return
+    fi
     # the stats are the run's own record: an unreadable or incomplete
     # fuzzer_stats/plot_data is an ERROR, never a default
     local met=$WORK/campaign/$t/metrics.tsv
