@@ -132,6 +132,8 @@ The metrics are those the installed AFL++ writes. `timeouts` and `crashing_execs
 - `FINDINGS` - the replay of saved crashes and hangs gave findings;
 - `OK` - none of the above.
 
+The first line of `status.txt` is `ERROR`, `FAIL` or `OK`, as in every run; `FINDINGS` shows in the rows and in the exit code (1) and `run.json`, so read the rows of a campaign, not only its first line.
+
 A saved crash that does not fail on the replay build is a finding too (`not-reproduced`): something made the target fail under the fuzzer, and that needs a look.
 
 ### After a campaign
@@ -148,4 +150,32 @@ The engine never writes to `--vav`. The verifier decides what to keep: new queue
 
 ### Corpus coverage and the growth criterion
 
-TODO(lead)
+A fuzzer that runs for hours without a crash has shown something only if it actually went through the code. Two measures say whether it did, and both are judged per target.
+
+**Growth of the corpus.** The fuzzer starts from the seed corpus and keeps every input that behaves in a new way. `growth` in `[criteria.fuzz]` asks that the final corpus is at least that many times the seed corpus. It is a measure of discovery: a campaign that added nothing either had nothing left to find or could not get past the first check.
+
+**Coverage by the corpus.** Growth alone misleads in both directions: a poor seed corpus makes it trivial, a thorough one makes it impossible, because nothing is left to discover. So the engine also measures which lines of the target's functions the corpus executes, and `growth_waived_at_lines` says at which share of covered lines growth is no longer required.
+
+```toml
+[criteria.fuzz]
+growth = 2.0                 # final corpus at least twice the seed corpus
+growth_waived_at_lines = 90  # ... unless the corpus covers 90 % of the lines
+
+[[criteria.fuzz.excluded]]   # a line no valid input can reach
+target = "reg-read"
+file = "src/exar.c"
+line = 62
+reason = "reachable only with call parameters the callers never pass"
+```
+
+How it is measured:
+
+- a third build of the same harness, with coverage instrumentation and no sanitizers, runs the seed corpus and then the final queue; the two reports are `coverage-seed.json` and `coverage-final.json` beside the target's other evidence, and `coverage-summary.txt` lists the lines the corpus did not reach;
+- the denominator is the functions the target declares in `functions` of its `[[fuzz]]` entry. A harness calls one or two functions of a library; measured against the whole library any target would look bad by construction. Without `functions` the denominator is everything in the `analyse` directories;
+- a line belongs to the function that starts nearest above it in the same file. The coverage tool reports where a function starts and nothing more; for C this is exact, for C++ see `docs/limitations.md`.
+
+**This is not test coverage.** A line the corpus executed was executed without a crash; nobody compared a result with an expected one. The figures are recorded under their own names (`seed_cov_*`, `final_cov_*`), never enter the `cov` step's report or record, and `[criteria.coverage]` does not see them. Adding the two would claim tested code that was only run.
+
+**Excluded lines.** Some lines of a target's functions cannot be reached by any input the harness may legitimately produce - the rejection of call parameters a real caller never passes, for one. Lowering the threshold for everyone would weaken it where it works. Instead the verifier lists each such line with the reason, and it leaves the denominator. The list is part of the policy, so it is declared before the run and visible in `versions.txt`. An entry that no longer fits - the line is not a line of the target's functions any more, or the corpus now covers it - is stale, and a stale entry fails the target: a list written for yesterday's code must not keep relaxing the criterion for today's. Entries name a file and a line number, so an edit above the line makes them stale and the verifier renews them.
+
+The verdict of a target then reads, for example, `growth waived: lines 24/24 (100.00 %) >= 90 %`, or `criteria not met: corpus 34/30 (1.13x) < growth 2; lines 24/27 (88.88 %) < 90 % waiver`.
