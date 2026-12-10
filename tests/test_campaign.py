@@ -514,6 +514,26 @@ exit "${AFL_STUB_RC:-0}"
                     "fuzz file not a regular file in --vav: "
                     "fuzz/demo/harness.c", detail)
 
+    def test_missing_dict_errors_every_target(self):
+        # the campaign checks the dictionary itself: a declared but
+        # absent dict fails every fuzz-<target> row naming the file
+        toml = read_text(os.path.join(self.vav, "project.toml"))
+        write_file(os.path.join(self.vav, "project.toml"),
+                   toml.replace('corpus = "fuzz/demo/corpus"\n',
+                                'corpus = "fuzz/demo/corpus"\n'
+                                'dict = "fuzz/demo/dict.txt"\n'))
+        r = self.run_campaign("clean")
+        first, rows = status_rows(self.out)
+        fuzz_rows = {k: v for k, v in rows.items()
+                     if k.startswith("fuzz-")}
+        self.assertTrue(fuzz_rows, rows)
+        for name, (status, detail) in fuzz_rows.items():
+            with self.subTest(row=name):
+                self.assertEqual(status, "ERROR")
+                self.assertIn(
+                    "fuzz file not a regular file in --vav: "
+                    "fuzz/demo/dict.txt", detail)
+
     def test_fuzzer_build_failure_names_stage(self):
         # link names no CMake target: the overlay's NOT TARGET guard
         # fails the fuzzer build at configure

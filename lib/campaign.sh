@@ -123,7 +123,7 @@ campaign_builds() {
     hf=$WORK/campaign/harness-files.txt
     overr=$WORK/campaign/overlay.err
     python3 "$ENGINE_DIR/tools/fuzz_overlay.py" "$PDESC" "$ov" \
-        --vav "$VAV" > "$hf" 2> "$overr"
+        --vav "$VAV" --check-dict > "$hf" 2> "$overr"
     ovrc=$?
     if [ "$ovrc" -eq 1 ]; then
         badh=$(cat "$overr")

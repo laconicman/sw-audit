@@ -55,14 +55,16 @@ def render(cfg):
     return "".join(out)
 
 
-def bad_harness(cfg, vav):
+def bad_harness(cfg, vav, check_dict=False):
     """-> the vav-relative name of the first fuzz file (a harness
-    source or the optional AFL dictionary) that is not a regular,
-    non-symlink file inside the real --vav, else None."""
+    source, or the optional AFL dictionary when check_dict) that is
+    not a regular, non-symlink file inside the real --vav, else
+    None. The replay build never reads the dictionary, so only the
+    campaign asks for it."""
     vav_real = os.path.realpath(vav)
     for e in cfg["fuzz"]:
         names = list(e["harness"])
-        if e["dict"] is not None:
+        if check_dict and e["dict"] is not None:
             names.append(e["dict"])
         for h in names:
             p = os.path.join(vav_real, h)
@@ -81,6 +83,9 @@ def main(argv):
     ap.add_argument("out", help="directory for CMakeLists.txt")
     ap.add_argument("--vav", required=True,
                     help="vav directory the harness paths live under")
+    ap.add_argument("--check-dict", action="store_true",
+                    help="also require each declared dictionary to be "
+                         "a regular file inside --vav")
     args = ap.parse_args(argv)
 
     try:
@@ -88,7 +93,7 @@ def main(argv):
     except project_config.ConfigError as exc:
         print(exc, file=sys.stderr)
         return 2
-    bad = bad_harness(cfg, args.vav)
+    bad = bad_harness(cfg, args.vav, args.check_dict)
     if bad is not None:
         print(bad, file=sys.stderr)
         return 1

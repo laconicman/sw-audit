@@ -234,10 +234,10 @@ class OverlayTest(unittest.TestCase):
                     "f/h.cpp"):
             write_file(os.path.join(self.vav, rel), "int x;\n")
 
-    def run_overlay(self):
+    def run_overlay(self, *extra):
         return subprocess.run(
             [sys.executable, OVERLAY, self.toml, self.out,
-             "--vav", self.vav],
+             "--vav", self.vav, *extra],
             capture_output=True, text=True, timeout=30)
 
     def test_two_targets_no_paths(self):
@@ -323,12 +323,19 @@ corpus = "f/corpus"
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertEqual(r.stderr.strip(), "fuzz/demo/harness.c")
 
-    def test_missing_dict_is_error(self):
+    def test_missing_dict_is_error_only_with_check_dict(self):
         write_file(self.toml, FUZZ_TOML.replace(
             'crashes = "fuzz/demo/crashes"\n',
             'crashes = "fuzz/demo/crashes"\n'
             'dict = "fuzz/demo/dict.txt"\n'))
+        # the replay build never reads the dictionary: without
+        # --check-dict a missing one is not the overlay's problem
         r = self.run_overlay()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # the campaign asks for the check explicitly
+        shutil.rmtree(self.out)
+        os.makedirs(self.out)
+        r = self.run_overlay("--check-dict")
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertEqual(r.stderr.strip(), "fuzz/demo/dict.txt")
         self.assertFalse(os.path.exists(
@@ -920,6 +927,19 @@ class FuzzStepTest(EngineTestCase):
         first, rows = status_rows(self.out)
         self.assertEqual(rows["fuzz"][0], "ERROR")
         self.assertIn("harness", rows["fuzz"][1])
+
+    def test_missing_dict_does_not_fail_the_step(self):
+        # a declared but absent dictionary is the campaign's problem,
+        # not the replay step's: the fuzz step must not ERROR on it
+        toml = read_text(os.path.join(self.vav, "project.toml"))
+        write_file(os.path.join(self.vav, "project.toml"),
+                   toml.replace('crashes = "fuzz/demo/crashes"\n',
+                                'crashes = "fuzz/demo/crashes"\n'
+                                'dict = "fuzz/demo/dict.txt"\n'))
+        r = self.run_step("fuzz")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["fuzz"][0], "FINDINGS")
 
     def test_harness_return_value_is_ignored(self):
         # the LLVMFuzzerTestOneInput return is the fuzzer's contract,

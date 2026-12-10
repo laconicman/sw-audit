@@ -64,7 +64,7 @@ step_fuzz() {
         badh=$(cat "$overr")
         if [ -n "$badh" ]; then
             set_status fuzz ERROR \
-                "fuzz file not a regular file in --vav: $badh"
+                "harness not a regular file in --vav: $badh"
         else
             set_status fuzz ERROR 'cannot check harness files'
         fi
