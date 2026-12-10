@@ -18,8 +18,15 @@ env_value() {
 
 step_versions() {
     fresh_evidence versions || return
-    need_tools versions "${REQUIRED_TOOLS[@]}" clang-tidy \
-        "$SAN_CC" "$SAN_CXX" || return
+    local vtools=("${REQUIRED_TOOLS[@]}" clang-tidy \
+        "$SAN_CC" "$SAN_CXX")
+    # a campaign invocation additionally needs the fuzzer itself and
+    # the compilers of its two builds
+    if [ "${SWA_CAMPAIGN:-0}" = 1 ]; then
+        vtools+=(afl-fuzz "$FUZZ_CC" "$FUZZ_CXX" \
+            "$FUZZ_REPLAY_CC" "$FUZZ_REPLAY_CXX")
+    fi
+    need_tools versions "${vtools[@]}" || return
     local ct t log=$OUT/logs/versions.txt bad='' ver v tp
     ct=$(tidy_bin || true)
     mkdir -p "$OUT/logs"
@@ -51,6 +58,30 @@ step_versions() {
         tp=$(command -v "$SAN_CXX")
         printf 'SAN_CXX\t%s\t%s\n' "$tp" "$ver"
         RECORD_TOOLS+=("SAN_CXX"$'\t'"$tp"$'\t'"$ver")
+        if [ "${SWA_CAMPAIGN:-0}" = 1 ]; then
+            # the campaign toolchain: the AFL++ driver and the
+            # compilers of the fuzzer and replay builds. afl-fuzz
+            # has no --version: its banner line names afl-fuzz++
+            local ct2
+            for ct2 in FUZZ_CC FUZZ_CXX FUZZ_REPLAY_CC FUZZ_REPLAY_CXX; do
+                ver=$("${!ct2}" --version 2>/dev/null | head -1)
+                [ -n "$ver" ] || bad="$bad $ct2"
+                tp=$(command -v "${!ct2}")
+                printf '%s\t%s\t%s\n' "$ct2" "$tp" "$ver"
+                RECORD_TOOLS+=("$ct2"$'\t'"$tp"$'\t'"$ver")
+            done
+            # the banner naming afl-fuzz++ sits on the usage-error
+            # path of some AFL++ versions and in -h of others: try
+            # -h first, then a bare invocation
+            ver=$(afl-fuzz -h 2>&1 | grep -F 'afl-fuzz++' | head -1)
+            [ -n "$ver" ] \
+                || ver=$(afl-fuzz 2>&1 | grep -F 'afl-fuzz++' | head -1)
+            ver=$(printf '%s' "$ver" | strip_ansi)
+            [ -n "$ver" ] || bad="$bad afl-fuzz"
+            tp=$(command -v afl-fuzz)
+            printf 'afl-fuzz\t%s\t%s\n' "$tp" "$ver"
+            RECORD_TOOLS+=("afl-fuzz"$'\t'"$tp"$'\t'"$ver")
+        fi
         echo 'project description:'
         python3 "$ENGINE_DIR/tools/project_config.py" "$PDESC" --show \
             | sed 's/^/  /'
@@ -70,6 +101,12 @@ step_versions() {
         printf '  COV_FLAGS=%s\n' "$COV_FLAGS"
         printf '  TEST_TIMEOUT=%s\n' "$TEST_TIMEOUT"
         printf '  CLANG_TIDY=%s\n' "${CLANG_TIDY:-$ct}"
+        printf '  FUZZ_CC=%s\n' "$FUZZ_CC"
+        printf '  FUZZ_CXX=%s\n' "$FUZZ_CXX"
+        printf '  FUZZ_REPLAY_CC=%s\n' "$FUZZ_REPLAY_CC"
+        printf '  FUZZ_REPLAY_CXX=%s\n' "$FUZZ_REPLAY_CXX"
+        printf '  FUZZ_MAX_SECONDS=%s\n' "$FUZZ_MAX_SECONDS"
+        printf '  FUZZ_JOBS=%s\n' "$FUZZ_JOBS"
         for v in "${BUILD_ENV_VARS[@]}"; do
             printf '  %s=%s\n' "$v" "$(env_value "$v")"
         done

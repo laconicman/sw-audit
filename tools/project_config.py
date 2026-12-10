@@ -143,8 +143,8 @@ def _check_ingest(path, value):
 def _check_fuzz(path, value):
     """The [[fuzz]] array of tables: verifier fuzz targets whose
     corpus and stored crash inputs the fuzz step replays under the
-    sanitizers. Harness paths are relative to --vav; corpus and
-    crashes likewise."""
+    sanitizers. Harness paths are relative to --vav; corpus, crashes
+    and the optional AFL dictionary likewise."""
     if not isinstance(value, list):
         _err(path, "fuzz: must be a list of tables")
     out = []
@@ -155,9 +155,10 @@ def _check_fuzz(path, value):
         keys = set(entry)
         if not {"target", "harness", "link", "corpus"} <= keys \
                 or not keys <= {"target", "harness", "link", "corpus",
-                                "crashes"}:
+                                "crashes", "dict"}:
             _err(path, f"fuzz: entry {i} must have the keys target, "
-                       "harness, link, corpus and optional crashes")
+                       "harness, link, corpus and optional crashes, "
+                       "dict")
         target = entry["target"]
         if not isinstance(target, str) \
                 or not _CHECK_NAME_RE.fullmatch(target):
@@ -193,9 +194,16 @@ def _check_fuzz(path, value):
             if any(ord(c) < 32 or ord(c) == 127 for c in crashes):
                 _err(path, f"fuzz: crashes {crashes!r} contains a "
                            "control character")
+        dictionary = entry.get("dict")
+        if dictionary is not None:
+            dictionary = _rel_path(path, f"fuzz target '{target}' "
+                                   "dict", dictionary)
+            if any(ord(c) < 32 or ord(c) == 127 for c in dictionary):
+                _err(path, f"fuzz: dict {dictionary!r} contains a "
+                           "control character")
         out.append({"target": target, "harness": harness,
                     "link": link, "corpus": corpus,
-                    "crashes": crashes})
+                    "crashes": crashes, "dict": dictionary})
     return out
 
 
@@ -271,6 +279,7 @@ def emit(cfg):
         f"FUZZ_LINKS={_array([e['link'] for e in cfg['fuzz']])}\n"
         f"FUZZ_CORPORA={_array([e['corpus'] for e in cfg['fuzz']])}\n"
         f"FUZZ_CRASHES={_array([e['crashes'] or '' for e in cfg['fuzz']])}\n"
+        f"FUZZ_DICTS={_array([e['dict'] or '' for e in cfg['fuzz']])}\n"
     )
 
 
@@ -303,6 +312,8 @@ def show(cfg):
                                  json.dumps(e["corpus"])))
         if e["crashes"] is not None:
             line += ", crashes = %s" % json.dumps(e["crashes"])
+        if e["dict"] is not None:
+            line += ", dict = %s" % json.dumps(e["dict"])
         out += line + "}\n"
     return out
 

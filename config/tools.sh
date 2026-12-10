@@ -56,6 +56,18 @@ TEST_TIMEOUT=${TEST_TIMEOUT:-300}
 # Parallel jobs for builds; recorded in versions.txt.
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)}
 
+# AFL++ campaign knobs (the campaign command): the compilers of the
+# fuzzer and replay builds, the optional per-target wall-clock cap in
+# seconds (empty = no cap) and the number of targets fuzzed at a time.
+# All are recorded in versions.txt for every run so the reference
+# basis sees them.
+FUZZ_CC=${FUZZ_CC:-afl-clang-fast}
+FUZZ_CXX=${FUZZ_CXX:-afl-clang-fast++}
+FUZZ_REPLAY_CC=${FUZZ_REPLAY_CC:-clang}
+FUZZ_REPLAY_CXX=${FUZZ_REPLAY_CXX:-clang++}
+FUZZ_MAX_SECONDS=${FUZZ_MAX_SECONDS:-}
+FUZZ_JOBS=${FUZZ_JOBS:-1}
+
 # Build inputs inherited from the caller's environment: versions.txt
 # records each of these (empty when unset) plus every CMAKE_* variable,
 # so the run basis sees them.

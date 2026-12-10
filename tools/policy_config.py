@@ -16,9 +16,10 @@ or every file under it as a directory; there are no globs.
 are optional numbers from 0 to 100 (integer or float, never a bool).
 
 Without --show prints bash assignments (shlex-quoted values), one per
-line: SCOPE_UNANALYSED, SCOPE_UNCOVERED, SCOPE_UNTESTED. With --show
-prints the effective lists, one "key = value" line each, then the
-three criteria.coverage lines in fixed order ("not set" when unset).
+line: SCOPE_UNANALYSED, SCOPE_UNCOVERED, SCOPE_UNTESTED and the
+CRIT_FUZZ_* campaign criteria. With --show prints the effective
+lists, one "key = value" line each, then the criteria.coverage and
+criteria.fuzz lines in fixed order ("not set" when unset).
 On any error prints "verifier policy <file>: ..." to stderr and exits
 2.
 """
@@ -26,6 +27,7 @@ On any error prints "verifier policy <file>: ..." to stderr and exits
 import argparse
 import math
 import os
+import shlex
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -39,8 +41,11 @@ except ImportError:  # Python older than 3.11 - tomllib is not in stdlib
 
 KEYS = ("scope", "criteria")
 SCOPE_KEYS = ("unanalysed", "uncovered", "untested")
-CRITERIA_KEYS = ("coverage",)
+CRITERIA_KEYS = ("coverage", "fuzz")
 COVERAGE_KEYS = ("lines", "branches", "functions")
+FUZZ_KEYS = ("no_new_path_seconds", "stability", "required")
+# a declared [[fuzz]] target name, as project_config._CHECK_NAME_RE
+_TARGET_NAME_RE = project_config._CHECK_NAME_RE
 
 
 class ConfigError(Exception):
@@ -100,12 +105,63 @@ def _criteria(path, criteria):
         _err(path, f"criteria.coverage: unknown keys {unknown}; "
                    f"allowed: {list(COVERAGE_KEYS)}")
     return {"coverage": {k: _criterion(path, coverage, k)
-                         for k in COVERAGE_KEYS}}
+                         for k in COVERAGE_KEYS},
+            "fuzz": _fuzz(path, criteria.get("fuzz", {}))}
+
+
+def _fuzz(path, fuzz):
+    """The [criteria.fuzz] table the campaign command measures
+    against: an optional no-new-path stop in whole seconds, an
+    optional stability percent and the optional list of fuzz targets
+    the run requires. Whether a required name is a declared [[fuzz]]
+    target is checked by sw-audit, which knows project.toml."""
+    if not isinstance(fuzz, dict):
+        _err(path, "criteria.fuzz: must be a table")
+    unknown = sorted(set(fuzz) - set(FUZZ_KEYS))
+    if unknown:
+        _err(path, f"criteria.fuzz: unknown keys {unknown}; "
+                   f"allowed: {list(FUZZ_KEYS)}")
+    out = {}
+    if "no_new_path_seconds" in fuzz:
+        v = fuzz["no_new_path_seconds"]
+        if isinstance(v, bool) or not isinstance(v, int) or v < 1:
+            _err(path, "criteria.fuzz.no_new_path_seconds: "
+                       "must be an integer of at least 1")
+        out["no_new_path_seconds"] = v
+    else:
+        out["no_new_path_seconds"] = None
+    if "stability" in fuzz:
+        v = fuzz["stability"]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) \
+                or not math.isfinite(v) or not 0 <= v <= 100:
+            _err(path, "criteria.fuzz.stability: "
+                       "must be a number from 0 to 100")
+        out["stability"] = v
+    else:
+        out["stability"] = None
+    required = fuzz.get("required", [])
+    if not isinstance(required, list):
+        _err(path, "criteria.fuzz.required: must be a list of "
+                   "target names")
+    seen = set()
+    for item in required:
+        if not isinstance(item, str) \
+                or not _TARGET_NAME_RE.fullmatch(item):
+            _err(path, f"criteria.fuzz.required: {item!r} is not a "
+                       "valid target name")
+        if item in seen:
+            _err(path, f"criteria.fuzz.required: duplicate "
+                       f"'{item}'")
+        seen.add(item)
+    out["required"] = required
+    return out
 
 
 def _empty():
     return {k: [] for k in SCOPE_KEYS} | {
-        "criteria": {"coverage": {k: None for k in COVERAGE_KEYS}}}
+        "criteria": {"coverage": {k: None for k in COVERAGE_KEYS},
+                     "fuzz": {"no_new_path_seconds": None,
+                              "stability": None, "required": []}}}
 
 
 def load(path):
@@ -139,9 +195,18 @@ def load(path):
 
 
 def emit(cfg):
-    return "".join(
+    out = "".join(
         f"SCOPE_{k.upper()}={project_config._array(cfg[k])}\n"
         for k in SCOPE_KEYS)
+    fuzz = cfg["criteria"]["fuzz"]
+    nnp = fuzz["no_new_path_seconds"]
+    stb = fuzz["stability"]
+    out += (f"CRIT_FUZZ_NO_NEW_PATH="
+            f"{shlex.quote(str(nnp) if nnp is not None else '')}\n"
+            f"CRIT_FUZZ_STABILITY="
+            f"{shlex.quote(_num(stb) if stb is not None else '')}\n"
+            f"CRIT_FUZZ_REQUIRED={project_config._array(fuzz['required'])}\n")
+    return out
 
 
 def _num(value):
@@ -161,6 +226,13 @@ def show(cfg):
         v = cov[k]
         out += (f"criteria.coverage.{k} = "
                 f"{_num(v) if v is not None else 'not set'}\n")
+    fuzz = cfg["criteria"]["fuzz"]
+    for k in ("no_new_path_seconds", "stability"):
+        v = fuzz[k]
+        out += (f"criteria.fuzz.{k} = "
+                f"{_num(v) if v is not None else 'not set'}\n")
+    out += ("criteria.fuzz.required = "
+            f"{project_config._toml_list(fuzz['required'])}\n")
     return out
 
 

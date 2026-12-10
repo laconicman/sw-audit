@@ -46,7 +46,9 @@ class PolicyConfigTest(unittest.TestCase):
         self.assertEqual(
             r.stdout,
             "SCOPE_UNANALYSED=()\nSCOPE_UNCOVERED=()\n"
-            "SCOPE_UNTESTED=()\n")
+            "SCOPE_UNTESTED=()\n"
+            "CRIT_FUZZ_NO_NEW_PATH=''\nCRIT_FUZZ_STABILITY=''\n"
+            "CRIT_FUZZ_REQUIRED=()\n")
         self.assertEqual(r.stderr, "")
         r = self.run_cfg(path, "--show")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -55,7 +57,10 @@ class PolicyConfigTest(unittest.TestCase):
             "unanalysed = []\nuncovered = []\nuntested = []\n"
             "criteria.coverage.lines = not set\n"
             "criteria.coverage.branches = not set\n"
-            "criteria.coverage.functions = not set\n")
+            "criteria.coverage.functions = not set\n"
+            "criteria.fuzz.no_new_path_seconds = not set\n"
+            "criteria.fuzz.stability = not set\n"
+            "criteria.fuzz.required = []\n")
 
     def test_minimal(self):
         path = self.write_toml(
@@ -67,7 +72,9 @@ class PolicyConfigTest(unittest.TestCase):
             r.stdout,
             "SCOPE_UNANALYSED=(app tests)\n"
             "SCOPE_UNCOVERED=(app)\n"
-            "SCOPE_UNTESTED=(locker-app)\n")
+            "SCOPE_UNTESTED=(locker-app)\n"
+            "CRIT_FUZZ_NO_NEW_PATH=''\nCRIT_FUZZ_STABILITY=''\n"
+            "CRIT_FUZZ_REQUIRED=()\n")
         r = self.run_cfg(path, "--show")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(
@@ -77,7 +84,10 @@ class PolicyConfigTest(unittest.TestCase):
             'untested = ["locker-app"]\n'
             'criteria.coverage.lines = not set\n'
             'criteria.coverage.branches = not set\n'
-            'criteria.coverage.functions = not set\n')
+            'criteria.coverage.functions = not set\n'
+            'criteria.fuzz.no_new_path_seconds = not set\n'
+            'criteria.fuzz.stability = not set\n'
+            'criteria.fuzz.required = []\n')
 
     def test_empty_scope_table(self):
         path = self.write_toml("[scope]\n")
@@ -86,7 +96,9 @@ class PolicyConfigTest(unittest.TestCase):
         self.assertEqual(
             r.stdout,
             "SCOPE_UNANALYSED=()\nSCOPE_UNCOVERED=()\n"
-            "SCOPE_UNTESTED=()\n")
+            "SCOPE_UNTESTED=()\n"
+            "CRIT_FUZZ_NO_NEW_PATH=''\nCRIT_FUZZ_STABILITY=''\n"
+            "CRIT_FUZZ_REQUIRED=()\n")
 
     def test_unknown_top_level_key_rejected(self):
         r = self.run_cfg(self.write_toml(
@@ -161,12 +173,14 @@ class PolicyConfigTest(unittest.TestCase):
             '[criteria.coverage]\nlines = 60\nbranches = 90.5\n')
         r = self.run_cfg(path)
         self.assertEqual(r.returncode, 0, r.stderr)
-        # emit stays scope-only: the criteria step reads the file
-        # itself through policy_config.load
+        # emit carries the campaign criteria too; the coverage
+        # criteria stay file-only for the criteria step
         self.assertEqual(
             r.stdout,
             "SCOPE_UNANALYSED=()\nSCOPE_UNCOVERED=()\n"
-            "SCOPE_UNTESTED=()\n")
+            "SCOPE_UNTESTED=()\n"
+            "CRIT_FUZZ_NO_NEW_PATH=''\nCRIT_FUZZ_STABILITY=''\n"
+            "CRIT_FUZZ_REQUIRED=()\n")
         r = self.run_cfg(path, "--show")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(
@@ -174,7 +188,10 @@ class PolicyConfigTest(unittest.TestCase):
             "unanalysed = []\nuncovered = []\nuntested = []\n"
             "criteria.coverage.lines = 60\n"
             "criteria.coverage.branches = 90.5\n"
-            "criteria.coverage.functions = not set\n")
+            "criteria.coverage.functions = not set\n"
+            "criteria.fuzz.no_new_path_seconds = not set\n"
+            "criteria.fuzz.stability = not set\n"
+            "criteria.fuzz.required = []\n")
 
     def test_criteria_show_normalises_numbers(self):
         # 100.0 and 100 print the same; a non-integral float prints by
@@ -227,6 +244,68 @@ class PolicyConfigTest(unittest.TestCase):
             "[criteria.coverage]\nbranches = 101\n"))
         self.assertEqual(r.returncode, 2)
         self.assertIn("criteria.coverage.branches", r.stderr)
+
+    def test_criteria_fuzz_emit_and_show(self):
+        path = self.write_toml(
+            '[criteria.fuzz]\nno_new_path_seconds = 120\n'
+            'stability = 85.5\nrequired = ["demo", "other"]\n')
+        r = self.run_cfg(path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("CRIT_FUZZ_NO_NEW_PATH=120\n", r.stdout)
+        self.assertIn("CRIT_FUZZ_STABILITY=85.5\n", r.stdout)
+        self.assertIn("CRIT_FUZZ_REQUIRED=(demo other)\n", r.stdout)
+        r = self.run_cfg(path, "--show")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("criteria.fuzz.no_new_path_seconds = 120\n",
+                      r.stdout)
+        self.assertIn("criteria.fuzz.stability = 85.5\n", r.stdout)
+        self.assertIn('criteria.fuzz.required = ["demo", "other"]\n',
+                      r.stdout)
+
+    def test_criteria_fuzz_show_normalises(self):
+        r = self.run_cfg(self.write_toml(
+            "[criteria.fuzz]\nstability = 100.0\n"), "--show")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("criteria.fuzz.stability = 100\n", r.stdout)
+
+    def test_criteria_fuzz_rejected(self):
+        bad = [
+            # unknown key
+            '[criteria.fuzz]\nfoo = 1\n',
+            # fuzz not a table
+            'criteria = { fuzz = 1 }\n',
+            '[criteria]\nfuzz = 5\n',
+            # no_new_path_seconds: bool, float, string, zero, negative
+            '[criteria.fuzz]\nno_new_path_seconds = true\n',
+            '[criteria.fuzz]\nno_new_path_seconds = 1.5\n',
+            '[criteria.fuzz]\nno_new_path_seconds = "60"\n',
+            '[criteria.fuzz]\nno_new_path_seconds = 0\n',
+            '[criteria.fuzz]\nno_new_path_seconds = -3\n',
+            # stability: bool, string, out of range
+            '[criteria.fuzz]\nstability = false\n',
+            '[criteria.fuzz]\nstability = "90"\n',
+            '[criteria.fuzz]\nstability = -0.5\n',
+            '[criteria.fuzz]\nstability = 100.1\n',
+            '[criteria.fuzz]\nstability = nan\n',
+            # required: not a list, bad names, duplicates
+            '[criteria.fuzz]\nrequired = "demo"\n',
+            '[criteria.fuzz]\nrequired = [1]\n',
+            '[criteria.fuzz]\nrequired = ["Demo"]\n',
+            '[criteria.fuzz]\nrequired = ["a_b"]\n',
+            '[criteria.fuzz]\nrequired = ["-x"]\n',
+            '[criteria.fuzz]\nrequired = ["demo", "demo"]\n',
+        ]
+        for text in bad:
+            with self.subTest(text=text):
+                r = self.run_cfg(self.write_toml(text))
+                self.assertEqual(r.returncode, 2, text)
+                self.assertIn("verifier policy", r.stderr)
+
+    def test_criteria_fuzz_error_names_key(self):
+        r = self.run_cfg(self.write_toml(
+            "[criteria.fuzz]\nrequired = [\"a\", \"a\"]\n"))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("criteria.fuzz.required", r.stderr)
 
 
 if __name__ == "__main__":
