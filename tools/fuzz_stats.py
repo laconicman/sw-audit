@@ -40,6 +40,9 @@ def _num(stats, key, kind=float):
     if key not in stats:
         raise KeyError(key)
     raw = stats[key]
+    # some fields carry a unit suffix: 'stability : 92.53%'
+    if isinstance(raw, str) and raw.endswith("%"):
+        raw = raw[:-1]
     try:
         return kind(raw)
     except (TypeError, ValueError):

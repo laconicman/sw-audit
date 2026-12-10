@@ -908,7 +908,7 @@ class FuzzStepTest(EngineTestCase):
         self.assertEqual(r.returncode, 2, r.stderr)
         first, rows = status_rows(out)
         self.assertEqual(rows["fuzz"][0], "ERROR")
-        self.assertIn("harness", rows["fuzz"][1])
+        self.assertIn("regular file", rows["fuzz"][1])
 
     def test_symlinked_harness_is_error(self):
         link = os.path.join(self.vav, "fuzz", "demo", "harness.c")
