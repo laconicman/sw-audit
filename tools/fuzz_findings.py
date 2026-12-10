@@ -12,7 +12,7 @@ file inside --tree, else "-"/0/0. An unlocated row carries the target
 name in its message, so findings of different targets never share a
 fingerprint. rule is "asan:<kind>" for 'AddressSanitizer: <kind>',
 "lsan:leak" for LeakSanitizer and "ubsan" for 'runtime error:' lines;
-anything else keeps its headline as the rule. message is the report
+anything else gets the rule "sanitizer". message is the report
 headline with addresses normalised - no input names, absolute paths
 or pids.
 """
@@ -41,7 +41,7 @@ def _rule(kind):
         return "lsan:leak", message
     if kind.startswith("runtime error:"):
         return "ubsan", message
-    return kind, message
+    return "sanitizer", message
 
 
 def _loc_path_line_col(loc):
