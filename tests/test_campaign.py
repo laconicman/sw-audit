@@ -414,7 +414,7 @@ exit "${AFL_STUB_RC:-0}"
 """ % mode)
 
     def run_campaign(self, mode="crash", env_extra=None,
-                     policy=None):
+                     policy=None, cwd=None):
         self.write_stub(mode)
         if policy is not None:
             write_file(os.path.join(self.vav, "policy.toml"), policy)
@@ -424,7 +424,8 @@ exit "${AFL_STUB_RC:-0}"
         if env_extra:
             env.update(env_extra)
         return self.run_engine("campaign", *io_args(
-            self.tree, self.vav, self.out, self.work), env=env)
+            self.tree, self.vav, self.out, self.work), env=env,
+            cwd=cwd)
 
     def test_stub_campaign_findings_and_guards(self):
         r = self.run_campaign("crash")
@@ -672,6 +673,19 @@ exit "${AFL_STUB_RC:-0}"
         self.assertIn("work dir is a symlink", rows["fuzz-demo"][1])
         self.assertEqual(rows["selfcheck"][0], "OK")
         self.assertEqual(sorted(os.listdir(decoy)), ["keep.txt"])
+
+    def test_relative_path_entry_still_finds_afl(self):
+        # afl-fuzz found through a PATH entry relative to the launch
+        # directory: the per-target cwd must not dangle the resolved
+        # path - the stub still runs and the row is judged normally
+        r = self.run_campaign(
+            "clean", cwd=self.td.name,
+            env_extra={"PATH": "shim" + os.pathsep
+                       + os.environ["PATH"]})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["fuzz-demo"][0], "OK", rows["fuzz-demo"])
+        self.assertIn("swa-fuzz-demo", read_text(self.stub_log))
 
     def test_selfcheck_error_stub(self):
         r = self.run_campaign("nothing")

@@ -152,6 +152,9 @@ def main(argv):
     afl = shutil.which(args.afl)
     if afl is None:
         return _fail(f"{args.afl} not found")
+    # the workers run with cwd=<root>/<target>/cwd: pin the resolved
+    # path so a relative PATH entry cannot dangle
+    afl = os.path.abspath(afl)
 
     results = {}
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
