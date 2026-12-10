@@ -32,9 +32,17 @@ The key set is closed: top level only `scope` and `criteria`, inside `criteria` 
 no_new_path_seconds = 300   # a target must not go this long without a new path
 stability = 80              # percent: the share of executions that produce the same bitmap edges
 required = ["exar-parse"]   # targets that must be declared in project.toml's [[fuzz]]
+growth = 2.0                # the final corpus must be at least this many times the seed corpus
+growth_waived_at_lines = 90 # growth is waived when the final corpus covers this percent of lines
+
+[[criteria.fuzz.excluded]]  # a line the corpus provably cannot reach
+target = "exar-parse"
+file = "src/exar.c"
+line = 212
+reason = "reachable only with call parameters the callers never pass"
 ```
 
-`no_new_path_seconds` is an integer ≥ 1, `stability` a number from 0 to 100, `required` a list of names matching `[a-z0-9][a-z0-9-]*` without duplicates - every violation is rejected with exit 2 before any command runs. `--show` prints all three ("not set" when unset) and they are emitted to `logs/versions.txt` as `CRIT_FUZZ_NO_NEW_PATH`, `CRIT_FUZZ_STABILITY` and `CRIT_FUZZ_REQUIRED`, so they are part of the reference basis. The consistency check runs for every command: a `required` name that is not a declared `[[fuzz]]` target in `project.toml` dies with exit 2 naming it. How a campaign applies them is in `docs/fuzzing.md`.
+`no_new_path_seconds` is an integer ≥ 1, `stability` a number from 0 to 100, `required` a list of names matching `[a-z0-9][a-z0-9-]*` without duplicates, `growth` a number ≥ 1, `growth_waived_at_lines` a number from 0 to 100 - every violation is rejected with exit 2 before any command runs, and `growth_waived_at_lines` without `growth` is a config error. `--show` prints all of them ("not set" when unset; each `excluded` entry one line with its reason) and they are emitted to `logs/versions.txt` as `CRIT_FUZZ_*`, so they are part of the reference basis; the excluded entries themselves reach the campaign as a TSV file under `--work`, their free-text reasons never through shell eval. The consistency check runs for every command: a `required` name or an `excluded.target` that is not a declared `[[fuzz]]` target in `project.toml` dies with exit 2 naming it, and a duplicate `(target, file, line)` exclusion is rejected. How a campaign applies them is in `docs/fuzzing.md`.
 
 ## What is measured
 

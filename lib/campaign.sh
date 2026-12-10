@@ -177,6 +177,42 @@ campaign_builds() {
         CAMPAIGN_BUILD_ERR="${instr_msg%%$'\n'*}"
         return 1
     }
+    # the corpus-coverage build: the cov step's flags and default
+    # compilers, the plain driver - no sanitizers and no fuzzer
+    # runtime. Corpus coverage is measured on every campaign, so a
+    # failed build fails every target row like the other builds
+    cmake_build_src "$ov" campaign-cov \
+        campaign-cov-configure.log campaign-cov-build.log Debug \
+        -DCMAKE_C_FLAGS="$COV_FLAGS" \
+        -DCMAKE_CXX_FLAGS="$COV_FLAGS" \
+        -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+        -DSWA_TREE="$TREE" -DSWA_VAV="$VAV" \
+        -DSWA_DRIVER="$ENGINE_DIR/lib/fuzz_driver.c" || {
+        CAMPAIGN_BUILD_ERR="coverage build failed: ${CMAKE_BUILD_BAD:-see logs}"
+        return 1
+    }
+    bd=$WORK/build/campaign-cov
+    instr_msg=$(python3 "$ENGINE_DIR/tools/check_instrumented.py" \
+        "$bd/compile_commands.json" "$TREE" "--also=$VAV" \
+        --coverage 2>&1) || {
+        CAMPAIGN_BUILD_ERR="${instr_msg%%$'\n'*}"
+        return 1
+    }
+    # the excluded lines reach corpus_cov.py as file data - the
+    # reasons are free text and never go through shell eval
+    python3 "$ENGINE_DIR/tools/policy_config.py" "$VDESC" \
+        --write-excluded "$WORK/campaign/excluded.tsv" || {
+        CAMPAIGN_BUILD_ERR='cannot write the excluded-lines list'
+        return 1
+    }
+    # the gcovr scope is the cov step's: --root the tree, one
+    # --filter per analyse directory
+    CAMPAIGN_COV_FILTERS=()
+    local a esc
+    for a in "${ANALYSE[@]}"; do
+        esc=$(esc_re "$TREE/$a/")
+        CAMPAIGN_COV_FILTERS+=(--filter="$esc")
+    done
     return 0
 }
 
@@ -252,10 +288,167 @@ campaign_evidence() {
     return 0
 }
 
-# campaign_target <target> <build-err> <fuzz-err> - one fuzz-<target>
-# row: evidence, replay, findings, summary, metrics, verdict.
+# campaign_coverage <target> <index> <tdir> <met> - the corpus
+# coverage of one target, measured on the campaign-cov build: the
+# .gcda counters are wiped (the library objects are shared between
+# targets), the seeds then the kept queue run through
+# tools/fuzz_replay.py - this build has no sanitizers, so non-ok
+# results are listed, not findings - and gcovr writes
+# coverage-{seed,final}.json; tools/corpus_cov.py turns them into
+# the metrics, the human summary, the stale exclusions and the
+# growth verdict. -> 0 on success; on failure CAMPAIGN_COV_ERR names
+# the reason and the row is ERROR. Fills COVMET (the metrics
+# fragment), COV_NONOK, COV_STALE and, when [criteria.fuzz] growth
+# is set, COV_GSTATE/COV_GDETAIL.
+campaign_coverage() {
+    CAMPAIGN_COV_ERR=''
+    COVMET='' COV_NONOK='' COV_STALE='' COV_GSTATE='' COV_GDETAIL=''
+    local t=$1 i=$2 tdir=$3 met=$4
+    local src=$WORK/campaign/$t
+    local cbd=$WORK/build/campaign-cov
+    local covbin=$cbd/swa-fuzz-$t covcwd=$src/covcwd
+    local srows=$src/cov-seed-rows.tsv qrows=$src/cov-final-rows.tsv
+    local cerr=$src/cov.err smet=$src/cov-seed.met fmet=$src/cov-final.met
+    local fns=${FUZZ_FUNCTIONS[$i]:-} cargs=() gv cs cf
+    # the function list and the exclusion TSV are the same for every
+    # corpus_cov.py call of this target
+    [ -n "$fns" ] && cargs+=(--functions "$fns")
+    cargs+=(--excluded "$WORK/campaign/excluded.tsv" --target "$t")
+    find "$cbd" -type f -name '*.gcda' -delete 2>/dev/null || {
+        CAMPAIGN_COV_ERR='cannot clear coverage counters'
+        return 1
+    }
+    if ! rm -rf "$covcwd" || ! mkdir -p "$covcwd"; then
+        CAMPAIGN_COV_ERR="cannot create $(status_rel "$covcwd")"
+        return 1
+    fi
+    if ! python3 "$ENGINE_DIR/tools/fuzz_replay.py" "$covbin" \
+            "$tdir/coverage-seed-replay.log" "$SAN_TIMEOUT" "$covcwd" \
+            --corpus "$src/seeds" > "$srows" 2> "$cerr"; then
+        CAMPAIGN_COV_ERR="seed coverage replay: $(head -1 "$cerr")"
+        return 1
+    fi
+    run "$tdir/coverage-seed-gcovr.log" gcovr --root "$TREE" \
+        "${CAMPAIGN_COV_FILTERS[@]}" --json-pretty \
+        --json="$tdir/coverage-seed.json" "$cbd"
+    if [ "$(tail -1 "$tdir/coverage-seed-gcovr.log")" != '[exit 0]' ] \
+            || [ ! -s "$tdir/coverage-seed.json" ]; then
+        CAMPAIGN_COV_ERR='gcovr failed on the seed coverage'
+        return 1
+    fi
+    # the kept queue runs on top of the seeds' counters, so
+    # coverage-final.json covers both; an empty queue means the
+    # final corpus is the seeds
+    if ! rm -rf "$covcwd" || ! mkdir -p "$covcwd"; then
+        CAMPAIGN_COV_ERR="cannot create $(status_rel "$covcwd")"
+        return 1
+    fi
+    : > "$qrows"
+    if [ -n "$(find "$tdir/queue" -type f ! -name README.txt \
+            -print -quit 2>/dev/null)" ]; then
+        if ! python3 "$ENGINE_DIR/tools/fuzz_replay.py" "$covbin" \
+                "$tdir/coverage-final-replay.log" "$SAN_TIMEOUT" \
+                "$covcwd" --corpus "$tdir/queue" > "$qrows" \
+                2>> "$cerr"; then
+            CAMPAIGN_COV_ERR="final coverage replay: $(head -1 "$cerr")"
+            return 1
+        fi
+        run "$tdir/coverage-final-gcovr.log" gcovr --root "$TREE" \
+            "${CAMPAIGN_COV_FILTERS[@]}" --json-pretty \
+            --json="$tdir/coverage-final.json" "$cbd"
+        if [ "$(tail -1 "$tdir/coverage-final-gcovr.log")" != '[exit 0]' ] \
+                || [ ! -s "$tdir/coverage-final.json" ]; then
+            CAMPAIGN_COV_ERR='gcovr failed on the final coverage'
+            return 1
+        fi
+    else
+        cp "$tdir/coverage-seed.json" "$tdir/coverage-final.json" || {
+            CAMPAIGN_COV_ERR='cannot copy the seed coverage report'
+            return 1
+        }
+    fi
+    if ! python3 "$ENGINE_DIR/tools/corpus_cov.py" \
+            "$tdir/coverage-seed.json" "${cargs[@]}" --metrics \
+            --prefix seed_cov_ > "$smet" 2>> "$cerr"; then
+        CAMPAIGN_COV_ERR=$(head -1 "$cerr")
+        return 1
+    fi
+    if ! python3 "$ENGINE_DIR/tools/corpus_cov.py" \
+            "$tdir/coverage-final.json" "${cargs[@]}" --metrics \
+            --prefix final_cov_ > "$fmet" 2>> "$cerr"; then
+        CAMPAIGN_COV_ERR=$(head -1 "$cerr")
+        return 1
+    fi
+    # the seed report contributes only its six prefixed metrics; the
+    # final report's excluded_lines/stale_exclusions are the row's
+    COVMET=$(awk -F'\t' '
+        NR == FNR { if ($1 ~ /^seed_cov_/) print; next }
+        $1 ~ /^final_cov_/ || $1 == "excluded_lines" \
+            || $1 == "stale_exclusions" { print }
+        ' "$smet" "$fmet")
+    COV_NONOK=$(awk -F'\t' '$3 != "ok" { print $1 " " $2 " " $3 }' \
+        "$srows" "$qrows" | LC_ALL=C sort -u)
+    local hseed hfinal
+    hseed=$(python3 "$ENGINE_DIR/tools/corpus_cov.py" \
+        "$tdir/coverage-seed.json" "${cargs[@]}" 2>> "$cerr") || {
+        CAMPAIGN_COV_ERR=$(head -1 "$cerr")
+        return 1
+    }
+    hfinal=$(python3 "$ENGINE_DIR/tools/corpus_cov.py" \
+        "$tdir/coverage-final.json" "${cargs[@]}" 2>> "$cerr") || {
+        CAMPAIGN_COV_ERR=$(head -1 "$cerr")
+        return 1
+    }
+    # the human summary a verifier reads to write excluded entries;
+    # the non-ok inputs are listed here, never as findings
+    {
+        echo '== seed corpus =='
+        printf '%s\n' "$hseed"
+        echo '== final corpus =='
+        printf '%s\n' "$hfinal"
+        echo 'non-ok coverage inputs:'
+        if [ -n "$COV_NONOK" ]; then
+            printf '%s\n' "$COV_NONOK" | sed 's/^/  /'
+        else
+            echo '  none'
+        fi
+    } > "$tdir/coverage-summary.txt" || {
+        CAMPAIGN_COV_ERR="cannot write $(status_rel "$tdir/coverage-summary.txt")"
+        return 1
+    }
+    COV_STALE=$(python3 "$ENGINE_DIR/tools/corpus_cov.py" \
+        "$tdir/coverage-final.json" "${cargs[@]}" --stale \
+        | LC_ALL=C sort | awk 'BEGIN { ORS = "" } NR > 1 { printf "; " } { printf "%s", $0 }')
+    if [ -n "$CRIT_FUZZ_GROWTH" ]; then
+        cs=$(awk -F'\t' '$1 == "corpus_seed" { print $2 }' "$met")
+        cf=$(awk -F'\t' '$1 == "corpus_final" { print $2 }' "$met")
+        if [ -n "$CRIT_FUZZ_GROWTH_WAIVED_AT_LINES" ]; then
+            gv=$(python3 "$ENGINE_DIR/tools/corpus_cov.py" \
+                "$tdir/coverage-final.json" "${cargs[@]}" --growth \
+                "$CRIT_FUZZ_GROWTH" --corpus-seed "$cs" \
+                --corpus-final "$cf" --waived-at-lines \
+                "$CRIT_FUZZ_GROWTH_WAIVED_AT_LINES" 2>> "$cerr")
+        else
+            gv=$(python3 "$ENGINE_DIR/tools/corpus_cov.py" \
+                "$tdir/coverage-final.json" "${cargs[@]}" --growth \
+                "$CRIT_FUZZ_GROWTH" --corpus-seed "$cs" \
+                --corpus-final "$cf" 2>> "$cerr")
+        fi
+        if [ -z "$gv" ]; then
+            CAMPAIGN_COV_ERR="growth verdict: $(head -1 "$cerr")"
+            return 1
+        fi
+        COV_GSTATE=${gv%%$'\t'*}
+        COV_GDETAIL=${gv#*$'\t'}
+    fi
+    return 0
+}
+
+# campaign_target <target> <build-err> <fuzz-err> <index> - one
+# fuzz-<target> row: evidence, replay, findings, corpus coverage,
+# summary, metrics, verdict.
 campaign_target() {
-    local t=$1 berr=$2 ferr=$3 row="fuzz-$1"
+    local t=$1 berr=$2 ferr=$3 i=$4 row="fuzz-$1"
     local tdir=$OUT/campaign/$t src=$WORK/campaign/$t
     local res adir=$src/afl/default last
     mkdir -p "$tdir" || {
@@ -353,6 +546,17 @@ campaign_target() {
     findings_n=$(wc -l < "$tdir/findings.jsonl" | tr -d ' ')
     nonok=$(awk -F'\t' '$3 != "ok" { print $1 " " $2 " " $3 }' \
         "$rows" | LC_ALL=C sort)
+    # corpus coverage of the kept corpus on the campaign-cov build;
+    # a target whose coverage cannot be measured is ERROR like any
+    # other failed measurement
+    if ! campaign_coverage "$t" "$i" "$tdir" "$met"; then
+        set_status "$row" ERROR "corpus coverage: $CAMPAIGN_COV_ERR"
+        return
+    fi
+    printf '%s\n' "$COVMET" >> "$met" || {
+        set_status "$row" ERROR 'cannot record metrics'
+        return
+    }
     # which rule ended the run - the wall-clock cap, the no-new-path
     # criterion, or the fuzzer's own exit; the summary's "ended by"
     # line and the stopped_by_cap metric both derive from this
@@ -369,19 +573,23 @@ campaign_target() {
     stopped=0
     [ "$ended" = cap ] && stopped=1
     campaign_summary "$t" "$res" "$met" "$ended" "$findings_n" "$nonok" \
-        "$FUZZ_LOG_PROWS" "$tdir/summary.txt" || {
+        "$FUZZ_LOG_PROWS" "$tdir/summary.txt" "$COV_GSTATE" \
+        "$COV_GDETAIL" "$COV_NONOK" || {
         set_status "$row" ERROR \
             "cannot write $(status_rel "$tdir/summary.txt")"
         return
     }
-    # metrics: the fuzzer stats plus the findings count and the cap flag
+    # metrics: the fuzzer stats, the corpus coverage and the findings
+    # count and the cap flag
     if ! record_metrics < <(cat "$met"; printf 'findings\t%s\nstopped_by_cap\t%s\n' \
             "$findings_n" "$stopped"); then
         set_status "$row" ERROR 'cannot record metrics'
         return
     fi
     # verdict, first match: ERROR cases were handled above; then the
-    # set criteria, then findings, then OK
+    # set criteria, then findings, then OK. A stale exclusion fails
+    # whatever else: a list that no longer matches the code must not
+    # keep widening the criterion silently
     local unmet=''
     if [ -n "$CRIT_FUZZ_NO_NEW_PATH" ] \
             && [ "$swp" -lt "$CRIT_FUZZ_NO_NEW_PATH" ]; then
@@ -391,34 +599,60 @@ campaign_target() {
             && [ "$stb" -lt "$CRIT_FUZZ_STABILITY_BP" ]; then
         unmet="${unmet:+$unmet; }stability ${stb}bp, required ${CRIT_FUZZ_STABILITY} percent"
     fi
+    if [ "$COV_GSTATE" = unmet ] || [ "$COV_GSTATE" = cannot-evaluate ]; then
+        unmet="${unmet:+$unmet; }$COV_GDETAIL"
+    fi
+    if [ -n "$COV_STALE" ]; then
+        unmet="${unmet:+$unmet; }stale exclusion: $COV_STALE"
+    fi
+    local gnote=''
+    [ "$COV_GSTATE" = waived ] && gnote="; $COV_GDETAIL"
     if [ -n "$unmet" ]; then
         [ "$findings_n" -gt 0 ] && unmet="$unmet; $findings_n findings"
         set_status "$row" FAIL "criteria not met: $unmet"
     elif [ "$findings_n" -gt 0 ]; then
         set_status "$row" FINDINGS \
-            "$findings_n findings in target $t"
+            "$findings_n findings in target $t$gnote"
     else
         local cs cf
         cs=$(awk -F'\t' '$1 == "corpus_seed" { print $2 }' "$met")
         cf=$(awk -F'\t' '$1 == "corpus_final" { print $2 }' "$met")
         set_status "$row" OK \
-            "${run_seconds}s, corpus $cs->$cf"
+            "${run_seconds}s, corpus $cs->$cf$gnote"
     fi
 }
 
 # campaign_summary <target> <afl-rc> <metrics-tsv> <ended> <findings-n>
-# <nonok-list> <prows> <out-file> - the plain-text per-target
-# summary: the stop rule in force, the cap, which rule ended the run,
-# the metrics, the criteria and their outcome, the non-ok replay
-# inputs and the reports. Not required to be deterministic.
+# <nonok-list> <prows> <out-file> <growth-state> <growth-detail>
+# <cov-nonok> - the plain-text per-target summary: the stop rule in
+# force, the cap, which rule ended the run, the metrics, the
+# criteria and their outcome, the corpus coverage block, the non-ok
+# replay and coverage inputs and the reports. Not required to be
+# deterministic.
 campaign_summary() {
     local t=$1 res=$2 met=$3 ended=$4 fn=$5 nonok=$6 prows=$7 out=$8
-    local run_seconds swp stb cs cf
+    local gstate=$9 gdetail=${10} covnonok=${11}
+    local run_seconds swp stb cs cf slc slt sbc sbt sfc sft
+    local flc flt fbc fbt ffc fft exc stl covvals
     run_seconds=$(awk -F'\t' '$1 == "run_seconds" { print $2 }' "$met")
     swp=$(awk -F'\t' '$1 == "seconds_without_new_path" { print $2 }' "$met")
     stb=$(awk -F'\t' '$1 == "stability_bp" { print $2 }' "$met")
     cs=$(awk -F'\t' '$1 == "corpus_seed" { print $2 }' "$met")
     cf=$(awk -F'\t' '$1 == "corpus_final" { print $2 }' "$met")
+    covvals=$(awk -F'\t' '
+        { v[$1] = $2 }
+        END {
+            printf "%s %s %s %s %s %s %s %s %s %s %s %s %s %s",
+                v["seed_cov_lines_covered"], v["seed_cov_lines_total"],
+                v["seed_cov_branches_covered"], v["seed_cov_branches_total"],
+                v["seed_cov_functions_covered"], v["seed_cov_functions_total"],
+                v["final_cov_lines_covered"], v["final_cov_lines_total"],
+                v["final_cov_branches_covered"], v["final_cov_branches_total"],
+                v["final_cov_functions_covered"], v["final_cov_functions_total"],
+                v["excluded_lines"], v["stale_exclusions"]
+        }' "$met")
+    read -r slc slt sbc sbt sfc sft flc flt fbc fbt ffc fft exc stl \
+        <<< "$covvals"
     {
         echo "target $t"
         echo "afl-fuzz exit status: $res"
@@ -452,6 +686,25 @@ campaign_summary() {
         else
             echo '  none'
         fi
+        # corpus coverage of the kept corpus - not the cov step's
+        # test coverage; coverage-summary.txt has the per-line lists
+        echo 'corpus coverage (not test coverage):'
+        printf '  seed:  lines %s/%s, branches %s/%s, functions %s/%s\n' \
+            "$slc" "$slt" "$sbc" "$sbt" "$sfc" "$sft"
+        printf '  final: lines %s/%s, branches %s/%s, functions %s/%s\n' \
+            "$flc" "$flt" "$fbc" "$fbt" "$ffc" "$fft"
+        printf '  excluded lines: %s applied, %s stale\n' "$exc" "$stl"
+        if [ -n "$gstate" ]; then
+            printf 'criterion growth (%s): %s\n' "$gstate" "$gdetail"
+        else
+            echo 'criterion growth: not set'
+        fi
+        echo 'non-ok coverage inputs:'
+        if [ -n "$covnonok" ]; then
+            printf '%s\n' "$covnonok" | sed 's/^/  /'
+        else
+            echo '  none'
+        fi
         if [ -n "$prows" ]; then
             echo 'reports:'
             printf '%s\n' "$prows" | while IFS=$'\t' read -r rf rl rc rr _; do
@@ -482,7 +735,7 @@ step_campaign() {
     local i t
     for i in "${!FUZZ_TARGETS[@]}"; do
         t=${FUZZ_TARGETS[$i]}
-        campaign_target "$t" "$berr" "$ferr"
+        campaign_target "$t" "$berr" "$ferr" "$i"
     done
     step_provenance
 }

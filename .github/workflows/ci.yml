@@ -45,6 +45,7 @@ jobs:
           test "$rc" -eq 1
           grep -E '^fuzz-def-fuzz +(FINDINGS|FAIL)' "$RUNNER_TEMP/campaign-out/status.txt"
           grep -q 'defects/defects.c' "$RUNNER_TEMP/campaign-out/campaign/def-fuzz/findings.jsonl"
+          test -f "$RUNNER_TEMP/campaign-out/campaign/def-fuzz/coverage-summary.txt"
 
       - name: Upload evidence
         if: always()

@@ -146,6 +146,6 @@ The engine never writes to `--vav`. The verifier decides what to keep: new queue
 - **Arguments that belong to the caller are not fuzzer input.** Let the fuzzer choose them only among values a real caller passes.
 - **Reset all state on every call.** The fuzzer runs the harness many times in one process; leftovers show as low stability.
 
-### What a campaign does not judge yet
+### Corpus coverage and the growth criterion
 
-Coverage of the code by the final corpus, and its growth against the seed corpus, are not measured (`docs/limitations.md`).
+TODO(lead)

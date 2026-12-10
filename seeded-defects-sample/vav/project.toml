@@ -11,3 +11,4 @@ harness = ["fuzz/def-fuzz/harness.c"]
 link = "locker_defects"
 corpus = "fuzz/def-fuzz/corpus"
 crashes = "fuzz/def-fuzz/crashes"
+functions = ["def_fuzz_read"]

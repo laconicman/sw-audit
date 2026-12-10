@@ -16,7 +16,7 @@ Two commands are not steps: `record` saves the deterministic summaries of a fini
 
 `ingest` is the third non-step command: where the platform runs the tools in its own CI jobs, `ingest --from DIR` reads the reports those jobs published - as `project.toml`'s `[[ingest]]` entries describe them - and produces the same records and `run.json` an `all` run would, without ever sealing the output (see `docs/ingest.md`).
 
-`campaign` is the fourth non-step command: `campaign --tree DIR --vav DIR --out DIR` runs AFL++ fuzzing on the declared `[[fuzz]]` targets, keeps the fuzzer's evidence under `<out>/campaign/<target>/` and judges each target's run against the `[criteria.fuzz]` thresholds of `policy.toml` and the `FUZZ_MAX_SECONDS` cap (see `docs/fuzzing.md`). Its `--out` must be absent or empty and is never sealed - `record`/`compare` refuse it, and every other command refuses an `--out` that holds a campaign run.
+`campaign` is the fourth non-step command: `campaign --tree DIR --vav DIR --out DIR` runs AFL++ fuzzing on the declared `[[fuzz]]` targets, keeps the fuzzer's evidence under `<out>/campaign/<target>/` and judges each target's run against the `[criteria.fuzz]` thresholds of `policy.toml` and the `FUZZ_MAX_SECONDS` cap (see `docs/fuzzing.md`). It also measures the corpus coverage of the kept inputs on a separate coverage build - corpus coverage, not the `cov` step's test coverage - and applies the `growth`/`growth_waived_at_lines`/`excluded` criteria of the same table. Its `--out` must be absent or empty and is never sealed - `record`/`compare` refuse it, and every other command refuses an `--out` that holds a campaign run.
 
 ## The six paths
 
@@ -113,6 +113,7 @@ tools/fuzz_replay.py      corpus/crash input replay, one process each
 tools/fuzz_findings.py    sanitizer report entries -> findings rows
 tools/fuzz_campaign.py    afl-fuzz over the [[fuzz]] targets, N at a time
 tools/fuzz_stats.py       fuzzer_stats/plot_data -> campaign metrics
+tools/corpus_cov.py       gcovr JSON -> corpus coverage metrics, growth verdict
 tools/project_config.py  project.toml loader (Python >= 3.11, stdlib only)
 tools/policy_config.py   policy.toml loader (Python >= 3.11, stdlib only)
 tools/accepted_config.py accepted.toml loader (Python >= 3.11, stdlib only)

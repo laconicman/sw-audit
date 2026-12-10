@@ -355,7 +355,7 @@ class CampaignGuardTest(EngineTestCase):
 @unittest.skipUnless(tools_on_path(list(AFL_TOOLS))
                      and tools_on_path(["gcc", "g++", "clang",
                                         "clang++", "cmake", "make",
-                                        "python3"]),
+                                        "python3", "gcov", "gcovr"]),
                      "AFL++ toolchain not on PATH")
 class CampaignRunTest(EngineTestCase):
     """The campaign flow end to end with a stub afl-fuzz: builds are
@@ -740,6 +740,156 @@ corpus = "fuzz/clean/corpus"
         self.assertIn("swa-fuzz-demo", stub)
         self.assertIn("swa-fuzz-clean", stub)
 
+    def test_growth_met_and_coverage_metrics(self):
+        # growth = 2: the stub's corpus 30 >= 2*5 -> met; the row
+        # carries the corpus coverage metrics and evidence, and the
+        # cov step's own outputs stay absent - corpus coverage is
+        # not test coverage
+        r = self.run_campaign(
+            "clean",
+            policy="[criteria.fuzz]\nno_new_path_seconds = 100\n"
+                   "growth = 2\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["fuzz-demo"][0], "OK", rows["fuzz-demo"])
+        rec = json.loads(read_text(os.path.join(
+            self.out, "records", "fuzz-demo.json")))
+        metrics = rec.get("metrics", {})
+        for name in ("seed_cov_lines_covered", "seed_cov_lines_total",
+                     "seed_cov_branches_covered",
+                     "seed_cov_branches_total",
+                     "seed_cov_functions_covered",
+                     "seed_cov_functions_total",
+                     "final_cov_lines_covered",
+                     "final_cov_lines_total",
+                     "final_cov_branches_covered",
+                     "final_cov_branches_total",
+                     "final_cov_functions_covered",
+                     "final_cov_functions_total",
+                     "excluded_lines", "stale_exclusions"):
+            self.assertIn(name, metrics)
+        self.assertGreater(int(metrics["final_cov_lines_total"]), 0)
+        tdir = os.path.join(self.out, "campaign", "demo")
+        for f in ("coverage-seed.json", "coverage-final.json",
+                  "coverage-summary.txt"):
+            self.assertTrue(os.path.isfile(os.path.join(tdir, f)), f)
+        summary = read_text(os.path.join(tdir, "summary.txt"))
+        self.assertIn("corpus coverage", summary)
+        self.assertIn("criterion growth (met)", summary)
+        # the campaign never writes the cov step's outputs
+        self.assertFalse(os.path.exists(
+            os.path.join(self.out, "coverage")))
+        self.assertFalse(os.path.exists(
+            os.path.join(self.out, "records", "cov.json")))
+
+    def test_growth_unmet_fails(self):
+        # growth = 7 needs 35 > the stub's corpus 30: FAIL naming
+        # the measured ratio and the growth
+        r = self.run_campaign(
+            "clean",
+            policy="[criteria.fuzz]\nno_new_path_seconds = 100\n"
+                   "growth = 7\n")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["fuzz-demo"][0], "FAIL")
+        self.assertIn("corpus 30/5", rows["fuzz-demo"][1])
+        self.assertIn("growth 7", rows["fuzz-demo"][1])
+
+    def test_growth_waived_by_lines(self):
+        # growth unmet but growth_waived_at_lines = 0: any measured
+        # line coverage waives it; the detail says waived
+        r = self.run_campaign(
+            "clean",
+            policy="[criteria.fuzz]\nno_new_path_seconds = 100\n"
+                   "growth = 7\n"
+                   "growth_waived_at_lines = 0\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["fuzz-demo"][0], "OK", rows["fuzz-demo"])
+        self.assertIn("growth waived", rows["fuzz-demo"][1])
+
+    def test_growth_waiver_not_reached_fails(self):
+        # waived_at_lines = 100 needs every line covered; main() of
+        # the tree is never run by the harness, so the waiver cannot
+        # be reached and the row FAILs with the waiver detail
+        r = self.run_campaign(
+            "clean",
+            policy="[criteria.fuzz]\nno_new_path_seconds = 100\n"
+                   "growth = 7\n"
+                   "growth_waived_at_lines = 100\n")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["fuzz-demo"][0], "FAIL")
+        self.assertIn("waiver", rows["fuzz-demo"][1])
+
+    def test_stale_exclusion_fails(self):
+        # an excluded line that is not an instrumented line is stale:
+        # the row FAILs naming it, whatever else the run showed
+        policy = ("[criteria.fuzz]\nno_new_path_seconds = 100\n"
+                  "[[criteria.fuzz.excluded]]\n"
+                  'target = "demo"\n'
+                  'file = "src/lib.c"\n'
+                  "line = 1\n"
+                  'reason = "not a real line"\n')
+        r = self.run_campaign("clean", policy=policy)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["fuzz-demo"][0], "FAIL")
+        self.assertIn("stale exclusion", rows["fuzz-demo"][1])
+        self.assertIn("src/lib.c:1", rows["fuzz-demo"][1])
+
+    def test_functions_restrict_the_denominator(self):
+        # functions = ["demo_sum"]: only that function's lines are
+        # the denominator - one function, its lines only
+        toml = read_text(os.path.join(self.vav, "project.toml"))
+        write_file(os.path.join(self.vav, "project.toml"),
+                   toml.replace('corpus = "fuzz/demo/corpus"\n',
+                                'corpus = "fuzz/demo/corpus"\n'
+                                'functions = ["demo_sum"]\n'))
+        r = self.run_campaign(
+            "clean",
+            policy="[criteria.fuzz]\nno_new_path_seconds = 100\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["fuzz-demo"][0], "OK", rows["fuzz-demo"])
+        rec = json.loads(read_text(os.path.join(
+            self.out, "records", "fuzz-demo.json")))
+        metrics = rec.get("metrics", {})
+        self.assertEqual(metrics.get("final_cov_functions_total"), 1)
+        self.assertEqual(metrics.get("final_cov_functions_covered"), 1)
+        self.assertGreater(int(metrics.get("final_cov_lines_total")), 0)
+
+    def test_declared_function_absent_is_error(self):
+        # a declared function the report does not carry is an ERROR
+        # naming it - the denominator cannot be measured
+        toml = read_text(os.path.join(self.vav, "project.toml"))
+        write_file(os.path.join(self.vav, "project.toml"),
+                   toml.replace('corpus = "fuzz/demo/corpus"\n',
+                                'corpus = "fuzz/demo/corpus"\n'
+                                'functions = ["no_such_fn"]\n'))
+        r = self.run_campaign(
+            "clean",
+            policy="[criteria.fuzz]\nno_new_path_seconds = 100\n")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["fuzz-demo"][0], "ERROR")
+        self.assertIn("no_such_fn", rows["fuzz-demo"][1])
+
+    def test_coverage_build_failure_errors_targets(self):
+        # CC/CXX reach only the campaign-cov build - the fuzzer and
+        # replay builds name their compilers: a broken default
+        # compiler fails every fuzz-<target> row
+        r = self.run_campaign(
+            "clean",
+            env_extra={"CC": "/nonexistent-cc",
+                       "CXX": "/nonexistent-cxx"})
+        self.assertEqual(r.returncode, 2, r.stderr)
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["selfcheck"][0], "OK")
+        self.assertEqual(rows["fuzz-demo"][0], "ERROR")
+        self.assertIn("coverage build failed",
+                      rows["fuzz-demo"][1])
+
     def test_real_campaign_finds_d11(self):
         # the genuine fuzzer on the sample: D11 must be found within
         # the cap. No stub on PATH here - run_engine inherits the
@@ -762,6 +912,16 @@ corpus = "fuzz/clean/corpus"
         findings = read_text(os.path.join(
             out, "campaign", "def-fuzz", "findings.jsonl"))
         self.assertIn("defects/defects.c", findings)
+        # the corpus coverage denominator is def_fuzz_read alone:
+        # one matched function and a non-empty line count
+        rec = json.loads(read_text(os.path.join(
+            out, "records", "fuzz-def-fuzz.json")))
+        metrics = rec.get("metrics", {})
+        self.assertGreater(int(metrics.get("final_cov_lines_total", 0)),
+                           0)
+        self.assertEqual(metrics.get("final_cov_functions_total"), 1)
+        self.assertTrue(os.path.isfile(os.path.join(
+            out, "campaign", "def-fuzz", "coverage-summary.txt")))
 
 
 if __name__ == "__main__":
