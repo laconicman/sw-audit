@@ -36,9 +36,14 @@ _CHECK_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 # Harness entries are C/C++ source paths under --vav; link is the
 # CMake library target the harness links to, written into a generated
 # CMake file as data, so it is held to CMake's target-name alphabet.
+# functions names the functions a campaign's corpus coverage is
+# measured against: a C identifier, or C++-style qualified segments
+# (scope ::, ~ for destructors) - no signature, no spaces.
 _FUZZ_HARNESS_RE = re.compile(r"[A-Za-z0-9_./+-]+\.(?:c|cc|cpp|cxx)")
 _FUZZ_LINK_RE = re.compile(
     r"[A-Za-z_][A-Za-z0-9_.+-]*(::[A-Za-z0-9_.+-]+)*")
+_FUZZ_FUNCTION_RE = re.compile(
+    r"[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_~][A-Za-z0-9_]*)*")
 # A project name is path-like segments of [A-Za-z0-9_.-]; no empty
 # segments, no leading/trailing slash. The ".." component is rejected
 # separately below.
@@ -155,10 +160,10 @@ def _check_fuzz(path, value):
         keys = set(entry)
         if not {"target", "harness", "link", "corpus"} <= keys \
                 or not keys <= {"target", "harness", "link", "corpus",
-                                "crashes", "dict"}:
+                                "crashes", "dict", "functions"}:
             _err(path, f"fuzz: entry {i} must have the keys target, "
                        "harness, link, corpus and optional crashes, "
-                       "dict")
+                       "dict, functions")
         target = entry["target"]
         if not isinstance(target, str) \
                 or not _CHECK_NAME_RE.fullmatch(target):
@@ -201,9 +206,25 @@ def _check_fuzz(path, value):
             if any(ord(c) < 32 or ord(c) == 127 for c in dictionary):
                 _err(path, f"fuzz: dict {dictionary!r} contains a "
                            "control character")
+        functions = entry.get("functions")
+        if functions is not None:
+            if not isinstance(functions, list) or not functions:
+                _err(path, f"fuzz: target '{target}' functions must "
+                           "be a non-empty list")
+            fseen = set()
+            for fn in functions:
+                if not isinstance(fn, str) \
+                        or not _FUZZ_FUNCTION_RE.fullmatch(fn):
+                    _err(path, f"fuzz: target '{target}' function "
+                               f"{fn!r} is not a valid name")
+                if fn in fseen:
+                    _err(path, f"fuzz: target '{target}' duplicate "
+                               f"function '{fn}'")
+                fseen.add(fn)
         out.append({"target": target, "harness": harness,
                     "link": link, "corpus": corpus,
-                    "crashes": crashes, "dict": dictionary})
+                    "crashes": crashes, "dict": dictionary,
+                    "functions": functions})
     return out
 
 
@@ -280,6 +301,12 @@ def emit(cfg):
         f"FUZZ_CORPORA={_array([e['corpus'] for e in cfg['fuzz']])}\n"
         f"FUZZ_CRASHES={_array([e['crashes'] or '' for e in cfg['fuzz']])}\n"
         f"FUZZ_DICTS={_array([e['dict'] or '' for e in cfg['fuzz']])}\n"
+        # functions is a per-target list; it is emitted comma-joined
+        # (the name alphabet has no comma) for corpus_cov.py's
+        # --functions a,b,... form, '' when the target declares none
+        f"FUZZ_FUNCTIONS={_array([','.join(e['functions'])
+                                 if e['functions'] else ''
+                                 for e in cfg['fuzz']])}\n"
     )
 
 
@@ -314,6 +341,8 @@ def show(cfg):
             line += ", crashes = %s" % json.dumps(e["crashes"])
         if e["dict"] is not None:
             line += ", dict = %s" % json.dumps(e["dict"])
+        if e["functions"] is not None:
+            line += ", functions = %s" % _toml_list(e["functions"])
         out += line + "}\n"
     return out
 

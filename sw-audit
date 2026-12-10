@@ -294,12 +294,19 @@ cfg=$(python3 "$ENGINE_DIR/tools/project_config.py" "$PDESC" \
 eval "$cfg"
 [ -n "${PROJECT_NAME:-}" ] || die "project description gave no name"
 
-# [criteria.fuzz] required names must be declared [[fuzz]] targets -
-# for every command, so a typo fails before any step runs
+# [criteria.fuzz] required names and [[criteria.fuzz.excluded]]
+# targets must be declared [[fuzz]] targets - for every command, so
+# a typo fails before any step runs
 for r in "${CRIT_FUZZ_REQUIRED[@]}"; do
     case " ${FUZZ_TARGETS[*]} " in
         *" $r "*) ;;
         *) die "criteria.fuzz.required: '$r' is not a declared [[fuzz]] target" ;;
+    esac
+done
+for r in "${CRIT_FUZZ_EXCLUDED_TARGETS[@]}"; do
+    case " ${FUZZ_TARGETS[*]} " in
+        *" $r "*) ;;
+        *) die "criteria.fuzz.excluded: '$r' is not a declared [[fuzz]] target" ;;
     esac
 done
 # analyse dirs must exist inside the tree (the loader already rejected

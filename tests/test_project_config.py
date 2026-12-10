@@ -56,7 +56,7 @@ class ConfigTest(unittest.TestCase):
             "INGEST_CHECKS=()\nINGEST_FORMATS=()\nINGEST_REPORTS=()\n"
             "INGEST_TOOLS=()\nINGEST_SAME_AS=()\n"
             "FUZZ_TARGETS=()\nFUZZ_LINKS=()\nFUZZ_CORPORA=()\n"
-            "FUZZ_CRASHES=()\nFUZZ_DICTS=()\n")
+            "FUZZ_CRASHES=()\nFUZZ_DICTS=()\nFUZZ_FUNCTIONS=()\n")
         self.assertEqual(r.stderr, "")
         r = self.run_cfg(path, "--show")
         self.assertEqual(r.returncode, 0, r.stderr)

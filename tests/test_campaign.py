@@ -313,6 +313,22 @@ class CampaignGuardTest(EngineTestCase):
                     "sw-audit: criteria.fuzz.required: 'ghost' is not "
                     "a declared [[fuzz]] target", r.stderr)
 
+    def test_excluded_target_not_declared_dies_for_all_commands(self):
+        self.write_policy(
+            "[criteria.fuzz]\nno_new_path_seconds = 5\n\n"
+            "[[criteria.fuzz.excluded]]\ntarget = \"ghost\"\n"
+            "file = \"src/lib.c\"\nline = 3\nreason = \"r\"\n")
+        for cmd in ("all", "campaign", "versions"):
+            with self.subTest(cmd=cmd):
+                out = os.path.join(self.td.name, "out-" + cmd)
+                work = os.path.join(self.td.name, "work-" + cmd)
+                r = self.run_engine(cmd, *io_args(
+                    self.tree, self.vav, out, work))
+                self.assertEqual(r.returncode, 2)
+                self.assertIn(
+                    "sw-audit: criteria.fuzz.excluded: 'ghost' is not "
+                    "a declared [[fuzz]] target", r.stderr)
+
     def test_campaign_refuses_used_out(self):
         self.write_policy(
             "[criteria.fuzz]\nno_new_path_seconds = 5\n")

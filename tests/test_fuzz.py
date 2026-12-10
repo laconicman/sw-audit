@@ -217,6 +217,48 @@ corpus = "c2"
             '[[fuzz]]\ntarget = "a"\nharness = []\n'
             'link = "l"\ncorpus = "c"\n')
 
+    def test_valid_functions(self):
+        r = self.run_cfg(FUZZ_TOML.replace(
+            'corpus = "fuzz/demo/corpus"\n',
+            'corpus = "fuzz/demo/corpus"\n'
+            'functions = ["demo_sum", "ns::helper", '
+            '"Locker::~Locker"]\n'))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("FUZZ_FUNCTIONS=('demo_sum,ns::helper,"
+                      "Locker::~Locker')\n", r.stdout)
+        r = self.run_cfg(FUZZ_TOML.replace(
+            'corpus = "fuzz/demo/corpus"\n',
+            'corpus = "fuzz/demo/corpus"\n'
+            'functions = ["demo_sum", "ns::helper"]\n'), "--show")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('functions = ["demo_sum", "ns::helper"]',
+                      r.stdout)
+        # absent functions emits the empty placeholder
+        r = self.run_cfg(FUZZ_TOML)
+        self.assertIn("FUZZ_FUNCTIONS=('')\n", r.stdout)
+        # a second target without functions keeps the arrays aligned
+        r = self.run_cfg(FUZZ_TOML + """
+[[fuzz]]
+target = "other"
+harness = ["h.c"]
+link = "l"
+corpus = "c"
+functions = ["f"]
+""")
+        self.assertIn("FUZZ_FUNCTIONS=('' f)\n", r.stdout)
+
+    def test_bad_functions(self):
+        for val in ("demo_sum", 5, [], [""], ["a b"], ["a,b"],
+                    ["9x"], ["a::"], ["::b"], ["a:::b"], ["a::b c"],
+                    ["demo_sum", "demo_sum"], ["f()"], ["a~b"]):
+            lit = ("[%s]" % ", ".join('"%s"' % v for v in val)
+                   if isinstance(val, list)
+                   else repr(val) if not isinstance(val, str)
+                   else '"%s"' % val)
+            self.check_invalid(
+                '[[fuzz]]\ntarget = "a"\nharness = ["h.c"]\n'
+                'link = "l"\ncorpus = "c"\nfunctions = %s\n' % lit)
+
 
 class OverlayTest(unittest.TestCase):
     """fuzz_overlay.py: the generated CMakeLists carries the tree,

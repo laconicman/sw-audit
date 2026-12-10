@@ -49,7 +49,10 @@ class PolicyConfigTest(unittest.TestCase):
             "SCOPE_UNTESTED=()\n"
             "CRIT_FUZZ_NO_NEW_PATH=''\nCRIT_FUZZ_STABILITY=''\n"
             "CRIT_FUZZ_STABILITY_BP=''\n"
-            "CRIT_FUZZ_REQUIRED=()\n")
+            "CRIT_FUZZ_REQUIRED=()\n"
+            "CRIT_FUZZ_GROWTH=''\n"
+            "CRIT_FUZZ_GROWTH_WAIVED_AT_LINES=''\n"
+            "CRIT_FUZZ_EXCLUDED_TARGETS=()\n")
         self.assertEqual(r.stderr, "")
         r = self.run_cfg(path, "--show")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -61,7 +64,10 @@ class PolicyConfigTest(unittest.TestCase):
             "criteria.coverage.functions = not set\n"
             "criteria.fuzz.no_new_path_seconds = not set\n"
             "criteria.fuzz.stability = not set\n"
-            "criteria.fuzz.required = []\n")
+            "criteria.fuzz.growth = not set\n"
+            "criteria.fuzz.growth_waived_at_lines = not set\n"
+            "criteria.fuzz.required = []\n"
+            "criteria.fuzz.excluded = []\n")
 
     def test_minimal(self):
         path = self.write_toml(
@@ -76,7 +82,10 @@ class PolicyConfigTest(unittest.TestCase):
             "SCOPE_UNTESTED=(locker-app)\n"
             "CRIT_FUZZ_NO_NEW_PATH=''\nCRIT_FUZZ_STABILITY=''\n"
             "CRIT_FUZZ_STABILITY_BP=''\n"
-            "CRIT_FUZZ_REQUIRED=()\n")
+            "CRIT_FUZZ_REQUIRED=()\n"
+            "CRIT_FUZZ_GROWTH=''\n"
+            "CRIT_FUZZ_GROWTH_WAIVED_AT_LINES=''\n"
+            "CRIT_FUZZ_EXCLUDED_TARGETS=()\n")
         r = self.run_cfg(path, "--show")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(
@@ -89,7 +98,10 @@ class PolicyConfigTest(unittest.TestCase):
             'criteria.coverage.functions = not set\n'
             'criteria.fuzz.no_new_path_seconds = not set\n'
             'criteria.fuzz.stability = not set\n'
-            'criteria.fuzz.required = []\n')
+            'criteria.fuzz.growth = not set\n'
+            'criteria.fuzz.growth_waived_at_lines = not set\n'
+            'criteria.fuzz.required = []\n'
+            'criteria.fuzz.excluded = []\n')
 
     def test_empty_scope_table(self):
         path = self.write_toml("[scope]\n")
@@ -101,7 +113,10 @@ class PolicyConfigTest(unittest.TestCase):
             "SCOPE_UNTESTED=()\n"
             "CRIT_FUZZ_NO_NEW_PATH=''\nCRIT_FUZZ_STABILITY=''\n"
             "CRIT_FUZZ_STABILITY_BP=''\n"
-            "CRIT_FUZZ_REQUIRED=()\n")
+            "CRIT_FUZZ_REQUIRED=()\n"
+            "CRIT_FUZZ_GROWTH=''\n"
+            "CRIT_FUZZ_GROWTH_WAIVED_AT_LINES=''\n"
+            "CRIT_FUZZ_EXCLUDED_TARGETS=()\n")
 
     def test_unknown_top_level_key_rejected(self):
         r = self.run_cfg(self.write_toml(
@@ -184,7 +199,10 @@ class PolicyConfigTest(unittest.TestCase):
             "SCOPE_UNTESTED=()\n"
             "CRIT_FUZZ_NO_NEW_PATH=''\nCRIT_FUZZ_STABILITY=''\n"
             "CRIT_FUZZ_STABILITY_BP=''\n"
-            "CRIT_FUZZ_REQUIRED=()\n")
+            "CRIT_FUZZ_REQUIRED=()\n"
+            "CRIT_FUZZ_GROWTH=''\n"
+            "CRIT_FUZZ_GROWTH_WAIVED_AT_LINES=''\n"
+            "CRIT_FUZZ_EXCLUDED_TARGETS=()\n")
         r = self.run_cfg(path, "--show")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(
@@ -195,7 +213,10 @@ class PolicyConfigTest(unittest.TestCase):
             "criteria.coverage.functions = not set\n"
             "criteria.fuzz.no_new_path_seconds = not set\n"
             "criteria.fuzz.stability = not set\n"
-            "criteria.fuzz.required = []\n")
+            "criteria.fuzz.growth = not set\n"
+            "criteria.fuzz.growth_waived_at_lines = not set\n"
+            "criteria.fuzz.required = []\n"
+            "criteria.fuzz.excluded = []\n")
 
     def test_criteria_show_normalises_numbers(self):
         # 100.0 and 100 print the same; a non-integral float prints by
@@ -324,6 +345,162 @@ class PolicyConfigTest(unittest.TestCase):
             "[criteria.fuzz]\nrequired = [\"a\", \"a\"]\n"))
         self.assertEqual(r.returncode, 2)
         self.assertIn("criteria.fuzz.required", r.stderr)
+
+    def test_criteria_fuzz_growth_emit_and_show(self):
+        path = self.write_toml(
+            "[criteria.fuzz]\ngrowth = 2.0\n"
+            "growth_waived_at_lines = 90\n")
+        r = self.run_cfg(path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("CRIT_FUZZ_GROWTH=2\n", r.stdout)
+        self.assertIn("CRIT_FUZZ_GROWTH_WAIVED_AT_LINES=90\n",
+                      r.stdout)
+        self.assertIn("CRIT_FUZZ_EXCLUDED_TARGETS=()\n", r.stdout)
+        r = self.run_cfg(path, "--show")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("criteria.fuzz.growth = 2\n", r.stdout)
+        self.assertIn("criteria.fuzz.growth_waived_at_lines = 90\n",
+                      r.stdout)
+        self.assertIn("criteria.fuzz.excluded = []\n", r.stdout)
+
+    def test_criteria_fuzz_growth_rejected(self):
+        bad = [
+            # growth: bool, string, below 1, nan, inf
+            '[criteria.fuzz]\ngrowth = true\n',
+            '[criteria.fuzz]\ngrowth = "2"\n',
+            '[criteria.fuzz]\ngrowth = 0.9\n',
+            '[criteria.fuzz]\ngrowth = 0\n',
+            '[criteria.fuzz]\ngrowth = -1\n',
+            '[criteria.fuzz]\ngrowth = nan\n',
+            '[criteria.fuzz]\ngrowth = inf\n',
+            # growth_waived_at_lines: bool, string, out of range
+            '[criteria.fuzz]\ngrowth = 2\n'
+            'growth_waived_at_lines = false\n',
+            '[criteria.fuzz]\ngrowth = 2\n'
+            'growth_waived_at_lines = "90"\n',
+            '[criteria.fuzz]\ngrowth = 2\n'
+            'growth_waived_at_lines = -0.5\n',
+            '[criteria.fuzz]\ngrowth = 2\n'
+            'growth_waived_at_lines = 100.1\n',
+            # growth_waived_at_lines without growth
+            '[criteria.fuzz]\ngrowth_waived_at_lines = 90\n',
+        ]
+        for text in bad:
+            with self.subTest(text=text):
+                r = self.run_cfg(self.write_toml(text))
+                self.assertEqual(r.returncode, 2, text)
+                self.assertIn("verifier policy", r.stderr)
+
+    def test_criteria_fuzz_excluded_emit_and_show(self):
+        path = self.write_toml(
+            '[criteria.fuzz]\ngrowth = 2\n\n'
+            '[[criteria.fuzz.excluded]]\n'
+            'target = "demo"\nfile = "src/lib.c"\nline = 12\n'
+            'reason = "unreachable with the caller args"\n\n'
+            '[[criteria.fuzz.excluded]]\n'
+            'target = "other"\nfile = "src/x.c"\nline = 40\n'
+            'reason = "defensive branch"\n')
+        r = self.run_cfg(path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("CRIT_FUZZ_EXCLUDED_TARGETS=(demo other)\n",
+                      r.stdout)
+        r = self.run_cfg(path, "--show")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(
+            'criteria.fuzz.excluded[0] = {target = "demo", '
+            'file = "src/lib.c", line = 12, reason = "unreachable '
+            'with the caller args"}\n', r.stdout)
+        self.assertIn(
+            'criteria.fuzz.excluded[1] = {target = "other", '
+            'file = "src/x.c", line = 40, reason = "defensive '
+            'branch"}\n', r.stdout)
+
+    def test_criteria_fuzz_excluded_rejected(self):
+        entry = ('[[criteria.fuzz.excluded]]\ntarget = "demo"\n'
+                 'file = "src/lib.c"\nline = 12\nreason = "r"\n')
+        bad = [
+            # excluded not a list of tables
+            '[criteria.fuzz]\nexcluded = 1\n',
+            '[criteria.fuzz]\nexcluded = ["x"]\n',
+            # entry key set: missing and unknown
+            '[criteria.fuzz]\n'
+            '[[criteria.fuzz.excluded]]\ntarget = "demo"\n'
+            'file = "src/lib.c"\nline = 12\n',
+            entry + 'bogus = 1\n',
+            # target: bad type, bad name
+            entry.replace('target = "demo"', 'target = 1'),
+            entry.replace('target = "demo"', 'target = "Demo"'),
+            entry.replace('target = "demo"', 'target = "a_b"'),
+            # file: bad type, absolute, dot components
+            entry.replace('file = "src/lib.c"', 'file = 1'),
+            entry.replace('file = "src/lib.c"', 'file = "/abs"'),
+            entry.replace('file = "src/lib.c"', 'file = "../x"'),
+            entry.replace('file = "src/lib.c"', 'file = "a//b"'),
+            # line: bool, float, string, zero, negative
+            entry.replace('line = 12', 'line = true'),
+            entry.replace('line = 12', 'line = 1.5'),
+            entry.replace('line = 12', 'line = "12"'),
+            entry.replace('line = 12', 'line = 0'),
+            entry.replace('line = 12', 'line = -2'),
+            # reason: missing covered above; empty, non-string,
+            # control characters
+            entry.replace('reason = "r"', 'reason = ""'),
+            entry.replace('reason = "r"', 'reason = 1'),
+            entry.replace('reason = "r"', 'reason = "a\\nb"'),
+            entry.replace('reason = "r"', 'reason = "a\\tb"'),
+            # duplicate (target, file, line)
+            entry + entry,
+        ]
+        for text in bad:
+            with self.subTest(text=text[:80]):
+                r = self.run_cfg(self.write_toml(text))
+                self.assertEqual(r.returncode, 2, text)
+                self.assertIn("verifier policy", r.stderr)
+
+    def test_criteria_fuzz_excluded_same_line_other_target_ok(self):
+        # the same file:line under a different target is a different
+        # entry - only (target, file, line) triples must be unique
+        path = self.write_toml(
+            '[[criteria.fuzz.excluded]]\ntarget = "a"\n'
+            'file = "src/lib.c"\nline = 12\nreason = "r"\n\n'
+            '[[criteria.fuzz.excluded]]\ntarget = "b"\n'
+            'file = "src/lib.c"\nline = 12\nreason = "r"\n')
+        r = self.run_cfg(path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("CRIT_FUZZ_EXCLUDED_TARGETS=(a b)\n", r.stdout)
+
+    def test_write_excluded_tsv(self):
+        path = self.write_toml(
+            '[[criteria.fuzz.excluded]]\ntarget = "demo"\n'
+            'file = "src/lib.c"\nline = 12\n'
+            'reason = "unreachable; with: punctuation"\n\n'
+            '[[criteria.fuzz.excluded]]\ntarget = "other"\n'
+            'file = "src/x.c"\nline = 40\nreason = "r2"\n')
+        tsv = os.path.join(self.dir, "excluded.tsv")
+        r = self.run_cfg(path, "--write-excluded", tsv)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout, "")
+        with open(tsv, encoding="utf-8") as fh:
+            self.assertEqual(
+                fh.read(),
+                "demo\tsrc/lib.c\t12\tunreachable; with: punctuation\n"
+                "other\tsrc/x.c\t40\tr2\n")
+
+    def test_write_excluded_absent_policy_writes_empty(self):
+        tsv = os.path.join(self.dir, "excluded.tsv")
+        r = self.run_cfg(os.path.join(self.dir, "nope.toml"),
+                         "--write-excluded", tsv)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(tsv, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "")
+
+    def test_write_excluded_bad_policy_rejected(self):
+        path = self.write_toml(
+            '[criteria.fuzz]\nexcluded = 1\n')
+        r = self.run_cfg(path, "--write-excluded",
+                         os.path.join(self.dir, "x.tsv"))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("verifier policy", r.stderr)
 
 
 if __name__ == "__main__":
