@@ -123,6 +123,8 @@ The time without a new path is computed as the fuzzer's last update minus its la
 | `timeouts` | executions over the fuzzer's own time limit. A large number beside few crashes is the core dump symptom described above |
 | `findings` | findings of the replay, the number the verdict uses |
 
+The metrics are those the installed AFL++ writes. `timeouts` and `crashing_execs` come from fields AFL++ 4.09c does not have yet (4.33c does); with such a version they are absent from the record, never reported as zero.
+
 ### Verdicts
 
 - `ERROR` - the campaign did not happen for this target: it did not build, the fuzzer did not start (an unusable seed corpus or dictionary, for one), or it left no statistics the engine understands;
