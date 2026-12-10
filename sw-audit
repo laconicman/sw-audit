@@ -3,6 +3,7 @@
 #
 # usage: sw-audit <command> --tree DIR --vav DIR --out DIR [--work DIR]
 #        sw-audit ingest --tree DIR --vav DIR --from DIR --out DIR
+#        sw-audit campaign --tree DIR --vav DIR --out DIR [--work DIR]
 #        sw-audit record|compare --out DIR --ref DIR
 #
 # Seven independent locations, none derived from another:
