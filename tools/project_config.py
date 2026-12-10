@@ -213,7 +213,7 @@ def _check_cmake_args(path, value):
         if not m:
             _err(path, f"cmake_args: '{item}' is not "
                        "-D<name>[:<type>]=<value>")
-        if m.group(1).startswith("CMAKE_"):
+        if m.group(1).startswith(("CMAKE_", "SWA_")):
             _err(path, f"cmake_args: '{m.group(1)}' is reserved "
                        "for the engine")
         out.append(item)

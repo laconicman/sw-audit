@@ -175,9 +175,13 @@ class ConfigTest(unittest.TestCase):
             'cmake_args = ["-DBAD-NAME=x"]',
             'cmake_args = ["-DNAME:NOSUCHTYPE=x"]',
             'cmake_args = ["-DNAME"]',
-            # CMAKE_* is the engine's namespace
+            # CMAKE_* and SWA_* are the engine's namespaces
             'cmake_args = ["-DCMAKE_BUILD_TYPE=Debug"]',
             'cmake_args = ["-DCMAKE_C_FLAGS=-O0"]',
+            'cmake_args = ["-DSWA_TREE=/x"]',
+            'cmake_args = ["-DSWA_VAV=/x"]',
+            'cmake_args = ["-DSWA_DRIVER=/x"]',
+            'cmake_args = ["-DSWA_X=1"]',
         ]
         for text in bad:
             with self.subTest(text=text):

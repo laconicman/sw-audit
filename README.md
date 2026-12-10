@@ -143,7 +143,7 @@ analyse = ["src", "include"]         # required: dirs inside --tree for coverage
 cmake_args = ["-DFOO=ON"]            # optional: extra cmake arguments, literal strings
 ```
 
-`analyse` entries are plain relative directory paths (no absolute paths, no `.`/`..` components); each must exist inside `--tree`. `cmake_args` entries are project options only, `-D<name>[:<type>]=<value>` with `type` one of `BOOL`, `STRING`, `PATH`, `FILEPATH`, `INTERNAL`; names starting with `CMAKE_` are rejected as the engine's namespace (it owns build type, compilers and flags). Other cmake options (`-C`, `-P`, `-G`, `-U`, `--toolchain`) are rejected. Values are passed to every cmake configure verbatim - no expansion of any kind. The allow-list of option forms grows by need.
+`analyse` entries are plain relative directory paths (no absolute paths, no `.`/`..` components); each must exist inside `--tree`. `cmake_args` entries are project options only, `-D<name>[:<type>]=<value>` with `type` one of `BOOL`, `STRING`, `PATH`, `FILEPATH`, `INTERNAL`; names starting with `CMAKE_` or `SWA_` are rejected as the engine's namespace (it owns build type, compilers and flags, and the `SWA_` locations it passes to the overlay). Other cmake options (`-C`, `-P`, `-G`, `-U`, `--toolchain`) are rejected. Values are passed to every cmake configure verbatim - no expansion of any kind. The allow-list of option forms grows by need.
 
 `[[fuzz]]` tables declare the verifier's fuzz targets; the `fuzz` step replays their stored inputs under the sanitizers (rationale and norm text in `docs/fuzzing.md`):
 
