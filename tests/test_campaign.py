@@ -321,7 +321,7 @@ while [ $# -gt 0 ]; do
         *) shift ;;
     esac
 done
-echo "stub $mode" >> "$AFL_STUB_LOG"
+echo "stub $mode $binary" >> "$AFL_STUB_LOG"
 mkdir -p "$out/default/queue"
 cp "$inp"/* "$out/default/queue/" 2>/dev/null || true
 if [ "$mode" != nothing ]; then
