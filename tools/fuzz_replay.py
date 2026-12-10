@@ -5,10 +5,12 @@ Usage: fuzz_replay.py <binary> <log> <timeout-s> <workdir>
        --corpus DIR [--crashes DIR]
 
 Inputs are the regular files directly inside each dir - no recursion,
-bytewise name order; a subdirectory is ignored, a symlink or any other
-non-regular entry is an error. A missing dir, or a corpus with no
-files, is an error; an absent --crashes means the target declares no
-crash dir, while a given one must exist but may be empty.
+bytewise name order; the dir itself must not be a symlink, a
+subdirectory is ignored, and a symlink, a control character in a
+name, or any other non-regular entry is an error. A missing dir, or
+a corpus with no files, is an error; an absent --crashes means the
+target declares no crash dir, while a given one must exist but may
+be empty. A binary that cannot be executed is an error of the tool.
 
 Each input runs as one '<binary> <file>' process with cwd <workdir>,
 core dumps off and the timeout; on expiry the whole process group is
@@ -33,8 +35,19 @@ def _fail(msg):
     return 2
 
 
+class _ExecError(Exception):
+    """The replay binary itself could not be executed."""
+
+
+def _ctl(name):
+    """A control character in a name could forge log lines."""
+    return any(ord(c) < 0x20 or ord(c) == 0x7f for c in name)
+
+
 def _inputs(directory, kind, required):
     """-> sorted names of the regular files directly in directory."""
+    if os.path.islink(directory):
+        return None, f"{kind} dir {directory}: is a symlink"
     try:
         names = os.listdir(directory)
     except OSError as exc:
@@ -43,11 +56,13 @@ def _inputs(directory, kind, required):
     for name in sorted(names, key=os.fsencode):
         path = os.path.join(directory, name)
         if os.path.islink(path):
-            return None, f"{kind} {name}: is a symlink"
+            return None, f"{kind} {name!r}: is a symlink"
         if os.path.isdir(path):
             continue
+        if _ctl(name):
+            return None, f"{kind} {name!r}: control character in name"
         if not os.path.isfile(path):
-            return None, f"{kind} {name}: not a regular file"
+            return None, f"{kind} {name!r}: not a regular file"
         files.append((name, path))
     if required and not files:
         return None, f"corpus {directory}: no input files"
@@ -67,7 +82,7 @@ def _run_one(binary, path, timeout, workdir):
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             preexec_fn=_child_setup)
     except OSError as exc:
-        return f"exit:127", f"cannot exec {binary}: {exc}\n".encode()
+        raise _ExecError(f"cannot exec {binary}: {exc}")
     try:
         out, _ = proc.communicate(timeout=timeout)
         rc = proc.returncode
@@ -123,8 +138,11 @@ def main(argv):
     with log:
         for kind, files in (("corpus", corpus), ("crash", crashes)):
             for name, path in files:
-                result, out = _run_one(args.binary, path,
-                                       args.timeout, args.workdir)
+                try:
+                    result, out = _run_one(args.binary, path,
+                                           args.timeout, args.workdir)
+                except _ExecError as exc:
+                    return _fail(str(exc))
                 log.write(f"$ {kind} {name}\n")
                 log.write(out.decode("utf-8", "replace"))
                 if out and not out.endswith(b"\n"):
