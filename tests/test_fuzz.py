@@ -94,6 +94,42 @@ class FuzzConfigTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("FUZZ_CRASHES=('')\n", r.stdout)
 
+    def test_valid_with_dict(self):
+        r = self.run_cfg(FUZZ_TOML.replace(
+            'crashes = "fuzz/demo/crashes"\n',
+            'crashes = "fuzz/demo/crashes"\n'
+            'dict = "fuzz/demo/dict.txt"\n'))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("FUZZ_DICTS=(fuzz/demo/dict.txt)\n", r.stdout)
+        r = self.run_cfg(FUZZ_TOML.replace(
+            'crashes = "fuzz/demo/crashes"\n', ""))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("FUZZ_DICTS=('')\n", r.stdout)
+        r = self.run_cfg(FUZZ_TOML + """
+[[fuzz]]
+target = "other"
+harness = ["h.c"]
+link = "l"
+corpus = "c"
+dict = "d.txt"
+""")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("FUZZ_DICTS=('' d.txt)\n", r.stdout)
+        r = self.run_cfg(FUZZ_TOML.replace(
+            'crashes = "fuzz/demo/crashes"\n',
+            'crashes = "fuzz/demo/crashes"\n'
+            'dict = "fuzz/demo/dict.txt"\n'), "--show")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('dict = "fuzz/demo/dict.txt"', r.stdout)
+
+    def test_bad_dict(self):
+        for val in ("/abs/dict", "../up", "a/../b", "a//b", "d\td",
+                    5, ["x"]):
+            lit = '"%s"' % val if isinstance(val, str) else repr(val)
+            self.check_invalid(
+                '[[fuzz]]\ntarget = "a"\nharness = ["h.c"]\n'
+                'link = "l"\ncorpus = "c"\ndict = %s\n' % lit)
+
     def test_unknown_key(self):
         self.check_invalid(
             '[[fuzz]]\ntarget = "a"\nharness = ["h.c"]\n'
@@ -242,6 +278,12 @@ corpus = "f/corpus"
                       '"${SWA_VAV}/f/h.cpp" "${SWA_DRIVER}")', cmake)
         self.assertIn("target_link_libraries(swa-fuzz-other "
                       "PRIVATE otherlib)", cmake)
+        # the optional link-options hook for the campaign's fuzzer
+        # runtime, guarded so the replay build is unaffected
+        self.assertIn("if(SWA_LINK_OPTIONS)\n"
+                      "    target_link_options(swa-fuzz-demo PRIVATE "
+                      "${SWA_LINK_OPTIONS})\n"
+                      "endif()", cmake)
         for var in ("SWA_TREE", "SWA_VAV", "SWA_DRIVER"):
             self.assertNotIn(self.td.name, cmake)
             self.assertNotIn("/Users/", cmake)
@@ -280,6 +322,27 @@ corpus = "f/corpus"
         r = self.run_overlay()
         self.assertEqual(r.returncode, 1, r.stderr)
         self.assertEqual(r.stderr.strip(), "fuzz/demo/harness.c")
+
+    def test_missing_dict_is_error(self):
+        write_file(self.toml, FUZZ_TOML.replace(
+            'crashes = "fuzz/demo/crashes"\n',
+            'crashes = "fuzz/demo/crashes"\n'
+            'dict = "fuzz/demo/dict.txt"\n'))
+        r = self.run_overlay()
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stderr.strip(), "fuzz/demo/dict.txt")
+        self.assertFalse(os.path.exists(
+            os.path.join(self.out, "CMakeLists.txt")))
+
+    def test_dict_file_accepted(self):
+        write_file(self.toml, FUZZ_TOML.replace(
+            'crashes = "fuzz/demo/crashes"\n',
+            'crashes = "fuzz/demo/crashes"\n'
+            'dict = "fuzz/demo/dict.txt"\n'))
+        write_file(os.path.join(self.vav, "fuzz", "demo",
+                                "dict.txt"), "kw1\nkw2\n")
+        r = self.run_overlay()
+        self.assertEqual(r.returncode, 0, r.stderr)
 
 
 class ReplayToolTest(unittest.TestCase):
@@ -352,6 +415,27 @@ exit 0
         r = self.run_replay()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(r.stdout.splitlines()), 4)
+
+    def test_hangs_dir_rows(self):
+        hangs = os.path.join(self.td.name, "hangs")
+        os.makedirs(hangs)
+        write_file(os.path.join(hangs, "slow"), "h")
+        write_file(os.path.join(hangs, "ok"), "o")
+        r = self.run_replay("--crashes", self.crashes,
+                            "--hangs", hangs)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rows = [ln.split("\t") for ln in r.stdout.splitlines()]
+        self.assertEqual(rows[-2:],
+                         [["hang", "ok", "ok"],
+                          ["hang", "slow", "timeout"]])
+        self.assertIn("$ hang slow\n", read_text(self.log))
+        self.assertIn("$ hang ok\n", read_text(self.log))
+
+    def test_missing_hangs_dir_is_error(self):
+        r = self.run_replay("--hangs",
+                            os.path.join(self.td.name, "nope"))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("hang dir", r.stderr)
 
     def test_missing_crashes_dir_is_error(self):
         r = self.run_replay("--crashes",

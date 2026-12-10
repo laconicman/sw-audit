@@ -6,8 +6,9 @@ Usage: fuzz_overlay.py <project.toml> <out-dir> --vav DIR
 Writes <out-dir>/CMakeLists.txt: the tree under verification as a
 subdirectory plus one swa-fuzz-<target> executable per [[fuzz]] entry
 of project.toml, each linking the entry's CMake library target. Every
-harness file must be a regular, non-symlink file whose real path lies
-inside the real --vav; the first offender is printed vav-relative on
+harness file and the optional AFL dictionary must be a regular,
+non-symlink file whose real path lies inside the real --vav; the
+first offender is printed vav-relative on
 stderr and the tool exits 1. The three locations arrive as CMake
 cache variables at configure time (-DSWA_TREE=, -DSWA_VAV=,
 -DSWA_DRIVER=); only validated tokens - target names, vav-relative
@@ -45,15 +46,25 @@ def render(cfg):
                    "tree\")\n")
         out.append("endif()\n")
         out.append(f"target_link_libraries({exe} PRIVATE {e['link']})\n")
+        # the campaign build links the fuzzer runtime through this
+        # variable; empty for the replay build
+        out.append("if(SWA_LINK_OPTIONS)\n")
+        out.append(f"    target_link_options({exe} PRIVATE "
+                   "${SWA_LINK_OPTIONS})\n")
+        out.append("endif()\n")
     return "".join(out)
 
 
 def bad_harness(cfg, vav):
-    """-> the vav-relative name of the first harness file that is not
-    a regular, non-symlink file inside the real --vav, else None."""
+    """-> the vav-relative name of the first fuzz file (a harness
+    source or the optional AFL dictionary) that is not a regular,
+    non-symlink file inside the real --vav, else None."""
     vav_real = os.path.realpath(vav)
     for e in cfg["fuzz"]:
-        for h in e["harness"]:
+        names = list(e["harness"])
+        if e["dict"] is not None:
+            names.append(e["dict"])
+        for h in names:
             p = os.path.join(vav_real, h)
             if os.path.islink(p) or not os.path.isfile(p) \
                     or not os.path.realpath(p).startswith(

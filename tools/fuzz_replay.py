@@ -2,24 +2,25 @@
 """Replay the corpus and stored crash inputs of one fuzz target.
 
 Usage: fuzz_replay.py <binary> <log> <timeout-s> <workdir>
-       --corpus DIR [--crashes DIR]
+       --corpus DIR [--crashes DIR] [--hangs DIR]
 
 Inputs are the regular files directly inside each dir - no recursion,
 bytewise name order; the dir itself must not be a symlink, a
 subdirectory is ignored, and a symlink, a control character in a
 name, or any other non-regular entry is an error. A missing dir, or
-a corpus with no files, is an error; an absent --crashes means the
-target declares no crash dir, while a given one must exist but may
-be empty. A binary that cannot be executed is an error of the tool.
+a corpus with no files, is an error; an absent --crashes/--hangs
+means the target declares no such dir, while a given one must exist
+but may be empty. A binary that cannot be executed is an error of
+the tool.
 
 Each input runs as one '<binary> <file>' process with cwd <workdir>,
 core dumps off and the timeout; on expiry the whole process group is
 killed. The log gets one block per input in the engine convention -
-'$ <kind> <name>' (kind corpus|crash, the file name only), the process
-output, then '[exit N]', '[signal N]' or '[timeout]'. stdout carries
-one TSV row per input: 'kind<TAB>name<TAB>result' with result ok,
-exit:N, signal:N or timeout. Exit 0 when every input ran, whatever
-their results; 2 on the errors above.
+'$ <kind> <name>' (kind corpus|crash|hang, the file name only), the
+process output, then '[exit N]', '[signal N]' or '[timeout]'. stdout
+carries one TSV row per input: 'kind<TAB>name<TAB>result' with
+result ok, exit:N, signal:N or timeout. Exit 0 when every input ran,
+whatever their results; 2 on the errors above.
 """
 
 import argparse
@@ -200,6 +201,7 @@ def main(argv):
     ap.add_argument("workdir")
     ap.add_argument("--corpus", required=True)
     ap.add_argument("--crashes")
+    ap.add_argument("--hangs")
     args = ap.parse_args(argv)
     _become_subreaper()
 
@@ -211,6 +213,11 @@ def main(argv):
         crashes, err = _inputs(args.crashes, "crash", required=False)
         if err:
             return _fail(err)
+    hangs = []
+    if args.hangs is not None:
+        hangs, err = _inputs(args.hangs, "hang", required=False)
+        if err:
+            return _fail(err)
 
     rows = []
     try:
@@ -218,7 +225,8 @@ def main(argv):
     except OSError as exc:
         return _fail(f"cannot write {args.log}: {exc}")
     with log:
-        for kind, files in (("corpus", corpus), ("crash", crashes)):
+        for kind, files in (("corpus", corpus), ("crash", crashes),
+                            ("hang", hangs)):
             for name, path in files:
                 try:
                     result, out = _run_one(args.binary, path,
