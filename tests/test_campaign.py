@@ -176,6 +176,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 echo "stub afl-fuzz $binary" >> "$AFL_STUB_LOG"
+echo run > stray.txt
 mkdir -p "$out/default/queue" "$out/default/crashes" "$out/default/hangs"
 cp "$inp"/* "$out/default/queue/" 2>/dev/null || true
 : > "$out/default/crashes/id:000000"
@@ -224,6 +225,27 @@ exit "${AFL_STUB_RC:-0}"
         r = self.run_tool("t1\t/bin/true\t%s\t\n" % empty)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), "t1\tno-seeds")
+
+    def test_fuzzer_cwd_is_scratch_dir(self):
+        # the stub writes stray.txt relative to its cwd: it must land
+        # in <root>/<target>/cwd, not in the launch directory
+        launch = os.path.join(self.td.name, "launch")
+        os.makedirs(launch)
+        c1 = os.path.join(self.td.name, "c1")
+        os.makedirs(c1)
+        write_file(os.path.join(c1, "s"), "x")
+        spec = os.path.join(self.td.name, "spec.tsv")
+        write_file(spec, "t1\t%s\t%s\t\n" % ("/bin/true", c1))
+        r = subprocess.run(
+            [sys.executable, CAMPAIGN_TOOL, "--root", self.root,
+             "--jobs", "1", "--spec", spec],
+            capture_output=True, text=True, timeout=60,
+            env=self.env, cwd=launch)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(os.path.isfile(os.path.join(
+            self.root, "t1", "cwd", "stray.txt")))
+        self.assertFalse(os.path.exists(
+            os.path.join(launch, "stray.txt")))
 
     def test_spec_errors(self):
         spec = os.path.join(self.td.name, "bad.tsv")

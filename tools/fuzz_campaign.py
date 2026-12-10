@@ -10,15 +10,18 @@ The spec file holds one TSV line per target:
 For every target the tool copies the regular, non-empty files of
 corpus-dir into <root>/<target>/seeds (AFL++ skips zero-length seeds
 anyway; a target with none left is reported 'no-seeds'), wipes
-<root>/<target>/afl and runs
+<root>/<target>/afl and <root>/<target>/cwd and runs
 
     afl-fuzz [-V cap] -m none -i seeds [-x dict] -o afl -- binary
 
-with AFL_NO_UI=1, AFL_SKIP_CPUFREQ=1 and
-AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 in the environment, plus
-AFL_EXIT_ON_TIME=<seconds> when --no-new-path SECONDS is given. The
-fuzzer's stdout and stderr go to <root>/<target>/afl.log. No shell is
-involved; the argument vector is a list.
+with its working directory set to the fresh <root>/<target>/cwd, so a
+harness writing relative paths lands there and not wherever the
+caller happened to start sw-audit. The environment additions are
+AFL_NO_UI=1, AFL_SKIP_CPUFREQ=1 and
+AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1, plus AFL_EXIT_ON_TIME=<seconds>
+when --no-new-path SECONDS is given. The fuzzer's stdout and stderr go
+to <root>/<target>/afl.log. No shell is involved; the argument vector
+is a list.
 
 stdout carries one 'target<TAB>result' line per spec entry, in spec
 order: the afl-fuzz exit status, 'no-seeds' when the corpus gave no
@@ -64,11 +67,14 @@ def _run_target(afl, root, target, binary, corpus, dict_path, cap,
     tdir = os.path.join(root, target)
     seeds = os.path.join(tdir, "seeds")
     aflout = os.path.join(tdir, "afl")
+    cwd = os.path.join(tdir, "cwd")
     shutil.rmtree(seeds, ignore_errors=True)
     shutil.rmtree(aflout, ignore_errors=True)
+    shutil.rmtree(cwd, ignore_errors=True)
     n = _seeds(corpus, seeds)
     if n <= 0:
         return target, "no-seeds"
+    os.makedirs(cwd)
     args = [afl, "-m", "none", "-i", seeds, "-o", aflout]
     if cap:
         args += ["-V", str(cap)]
@@ -87,7 +93,8 @@ def _run_target(afl, root, target, binary, corpus, dict_path, cap,
     try:
         with open(log_path, "wb") as log:
             proc = subprocess.run(args, env=env, stdin=subprocess.DEVNULL,
-                                  stdout=log, stderr=subprocess.STDOUT)
+                                  stdout=log, stderr=subprocess.STDOUT,
+                                  cwd=cwd)
         return target, str(proc.returncode)
     except OSError:
         return target, "spawn-error"
