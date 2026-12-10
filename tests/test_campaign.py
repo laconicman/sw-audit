@@ -90,6 +90,13 @@ class FuzzStatsTest(unittest.TestCase):
         self.assertEqual(m["timeouts"], "0")
         self.assertEqual(m["crashing_execs"], "3")
 
+    def test_percent_suffix_is_accepted(self):
+        # AFL++ writes 'stability : 92.50%'
+        m = self.metrics(self.run_stats(
+            STATS_TXT.replace("stability : 92.5",
+                              "stability : 92.50%")))
+        self.assertEqual(m["stability_bp"], "9250")
+
     def test_never_found_uses_run_time(self):
         m = self.metrics(self.run_stats(
             STATS_TXT.replace("last_find : 1700000400",
@@ -305,12 +312,12 @@ class CampaignRunTest(EngineTestCase):
 # the versions probe greps the banner line for 'afl-fuzz++'
 echo "afl-fuzz++9.9 stub" >&2
 mode=%s
-out='' inp=''
+out='' inp='' binary=''
 while [ $# -gt 0 ]; do
     case $1 in
         -o) out=$2; shift 2 ;;
         -i) inp=$2; shift 2 ;;
-        --) shift; break ;;
+        --) binary=$2; shift 2; break ;;
         *) shift ;;
     esac
 done
@@ -322,7 +329,10 @@ if [ "$mode" != nothing ]; then
     printf '#,unix_time,run_time,total_crashes\\n1,1700000000,0,0\\n2,1700000600,600,3\\n' > "$out/default/plot_data"
     echo 'cmdline' > "$out/default/cmdline"
 fi
-if [ "$mode" = crash ]; then
+# the selfcheck's p_fuzz always 'finds' its defect unless the stub is
+# told to find nothing; target runs follow the mode
+if [ "$mode" != nothing ] \
+        && { [ "$mode" = crash ] || [[ $binary == */p_fuzz ]]; }; then
     mkdir -p "$out/default/crashes" "$out/default/hangs"
     printf '\\x00' > "$out/default/crashes/id:000000"
     printf '\\x00' > "$out/default/hangs/id:000000"

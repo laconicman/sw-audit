@@ -75,7 +75,11 @@ campaign_selfcheck() {
         return
     fi
     afld=$pd/out/default
+    # AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES covers hosts whose
+    # core_pattern pipes to a handler: the probe binary is
+    # non-dumpable, so the pipe never runs for it anyway
     run "$pd/afl-full.log" env AFL_NO_UI=1 AFL_SKIP_CPUFREQ=1 \
+        AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES=1 \
         AFL_BENCH_UNTIL_CRASH=1 \
         afl-fuzz -m none -i "$pd/in" -o "$pd/out" -V 60 -- "$pd/p_fuzz"
     campaign_trim_log "$pd/afl-full.log" "$OUT/logs/selfcheck-afl.log"
