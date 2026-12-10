@@ -70,8 +70,7 @@ campaign_selfcheck() {
         -o "$pd/p_fuzz"
     if [ ! -x "$pd/p_fuzz" ]; then
         set_status selfcheck ERROR \
-            "selfcheck build failed: see " \
-            "$(status_rel "$OUT/logs/selfcheck-build.log")"
+            "selfcheck build failed: see $(status_rel "$OUT/logs/selfcheck-build.log")"
         return
     fi
     afld=$pd/out/default
@@ -106,8 +105,7 @@ campaign_builds() {
     CAMPAIGN_BUILD_ERR=''
     local ov hf overr ovrc badh bd instr_msg
     ov=$(work_subdir campaign/overlay) || {
-        CAMPAIGN_BUILD_ERR="$(status_rel "$WORK/campaign/overlay")" \
-            " leaves --work"
+        CAMPAIGN_BUILD_ERR="$(status_rel "$WORK/campaign/overlay") leaves --work"
         return 1
     }
     mkdir -p "$ov" "$WORK/campaign" "$OUT/logs" || {
@@ -122,8 +120,7 @@ campaign_builds() {
     if [ "$ovrc" -eq 1 ]; then
         badh=$(cat "$overr")
         if [ -n "$badh" ]; then
-            CAMPAIGN_BUILD_ERR="fuzz file not a regular file in " \
-                "--vav: $badh"
+            CAMPAIGN_BUILD_ERR="fuzz file not a regular file in --vav: $badh"
         else
             CAMPAIGN_BUILD_ERR='cannot check fuzz files'
         fi
@@ -143,8 +140,7 @@ campaign_builds() {
         -DSWA_TREE="$TREE" -DSWA_VAV="$VAV" \
         -DSWA_DRIVER="$ENGINE_DIR/lib/fuzz_nodump.c" \
         '-DSWA_LINK_OPTIONS=-fsanitize=fuzzer' || {
-        CAMPAIGN_BUILD_ERR="fuzzer build failed: " \
-            "${CMAKE_BUILD_BAD:-see logs}"
+        CAMPAIGN_BUILD_ERR="fuzzer build failed: ${CMAKE_BUILD_BAD:-see logs}"
         return 1
     }
     bd=$WORK/build/campaign-fuzz
@@ -163,8 +159,7 @@ campaign_builds() {
         -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
         -DSWA_TREE="$TREE" -DSWA_VAV="$VAV" \
         -DSWA_DRIVER="$ENGINE_DIR/lib/fuzz_driver.c" || {
-        CAMPAIGN_BUILD_ERR="replay build failed: " \
-            "${CMAKE_BUILD_BAD:-see logs}"
+        CAMPAIGN_BUILD_ERR="replay build failed: ${CMAKE_BUILD_BAD:-see logs}"
         return 1
     }
     bd=$WORK/build/campaign-replay
@@ -216,8 +211,7 @@ campaign_run_fuzzers() {
             --no-new-path "${CRIT_FUZZ_NO_NEW_PATH:-0}" \
             --spec "$spec" > "$rows" \
             2> "$WORK/campaign/fuzz_campaign.err"; then
-        CAMPAIGN_FUZZ_ERR="cannot run the fuzzer: " \
-            "$(head -1 "$WORK/campaign/fuzz_campaign.err")"
+        CAMPAIGN_FUZZ_ERR="cannot run the fuzzer: $(head -1 "$WORK/campaign/fuzz_campaign.err")"
         return 1
     fi
     return 0
@@ -292,8 +286,7 @@ campaign_target() {
             "$tdir/fuzzer_stats" "$tdir/plot_data" > "$met" \
             2> "$WORK/campaign/$t/stats.err"; then
         set_status "$row" ERROR \
-            "fuzzer stats not understood: " \
-            "$(head -1 "$WORK/campaign/$t/stats.err")"
+            "fuzzer stats not understood: $(head -1 "$WORK/campaign/$t/stats.err")"
         return
     fi
     # replay the kept corpus and the saved crashes and hangs on the
@@ -370,8 +363,7 @@ campaign_target() {
     if [ -n "$CRIT_FUZZ_STABILITY" ]; then
         if awk -v bp="$stb" -v req="$CRIT_FUZZ_STABILITY" \
                 'BEGIN { exit !(bp < req * 100) }'; then
-            unmet="${unmet:+$unmet; }stability ${stb}bp, required " \
-                "${CRIT_FUZZ_STABILITY} percent"
+            unmet="${unmet:+$unmet; }stability ${stb}bp, required ${CRIT_FUZZ_STABILITY} percent"
         fi
     fi
     if [ -n "$unmet" ]; then

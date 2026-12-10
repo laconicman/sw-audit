@@ -299,8 +299,7 @@ eval "$cfg"
 for r in "${CRIT_FUZZ_REQUIRED[@]}"; do
     case " ${FUZZ_TARGETS[*]} " in
         *" $r "*) ;;
-        *) die "criteria.fuzz.required: '$r' is not a declared " \
-               "[[fuzz]] target" ;;
+        *) die "criteria.fuzz.required: '$r' is not a declared [[fuzz]] target" ;;
     esac
 done
 # analyse dirs must exist inside the tree (the loader already rejected
@@ -322,8 +321,7 @@ esac
 [ "$FUZZ_JOBS" -ge 1 ] || die "FUZZ_JOBS must be at least 1"
 case $FUZZ_MAX_SECONDS in
     '') ;;
-    *[!0-9]*) die "FUZZ_MAX_SECONDS must be a positive integer or " \
-              "empty: $FUZZ_MAX_SECONDS" ;;
+    *[!0-9]*) die "FUZZ_MAX_SECONDS must be a positive integer or empty: $FUZZ_MAX_SECONDS" ;;
     *) [ "$FUZZ_MAX_SECONDS" -ge 1 ] \
         || die "FUZZ_MAX_SECONDS must be at least 1" ;;
 esac
@@ -351,9 +349,7 @@ elif [ "$CMD" = campaign ]; then
     [ "${#FUZZ_TARGETS[@]}" -gt 0 ] \
         || die "project.toml has no [[fuzz]] entries"
     [ -n "$CRIT_FUZZ_NO_NEW_PATH" ] || [ -n "$FUZZ_MAX_SECONDS" ] \
-        || die "campaign needs a stop rule: set " \
-               "[criteria.fuzz] no_new_path_seconds in policy.toml " \
-               "or FUZZ_MAX_SECONDS"
+        || die "campaign needs a stop rule: set [criteria.fuzz] no_new_path_seconds in policy.toml or FUZZ_MAX_SECONDS"
     STATUS_STEPS=(versions selfcheck)
     for t in "${FUZZ_TARGETS[@]}"; do
         STATUS_STEPS+=("fuzz-$t")

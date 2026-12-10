@@ -229,6 +229,10 @@ class CampaignGuardTest(EngineTestCase):
         r = self.run_engine("campaign", *self.args())
         self.assertEqual(r.returncode, 2)
         self.assertIn("stop rule", r.stderr)
+        self.assertIn(
+            "sw-audit: campaign needs a stop rule: set "
+            "[criteria.fuzz] no_new_path_seconds in policy.toml "
+            "or FUZZ_MAX_SECONDS", r.stderr)
 
     def test_no_fuzz_entries_dies(self):
         vav = os.path.join(self.td.name, "vav-nofuzz")
@@ -255,6 +259,9 @@ class CampaignGuardTest(EngineTestCase):
                 self.assertEqual(r.returncode, 2)
                 self.assertIn("ghost", r.stderr)
                 self.assertIn("[[fuzz]]", r.stderr)
+                self.assertIn(
+                    "sw-audit: criteria.fuzz.required: 'ghost' is not "
+                    "a declared [[fuzz]] target", r.stderr)
 
     def test_campaign_refuses_used_out(self):
         self.write_policy(
@@ -328,6 +335,16 @@ if [ "$mode" != nothing ]; then
     printf 'start_time : 1700000000\\nlast_update : 1700000600\\nrun_time : 600\\nlast_find : 1700000400\\ntime_wo_finds : 200\\nexecs_done : 50000\\nexecs_per_sec : 83.3\\ncorpus_count : 30\\ncorpus_found : 25\\nstability : 92.5\\nsaved_crashes : 1\\nsaved_hangs : 1\\ntotal_tmout : 0\\nedges_found : 400\\ntotal_edges : 500\\n' > "$out/default/fuzzer_stats"
     printf '#,unix_time,run_time,total_crashes\\n1,1700000000,0,0\\n2,1700000600,600,3\\n' > "$out/default/plot_data"
     echo 'cmdline' > "$out/default/cmdline"
+    case $mode in
+        badstats)
+            grep -v '^run_time' "$out/default/fuzzer_stats" \
+                > "$out/default/fs.tmp" \
+                && mv "$out/default/fs.tmp" "$out/default/fuzzer_stats" ;;
+        lowstab)
+            sed 's/^stability : .*/stability : 80.0/' \
+                "$out/default/fuzzer_stats" > "$out/default/fs.tmp" \
+                && mv "$out/default/fs.tmp" "$out/default/fuzzer_stats" ;;
+    esac
 fi
 # the selfcheck's p_fuzz always 'finds' its defect unless the stub is
 # told to find nothing; target runs follow the mode
@@ -429,6 +446,58 @@ exit 0
             self.out, "records", "fuzz-demo.json")))
         self.assertEqual(
             rec.get("metrics", {}).get("stopped_by_cap"), 1)
+
+    def test_missing_harness_file_errors_every_target(self):
+        # the overlay's regular-file check names the file; every
+        # fuzz-<target> row is ERROR 'build failed: ...'
+        os.remove(os.path.join(self.vav, "fuzz", "demo",
+                               "harness.c"))
+        r = self.run_campaign("clean")
+        first, rows = status_rows(self.out)
+        fuzz_rows = {k: v for k, v in rows.items()
+                     if k.startswith("fuzz-")}
+        self.assertTrue(fuzz_rows, rows)
+        for name, (status, detail) in fuzz_rows.items():
+            with self.subTest(row=name):
+                self.assertEqual(status, "ERROR")
+                self.assertIn(
+                    "fuzz file not a regular file in --vav: "
+                    "fuzz/demo/harness.c", detail)
+
+    def test_fuzzer_build_failure_names_stage(self):
+        # link names no CMake target: the overlay's NOT TARGET guard
+        # fails the fuzzer build at configure
+        toml = read_text(os.path.join(self.vav, "project.toml"))
+        write_file(os.path.join(self.vav, "project.toml"),
+                   toml.replace('link = "fuzzlib"', 'link = "m"'))
+        r = self.run_campaign("clean")
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["fuzz-demo"][0], "ERROR")
+        self.assertIn("fuzzer build failed: configure",
+                      rows["fuzz-demo"][1])
+
+    def test_stats_not_understood_names_key(self):
+        # the stub's fuzzer_stats lacks run_time: the ERROR detail
+        # names the missing key
+        r = self.run_campaign("badstats")
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["fuzz-demo"][0], "ERROR")
+        self.assertIn("fuzzer stats not understood",
+                      rows["fuzz-demo"][1])
+        self.assertIn("run_time", rows["fuzz-demo"][1])
+
+    def test_stability_criterion_unmet(self):
+        # stability 80.00% < required 95%: FAIL, detail has both the
+        # measured basis points and the required percent
+        r = self.run_campaign(
+            "lowstab",
+            policy="[criteria.fuzz]\nno_new_path_seconds = 100\n"
+                   "stability = 95\n")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["fuzz-demo"][0], "FAIL")
+        self.assertIn("8000bp", rows["fuzz-demo"][1])
+        self.assertIn("required 95 percent", rows["fuzz-demo"][1])
 
     def test_selfcheck_error_stub(self):
         r = self.run_campaign("nothing")
