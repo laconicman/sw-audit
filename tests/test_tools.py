@@ -187,6 +187,38 @@ class CheckInstrumentedTest(unittest.TestCase):
                 self.assertEqual(r.returncode, 1)
                 self.assertIn("not instrumented: 1 of 2", r.stderr)
 
+    def test_same_source_two_commands_checked_separately(self):
+        """One source compiled twice is two entries: a second
+        compile without the marker fails even when the first has it."""
+        with tempfile.TemporaryDirectory() as td:
+            tree = os.path.join(td, "tree")
+            os.makedirs(tree)
+            src = os.path.join(tree, "a.c")
+            cc = self.write_cc(td, [
+                self.entry(tree, src,
+                           ["cc", "-c", "a.c", "--coverage"]),
+                self.entry(tree, src, ["cc", "-c", "a.c"]),
+            ])
+            r = self.run_tool(cc, tree, "--coverage")
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("not instrumented: 1 of 2", r.stderr)
+
+    def test_overlapping_roots_do_not_double_count(self):
+        """--also naming a dir the tree already covers yields the
+        same compile-database entries again; each is checked once."""
+        with tempfile.TemporaryDirectory() as td:
+            tree = os.path.join(td, "tree")
+            os.makedirs(tree)
+            cc = self.write_cc(td, [
+                self.entry(tree, os.path.join(tree, "a.c"),
+                           ["cc", "-c", "a.c", "--coverage"]),
+                self.entry(tree, os.path.join(tree, "b.c"),
+                           ["cc", "-c", "b.c"]),
+            ])
+            r = self.run_tool(cc, tree, "--also=" + tree, "--coverage")
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("not instrumented: 1 of 2", r.stderr)
+
 class CovUnexecutedTest(unittest.TestCase):
     """tools/cov_unexecuted.py: file:line for zero-count gcovr lines."""
 

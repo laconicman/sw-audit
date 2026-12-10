@@ -79,15 +79,18 @@ def main(argv):
         entries = load_entries(cc_path)
         total = bad = skipped = 0
         missing = []
+        # every compile-database entry is checked on its own: one
+        # source compiled twice with different flags is two entries.
+        # Overlapping roots yield the same entry again - deduplicate
+        # by entry index, never by path.
         seen = set()
         for root in [tree] + also:
             root_real = os.path.realpath(root)
-            for rel, is_cpp, tokens in iter_tree_entries(entries,
-                                                       root):
-                real = os.path.realpath(os.path.join(root_real, rel))
-                if real in seen:
+            for idx, rel, is_cpp, tokens in iter_tree_entries(
+                    entries, root):
+                if idx in seen:
                     continue
-                seen.add(real)
+                seen.add(idx)
                 if not is_cpp:
                     skipped += 1
                     continue

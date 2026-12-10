@@ -58,11 +58,12 @@ def _tokens(entry):
 
 
 def iter_tree_entries(entries, tree):
-    """Yield (relpath, is_cpp, tokens) for every compile entry whose
-    file lies under <tree>; is_cpp marks a C/C++ source suffix and
-    tokens is the compile command."""
+    """Yield (index, relpath, is_cpp, tokens) for every compile entry
+    whose file lies under <tree>; index is the entry's position in the
+    database, is_cpp marks a C/C++ source suffix and tokens is the
+    compile command."""
     tree_real = os.path.realpath(tree)
-    for entry in entries:
+    for idx, entry in enumerate(entries):
         if not isinstance(entry, dict):
             continue
         path = _source_path(entry)
@@ -73,7 +74,8 @@ def iter_tree_entries(entries, tree):
                 and not real.startswith(tree_real + os.sep):
             continue
         is_cpp = os.path.splitext(path)[1] in C_CPP_EXTS
-        yield os.path.relpath(real, tree_real), is_cpp, _tokens(entry)
+        yield idx, os.path.relpath(real, tree_real), is_cpp, \
+            _tokens(entry)
 
 
 def main(argv):
@@ -89,7 +91,8 @@ def main(argv):
         entries = load_entries(cc_path)
         seen = set()
         rels = []
-        for rel, is_cpp, _tokens_ in iter_tree_entries(entries, tree):
+        for _idx, rel, is_cpp, _tokens_ in iter_tree_entries(
+                entries, tree):
             if not is_cpp or rel in seen:
                 continue
             if prefixes:
