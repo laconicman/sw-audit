@@ -332,20 +332,28 @@ campaign_target() {
     findings_n=$(wc -l < "$tdir/findings.jsonl" | tr -d ' ')
     nonok=$(awk -F'\t' '$3 != "ok" { print $1 " " $2 " " $3 }' \
         "$rows" | LC_ALL=C sort)
-    campaign_summary "$t" "$res" "$met" "$findings_n" "$nonok" \
+    # which rule ended the run - the wall-clock cap, the no-new-path
+    # criterion, or the fuzzer's own exit; the summary's "ended by"
+    # line and the stopped_by_cap metric both derive from this
+    local ended run_seconds swp stb stopped
+    run_seconds=$(awk -F'\t' '$1 == "run_seconds" { print $2 }' "$met")
+    swp=$(awk -F'\t' '$1 == "seconds_without_new_path" { print $2 }' "$met")
+    stb=$(awk -F'\t' '$1 == "stability_bp" { print $2 }' "$met")
+    ended='exit'
+    if [ -n "$FUZZ_MAX_SECONDS" ] && [ "$run_seconds" -ge "$FUZZ_MAX_SECONDS" ]; then
+        ended='cap'
+    elif [ -n "$CRIT_FUZZ_NO_NEW_PATH" ] && [ "$swp" -ge "$CRIT_FUZZ_NO_NEW_PATH" ]; then
+        ended='criterion'
+    fi
+    stopped=0
+    [ "$ended" = cap ] && stopped=1
+    campaign_summary "$t" "$res" "$met" "$ended" "$findings_n" "$nonok" \
         "$FUZZ_LOG_PROWS" "$tdir/summary.txt" || {
         set_status "$row" ERROR \
             "cannot write $(status_rel "$tdir/summary.txt")"
         return
     }
     # metrics: the fuzzer stats plus the findings count and the cap flag
-    local run_seconds cap_set stopped
-    run_seconds=$(awk -F'\t' '$1 == "run_seconds" { print $2 }' "$met")
-    cap_set=0
-    [ -n "$FUZZ_MAX_SECONDS" ] && cap_set=1
-    stopped=0
-    [ "$cap_set" = 1 ] && [ "$run_seconds" -ge "$FUZZ_MAX_SECONDS" ] \
-        && stopped=1
     if ! record_metrics < <(cat "$met"; printf 'findings\t%s\nstopped_by_cap\t%s\n' \
             "$findings_n" "$stopped"); then
         set_status "$row" ERROR 'cannot record metrics'
@@ -353,9 +361,7 @@ campaign_target() {
     fi
     # verdict, first match: ERROR cases were handled above; then the
     # set criteria, then findings, then OK
-    local unmet='' swp stb
-    swp=$(awk -F'\t' '$1 == "seconds_without_new_path" { print $2 }' "$met")
-    stb=$(awk -F'\t' '$1 == "stability_bp" { print $2 }' "$met")
+    local unmet=''
     if [ -n "$CRIT_FUZZ_NO_NEW_PATH" ] \
             && [ "$swp" -lt "$CRIT_FUZZ_NO_NEW_PATH" ]; then
         unmet="no new path for ${swp}s (required ${CRIT_FUZZ_NO_NEW_PATH}s)"
@@ -381,13 +387,13 @@ campaign_target() {
     fi
 }
 
-# campaign_summary <target> <afl-rc> <metrics-tsv> <findings-n>
+# campaign_summary <target> <afl-rc> <metrics-tsv> <ended> <findings-n>
 # <nonok-list> <prows> <out-file> - the plain-text per-target
 # summary: the stop rule in force, the cap, which rule ended the run,
 # the metrics, the criteria and their outcome, the non-ok replay
 # inputs and the reports. Not required to be deterministic.
 campaign_summary() {
-    local t=$1 res=$2 met=$3 fn=$4 nonok=$5 prows=$6 out=$7
+    local t=$1 res=$2 met=$3 ended=$4 fn=$5 nonok=$6 prows=$7 out=$8
     local run_seconds swp stb cs cf
     run_seconds=$(awk -F'\t' '$1 == "run_seconds" { print $2 }' "$met")
     swp=$(awk -F'\t' '$1 == "seconds_without_new_path" { print $2 }' "$met")
@@ -400,15 +406,11 @@ campaign_summary() {
         printf 'stop rules: no_new_path_seconds=%s cap=%s\n' \
             "${CRIT_FUZZ_NO_NEW_PATH:-unset}" \
             "${FUZZ_MAX_SECONDS:-none}"
-        if [ -n "$FUZZ_MAX_SECONDS" ] \
-                && [ "$run_seconds" -ge "$FUZZ_MAX_SECONDS" ]; then
-            echo 'ended by: wall-clock cap'
-        elif [ -n "$CRIT_FUZZ_NO_NEW_PATH" ] \
-                && [ "$swp" -ge "$CRIT_FUZZ_NO_NEW_PATH" ]; then
-            echo 'ended by: no-new-path criterion'
-        else
-            echo 'ended by: fuzzer exit'
-        fi
+        case $ended in
+            cap) echo 'ended by: wall-clock cap' ;;
+            criterion) echo 'ended by: no-new-path criterion' ;;
+            *) echo 'ended by: fuzzer exit' ;;
+        esac
         echo 'metrics:'
         sed 's/^/  /' "$met"
         echo "findings: $fn"
