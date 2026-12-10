@@ -9,11 +9,15 @@ of project.toml, each linking the entry's CMake library target. Every
 harness file and the optional AFL dictionary must be a regular,
 non-symlink file whose real path lies inside the real --vav; the
 first offender is printed vav-relative on
-stderr and the tool exits 1. The three locations arrive as CMake
+stderr and the tool exits 1. The locations arrive as CMake
 cache variables at configure time (-DSWA_TREE=, -DSWA_VAV=,
--DSWA_DRIVER=); only validated tokens - target names, vav-relative
-harness paths, the link target - are written into the file, so no
-absolute path is ever generated. The tree itself is never modified;
+-DSWA_DRIVER=, -DSWA_BUILD_TREE=); only validated tokens - target
+names, vav-relative harness paths, the link target - are written
+into the file, so no absolute path is ever generated.
+SWA_BUILD_TREE=ON (the corpus coverage build only) drops
+EXCLUDE_FROM_ALL so the tree's own targets are built too and code
+no harness links still produces coverage notes; the fuzzer and
+replay builds leave it unset. The tree itself is never modified;
 the build is out of source under --work. On success stdout carries
 one 'target<TAB>harness,harness,...' line per [[fuzz]] entry.
 """
@@ -27,7 +31,11 @@ import project_config  # noqa: E402
 
 HEADER = """cmake_minimum_required(VERSION 3.16)
 project(sw-audit-fuzz LANGUAGES C CXX)
-add_subdirectory("${SWA_TREE}" tree EXCLUDE_FROM_ALL)
+if(SWA_BUILD_TREE)
+    add_subdirectory("${SWA_TREE}" tree)
+else()
+    add_subdirectory("${SWA_TREE}" tree EXCLUDE_FROM_ALL)
+endif()
 """
 
 

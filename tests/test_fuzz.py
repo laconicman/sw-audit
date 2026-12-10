@@ -299,8 +299,12 @@ corpus = "f/corpus"
         cmake = read_text(os.path.join(self.out, "CMakeLists.txt"))
         self.assertIn("cmake_minimum_required(VERSION 3.16)", cmake)
         self.assertIn("project(sw-audit-fuzz LANGUAGES C CXX)", cmake)
-        self.assertIn('add_subdirectory("${SWA_TREE}" tree EXCLUDE_FROM_ALL)',
-                      cmake)
+        self.assertIn("if(SWA_BUILD_TREE)\n"
+                      "    add_subdirectory(\"${SWA_TREE}\" tree)\n"
+                      "else()\n"
+                      '    add_subdirectory("${SWA_TREE}" tree '
+                      "EXCLUDE_FROM_ALL)\n"
+                      "endif()", cmake)
         self.assertIn('add_executable(swa-fuzz-demo '
                       '"${SWA_VAV}/fuzz/demo/harness.c" '
                       '"${SWA_VAV}/fuzz/demo/extra.cpp" '

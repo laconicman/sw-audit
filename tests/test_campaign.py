@@ -822,6 +822,48 @@ corpus = "fuzz/clean/corpus"
         self.assertEqual(rows["fuzz-demo"][0], "FAIL")
         self.assertIn("waiver", rows["fuzz-demo"][1])
 
+    def test_unlinked_tree_target_counts_in_denominator(self):
+        # the coverage build compiles the tree's own targets too:
+        # with no functions declared the denominator is everything
+        # gcovr reports for the analyse directories, so an
+        # independent target's never-executed lines count and the
+        # 90 % waiver is not reached even though every linked line
+        # is covered (src/lib.c:6 left out: no seed is empty)
+        write_file(os.path.join(self.tree, "src", "other.c"), """\
+#include <stddef.h>
+#include <stdint.h>
+
+int other_fn(const uint8_t *buf, size_t len) {
+    if (len == 0)
+        return -1;
+    int sum = 0;
+    for (size_t i = 0; i < len; i++)
+        sum += buf[i];
+    if (sum > 100)
+        return sum;
+    return -sum;
+}
+""")
+        cm = read_text(os.path.join(self.tree, "CMakeLists.txt"))
+        write_file(os.path.join(self.tree, "CMakeLists.txt"),
+                   cm + "add_library(otherlib STATIC src/other.c)\n")
+        policy = ("[criteria.fuzz]\nno_new_path_seconds = 100\n"
+                  "growth = 7\n"
+                  "growth_waived_at_lines = 90\n"
+                  "[[criteria.fuzz.excluded]]\n"
+                  'target = "demo"\n'
+                  'file = "src/lib.c"\n'
+                  "line = 6\n"
+                  'reason = "unreachable: inputs are never empty"\n')
+        r = self.run_campaign("clean", policy=policy)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["fuzz-demo"][0], "FAIL")
+        self.assertIn("waiver", rows["fuzz-demo"][1])
+        summary = read_text(os.path.join(
+            self.out, "campaign", "demo", "coverage-summary.txt"))
+        self.assertIn("src/other.c", summary)
+
     def test_stale_exclusion_fails(self):
         # an excluded line that is not an instrumented line is stale:
         # the row FAILs naming it, whatever else the run showed

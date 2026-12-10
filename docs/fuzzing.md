@@ -170,7 +170,7 @@ reason = "reachable only with call parameters the callers never pass"
 
 How it is measured:
 
-- a third build of the same harness, with coverage instrumentation and no sanitizers, runs the seed corpus and then the final queue; the two reports are `coverage-seed.json` and `coverage-final.json` beside the target's other evidence, and `coverage-summary.txt` lists the lines the corpus did not reach;
+- a third build of the same harness, with coverage instrumentation and no sanitizers, runs the seed corpus and then the final queue; it builds the tree's own targets too, so that code no harness links still counts when a target declares no `functions`; the two reports are `coverage-seed.json` and `coverage-final.json` beside the target's other evidence, and `coverage-summary.txt` lists the lines the corpus did not reach;
 - the denominator is the functions the target declares in `functions` of its `[[fuzz]]` entry. A harness calls one or two functions of a library; measured against the whole library any target would look bad by construction. Without `functions` the denominator is everything in the `analyse` directories;
 - a line belongs to the function that starts nearest above it in the same file. The coverage tool reports where a function starts and nothing more; for C this is exact, for C++ see `docs/limitations.md`.
 

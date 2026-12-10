@@ -179,15 +179,19 @@ campaign_builds() {
     }
     # the corpus-coverage build: the cov step's flags and default
     # compilers, the plain driver - no sanitizers and no fuzzer
-    # runtime. Corpus coverage is measured on every campaign, so a
-    # failed build fails every target row like the other builds
+    # runtime. SWA_BUILD_TREE makes it compile the tree's own
+    # targets too, so code no harness links still counts when a
+    # target declares no functions. Corpus coverage is measured on
+    # every campaign, so a failed build fails every target row like
+    # the other builds
     cmake_build_src "$ov" campaign-cov \
         campaign-cov-configure.log campaign-cov-build.log Debug \
         -DCMAKE_C_FLAGS="$COV_FLAGS" \
         -DCMAKE_CXX_FLAGS="$COV_FLAGS" \
         -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
         -DSWA_TREE="$TREE" -DSWA_VAV="$VAV" \
-        -DSWA_DRIVER="$ENGINE_DIR/lib/fuzz_driver.c" || {
+        -DSWA_DRIVER="$ENGINE_DIR/lib/fuzz_driver.c" \
+        -DSWA_BUILD_TREE=ON || {
         CAMPAIGN_BUILD_ERR="coverage build failed: ${CMAKE_BUILD_BAD:-see logs}"
         return 1
     }
