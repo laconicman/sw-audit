@@ -16,7 +16,7 @@ project description:
   name = seeded-defects-sample
   analyse = ["src", "include", "defects"]
   cmake_args = ["-DLOCKER_DEFECTS=ON"]
-  fuzz = {target = "def-fuzz", harness = ["fuzz/def-fuzz/harness.c"], link = "locker_defects", corpus = "fuzz/def-fuzz/corpus", crashes = "fuzz/def-fuzz/crashes"}
+  fuzz = {target = "def-fuzz", harness = ["fuzz/def-fuzz/harness.c"], link = "locker_defects", corpus = "fuzz/def-fuzz/corpus", crashes = "fuzz/def-fuzz/crashes", functions = ["def_fuzz_read"]}
 verifier policy:
   unanalysed = ["app", "tests"]
   uncovered = ["app", "tests"]
@@ -26,7 +26,10 @@ verifier policy:
   criteria.coverage.functions = not set
   criteria.fuzz.no_new_path_seconds = not set
   criteria.fuzz.stability = not set
+  criteria.fuzz.growth = not set
+  criteria.fuzz.growth_waived_at_lines = not set
   criteria.fuzz.required = []
+  criteria.fuzz.excluded = []
 accepted findings:
   00000000000000000000000000000000	cppcheck	removedRule	defects/removed.c	deliberate	reason-sha256:6d5cce472bee
   2b742371dd5465345251e12c137381d2	cppcheck	unusedStructMember	defects/defects.c	not-applicable	reason-sha256:64a2b8d747ef
@@ -59,4 +62,4 @@ environment:
   CPLUS_INCLUDE_PATH=
   LIBRARY_PATH=
 tree sha256 c613fdd58eaa01c29439bda395b25bc678361662e075cea3ae9754f08dbccd93
-vav sha256 723012a01b8b342a1f1d50445f6388022db48cdeb42dd28be2fce85b2b86d4dc
+vav sha256 f64f56f0dedead6d0986f6808c05fb44a979fc1b78fd18e370e54d8ccec43ee9
