@@ -77,3 +77,7 @@ The `probe` step builds a harness with a deliberate out-of-bounds read with the 
 ## Limits
 
 See `docs/limitations.md`. The main ones: harnesses are read from `--vav` only; the tree must configure as a CMake subdirectory; no coverage of the corpus is measured by this step; the annex the step serves is informative, so the choice of this method and its adequacy criteria belong in the project's verification plan.
+
+## Campaigns
+
+TODO(lead)

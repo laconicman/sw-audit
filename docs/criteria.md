@@ -21,7 +21,20 @@ branches = 90.5
 functions = 100
 ```
 
-The key set is closed: top level only `scope` and `criteria`, inside `criteria` only `coverage`, inside it only `lines`, `branches` and `functions` - each an optional TOML integer or float from 0 to 100 (a bool, a string, a value outside the range or a non-finite number is rejected with exit 2 before any step runs, exactly like a bad `scope` entry). An unset key means the metric is measured and reported but has no criterion. The effective values are written into `logs/versions.txt` between the project description and the environment blocks, so they are part of the reference basis; `policy.toml` itself is covered by the `vav` digest like everything else in `--vav`.
+The key set is closed: top level only `scope` and `criteria`, inside `criteria` only `coverage` and `fuzz`, inside `coverage` only `lines`, `branches` and `functions` - each an optional TOML integer or float from 0 to 100 (a bool, a string, a value outside the range or a non-finite number is rejected with exit 2 before any step runs, exactly like a bad `scope` entry). An unset key means the metric is measured and reported but has no criterion. The effective values are written into `logs/versions.txt` between the project description and the environment blocks, so they are part of the reference basis; `policy.toml` itself is covered by the `vav` digest like everything else in `--vav`.
+
+## The fuzz criteria
+
+`[criteria.fuzz]` is the verifier's declaration of what a `campaign` run must show; the `criteria` step ignores it - it judges coverage only. Its keys:
+
+```toml
+[criteria.fuzz]
+no_new_path_seconds = 300   # a target must not go this long without a new path
+stability = 80              # percent: the share of executions that produce the same bitmap edges
+required = ["exar-parse"]   # targets that must be declared in project.toml's [[fuzz]]
+```
+
+`no_new_path_seconds` is an integer ≥ 1, `stability` a number from 0 to 100, `required` a list of names matching `[a-z0-9][a-z0-9-]*` without duplicates - every violation is rejected with exit 2 before any command runs. `--show` prints all three ("not set" when unset) and they are emitted to `logs/versions.txt` as `CRIT_FUZZ_NO_NEW_PATH`, `CRIT_FUZZ_STABILITY` and `CRIT_FUZZ_REQUIRED`, so they are part of the reference basis. The consistency check runs for every command: a `required` name that is not a declared `[[fuzz]]` target in `project.toml` dies with exit 2 naming it. How a campaign applies them is in `docs/fuzzing.md`.
 
 ## What is measured
 

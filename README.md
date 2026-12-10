@@ -16,6 +16,8 @@ Two commands are not steps: `record` saves the deterministic summaries of a fini
 
 `ingest` is the third non-step command: where the platform runs the tools in its own CI jobs, `ingest --from DIR` reads the reports those jobs published - as `project.toml`'s `[[ingest]]` entries describe them - and produces the same records and `run.json` an `all` run would, without ever sealing the output (see `docs/ingest.md`).
 
+`campaign` is the fourth non-step command: `campaign --tree DIR --vav DIR --out DIR` runs AFL++ fuzzing on the declared `[[fuzz]]` targets, keeps the fuzzer's evidence under `<out>/campaign/<target>/` and judges each target's run against the `[criteria.fuzz]` thresholds of `policy.toml` and the `FUZZ_MAX_SECONDS` cap (see `docs/fuzzing.md`). Its `--out` must be absent or empty and is never sealed - `record`/`compare` refuse it, and every other command refuses an `--out` that holds a campaign run.
+
 ## The six paths
 
 The engine never derives one location from another:
@@ -23,7 +25,7 @@ The engine never derives one location from another:
 - **engine** - the directory of the `sw-audit` script. Read-only; the engine never writes there and does not `cd` there.
 - **`--tree`** - the code under verification. Must exist; never written.
 - **`--vav`** - the description folder holding `project.toml`, which must be a regular file (a symlink is rejected). Must exist; never written.
-- **`--out`** - evidence of this run: `status.txt`, `run-id`, `inputs`, `provenance.txt`, `logs/`, `sast/` (static-analysis reports), `coverage/`, `tests/`, `scope/` (the scope step's file lists and ctest listing), `records/` (one JSON record per step), `run.json` (the `all` run's aggregate, see `docs/records.md`) and `sealed` (marks a complete `all` output). Created if absent.
+- **`--out`** - evidence of this run: `status.txt`, `run-id`, `inputs`, `provenance.txt`, `logs/`, `sast/` (static-analysis reports), `coverage/`, `tests/`, `scope/` (the scope step's file lists and ctest listing), `records/` (one JSON record per step), `run.json` (the `all` run's aggregate, see `docs/records.md`), `campaign/` (a campaign run's per-target evidence) and `sealed` (marks a complete `all` output). Created if absent.
 - **`--work`** - build products and caches. Default `$PWD/sw-audit-work`; created if absent. `<work>/tools/bin` is prepended to `PATH`, so user-installed tools land there.
 - **`--from`** - the foreign report folder of `ingest`: must exist, never written, disjoint from `--out` in both directions. Ingest only; `--work` is not used by it.
 
@@ -54,6 +56,10 @@ Every command a step runs is logged with the command as the first line and `[exi
 - `TEST_TIMEOUT` - per-test time limit in the plain unit-test run (default `300`).
 - `SAN_FLAGS`, `COV_FLAGS` - compiler flags of the sanitizer and coverage builds.
 - `CLANG_TIDY` - explicit clang-tidy binary; otherwise the first of `clang-tidy`, `clang-tidy-21` ... `clang-tidy-14` found on `PATH`.
+- `FUZZ_CC`, `FUZZ_CXX` - compilers of the campaign's fuzzer build (default `afl-clang-fast`, `afl-clang-fast++`).
+- `FUZZ_REPLAY_CC`, `FUZZ_REPLAY_CXX` - compilers of the campaign's replay build (default `clang`, `clang++`).
+- `FUZZ_MAX_SECONDS` - hard cap of one target's fuzzing; empty means no cap, else an integer ≥ 1.
+- `FUZZ_JOBS` - how many targets are fuzzed at a time (default `1`).
 
 When a needed tool is missing the affected step records `ERROR` (the run exits 2; under `all` the remaining steps still run) and the engine suggests `setup/install-tools.sh` - a separate utility the engine never calls: `check` reports present/missing tools with their Debian/Ubuntu packages, `system` apt-installs them (prints the command when not root), `user --work DIR` installs gcovr into a venv under `<work>/tools` (needs network). The engine itself never touches the network.
 
@@ -84,6 +90,8 @@ lib/common.sh            shared helpers: logging, status, run id, digests
 lib/fuzz_driver.c        plain-file driver of the fuzz replay build
 lib/reference.sh         record/compare: references of finished runs
 lib/ingest.sh            the ingest command's checks over foreign reports
+lib/campaign.sh          the campaign command's AFL++ runs over [[fuzz]] targets
+lib/fuzz_nodump.c        constructor marking fuzz targets non-dumpable
 steps/versions.sh        record the toolchain and environment
 steps/probe.sh           detector self-check: nine probes, expected hits
 steps/build.sh           Release configure+build, in-tree warning list
@@ -99,10 +107,12 @@ steps/criteria.sh        coverage criteria of the verifier policy
 steps/accepted.sh        accepted findings of the run, accepted.toml
 steps/provenance.sh      run id, engine and tree/vav identities
 config/tools.sh          tool arguments and environment knobs
-probe/p_*.c, p_move.cpp, p_fuzz.input  the nine probes
+probe/p_*.c, p_move.cpp, p_fuzz.input, p_fuzz.seed  the probes
 tools/fuzz_overlay.py    generated CMake overlay of the [[fuzz]] targets
 tools/fuzz_replay.py      corpus/crash input replay, one process each
 tools/fuzz_findings.py    sanitizer report entries -> findings rows
+tools/fuzz_campaign.py    afl-fuzz over the [[fuzz]] targets, N at a time
+tools/fuzz_stats.py       fuzzer_stats/plot_data -> campaign metrics
 tools/project_config.py  project.toml loader (Python >= 3.11, stdlib only)
 tools/policy_config.py   policy.toml loader (Python >= 3.11, stdlib only)
 tools/accepted_config.py accepted.toml loader (Python >= 3.11, stdlib only)
@@ -154,13 +164,14 @@ harness = ["fuzz/frame-parse/harness.c"]  # required: non-empty list of .c/.cc/.
 link = "mylib"                          # required: CMake library target of the tree the harness links to
 corpus = "fuzz/frame-parse/corpus"      # required: directory relative to --vav
 crashes = "fuzz/frame-parse/crashes"    # optional: directory of stored crash inputs relative to --vav
+dict = "fuzz/frame-parse/dict.txt"     # optional: AFL++ dictionary file relative to --vav (campaign only)
 ```
 
-The key set is closed; `target` must be unique, `harness` entries plain relative paths of C/C++ sources inside `--vav`, `link` a CMake target-name token, `corpus`/`crashes` plain relative directories inside `--vav` without control characters. The `fuzz` step builds one `swa-fuzz-<target>` executable per entry - the harness sources plus the engine's `lib/fuzz_driver.c`, linked against `link` - in an out-of-source overlay under `--work` that configures the tree as a CMake subdirectory, then runs every regular file directly inside `corpus` (and `crashes`, when declared) as one process. Inputs are not fuzzed or mutated: this step is replay only.
+The key set is closed; `target` must be unique, `harness` entries plain relative paths of C/C++ sources inside `--vav`, `link` a CMake target-name token (`Foo::Bar` namespaced names allowed), `corpus`/`crashes`/`dict` plain relative paths inside `--vav` without control characters - `dict` must be a regular non-symlink file and is used by `campaign` only. The `fuzz` step builds one `swa-fuzz-<target>` executable per entry - the harness sources plus the engine's `lib/fuzz_driver.c`, linked against `link` - in an out-of-source overlay under `--work` that configures the tree as a CMake subdirectory, then runs every regular file directly inside `corpus` (and `crashes`, when declared) as one process. Inputs are not fuzzed or mutated: this step is replay only.
 
 ## policy.toml
 
-Optional, in `--vav` beside `project.toml`; an absent file means no bounds and no criteria. The key set is closed - `scope` bounds the scope step's file lists, `criteria.coverage` sets the minimum coverage percentages the `criteria` step judges against the `cov` totals:
+Optional, in `--vav` beside `project.toml`; an absent file means no bounds and no criteria. The key set is closed - `scope` bounds the scope step's file lists, `criteria.coverage` sets the minimum coverage percentages the `criteria` step judges against the `cov` totals, `criteria.fuzz` declares what a `campaign` run must show:
 
 ```toml
 [scope]
@@ -172,9 +183,14 @@ untested   = ["locker-app"]
 lines = 100        # minimum percent of lines covered
 branches = 90.5
 # functions unset: measured, no criterion
+
+[criteria.fuzz]
+no_new_path_seconds = 300   # a target must not go this long without a new path
+stability = 80              # percent of executions with the same bitmap edges
+required = ["frame-parse"]  # targets that must be declared in project.toml
 ```
 
-See `docs/scope.md` and `docs/criteria.md`.
+See `docs/scope.md`, `docs/criteria.md` and `docs/fuzzing.md`.
 
 ## The seeded-defects sample
 

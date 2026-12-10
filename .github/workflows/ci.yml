@@ -17,7 +17,7 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y cppcheck clang-tidy gcovr shellcheck cmake python3-jsonschema
+          sudo apt-get install -y cppcheck clang-tidy gcovr shellcheck cmake python3-jsonschema afl++ clang
 
       - name: shellcheck
         run: shellcheck sw-audit lib/*.sh steps/*.sh config/*.sh setup/*.sh
@@ -35,6 +35,16 @@ jobs:
           rc=$?
           set -e
           test "$rc" -eq 1
+
+      - name: Campaign on the sample project
+        run: |
+          set +e
+          FUZZ_MAX_SECONDS=60 ./sw-audit campaign --tree seeded-defects-sample/tree --vav seeded-defects-sample/vav --out "$RUNNER_TEMP/campaign-out" --work "$RUNNER_TEMP/campaign-work"
+          rc=$?
+          set -e
+          test "$rc" -eq 1
+          grep -E '^fuzz-def-fuzz +(FINDINGS|FAIL)' "$RUNNER_TEMP/campaign-out/status.txt"
+          grep -q 'defects/defects.c' "$RUNNER_TEMP/campaign-out/campaign/def-fuzz/findings.jsonl"
 
       - name: Upload evidence
         if: always()

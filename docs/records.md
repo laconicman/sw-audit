@@ -32,6 +32,8 @@ Written by `tools/record.py step`, called from `set_status` for every verdict a 
 
   `versions` and `provenance` carry no metrics.
 
+  A `campaign` run is not an `all` run: its `records/` holds `versions`, `selfcheck`, one `fuzz-<target>` record per declared target and `provenance`, and `run.json` is written for it the same way as for `ingest`. The `fuzz-<target>` records carry the campaign metrics - `run_seconds`, `seconds_without_new_path`, `longest_seconds_without_new_path`, `execs`, `execs_per_second`, `corpus_seed`, `corpus_final`, `edges_found`, `edges_total`, `stability_bp`, `saved_crashes`, `saved_hangs`, `timeouts`, `crashing_execs` (only when the fuzzer's stats carried it), `findings`, `stopped_by_cap` - measured by `tools/fuzz_stats.py` and the replay pass of `lib/campaign.sh`; `selfcheck` records no metrics. A campaign `--out` is never sealed: `record`/`compare` refuse it.
+
   `findings` counts the lines of the step's findings list (`docs/findings.md`), which can be smaller than a raw diagnostic count only when a tool reports the exact same finding twice (same file, line, column, rule and message) - `build`'s `warnings`, `tidy`'s `diagnostics` and cppcheck's verdict detail keep their own meanings.
 
 If the record cannot be written the step does not keep its verdict: the status becomes `ERROR` with detail `cannot write step record` and any stale record of that step is removed. When a step cannot clear its stale evidence (`cannot clear stale evidence`), its ERROR record lists no evidence at all: the step never ran, so the leftovers are not its evidence.

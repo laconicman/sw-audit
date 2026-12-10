@@ -11,7 +11,7 @@
 6. The provenance step reads git metadata of `--tree` and `--vav` with hooks and file monitors disabled, but later steps build and run the tree's own code; a tree from an untrusted source should be audited in a container or under an unprivileged account.
 7. The dynamic steps cover CMake/CTest projects only: a tree without a working `CMakeLists.txt` gets `build ERROR` and the dependent steps cannot run. "Tests" means whatever the project registers with CTest - the engine does not judge their quality. JUnit output needs CMake 3.21 or newer (`ctest --output-junit`).
 8. Coverage is collected for the `analyse` directories only; code compiled from elsewhere in the tree is invisible to the report, and the `cov` step has no thresholds - `OK` means the report was produced, not that coverage is sufficient.
-9. The `fuzz` step replays stored inputs only - it runs no fuzzer and collects no campaign evidence; the coverage of a corpus is not measured by it (see `docs/fuzzing.md`).
+9. The `fuzz` step replays stored inputs only - it runs no fuzzer and collects no campaign evidence; the `campaign` command runs AFL++ fuzzing on the declared targets and keeps its evidence separately (see `docs/fuzzing.md`). The coverage of a corpus is not measured by the `fuzz` step.
 10. `cmake_args` accepts project options only (`-D<name>[:<type>]=<value>`, no `CMAKE_` or `SWA_` names); other cmake options are rejected, and the accepted forms grow by need as projects require them.
 11. A location path (`--tree`, `--vav`, `--out`, `--work`) that contains a control character, a tab or a newline included, is refused.
 12. Static-analysis capabilities depend on the cppcheck version found on `PATH`: the optional arguments (`--check-level=exhaustive`, `--checkers-report`) are probed and the decision is recorded in `logs/cppcheck-summary.txt`, so an older cppcheck silently runs at its default level.
@@ -56,3 +56,10 @@
 51. Sanitizer report text is not guaranteed stable across compiler versions: the rule and message of an unlocated finding can change with the toolchain and so change its fingerprint.
 52. The replay driver reserves exit status 2 for its own failures, so a fuzz target whose code ends the process with exit status 2 is reported as a driver failure - an `ERROR` of the step, not a finding.
 53. The replay waits for and kills the input's process group only; a descendant that leaves the group (for example through `setsid`) is neither waited for nor killed, and what it prints later is lost.
+54. `campaign` runs AFL++ and only AFL++: another fuzzer needs another command.
+55. Campaign statistics are read by field name from the installed AFL++'s `fuzzer_stats`/`plot_data`: a version that lacks a required field, or spells one differently, gives `ERROR` for that target rather than a default.
+56. A campaign run has no `accepted` step: its findings lists are per target, and a campaign `--out` is never sealed - `record`/`compare` refuse it because the run is not deterministic.
+57. Corpus coverage and corpus-growth criteria are not evaluated: `[criteria.fuzz]` judges only the stop rule, the stability figure and the findings count.
+58. Corpus entries and saved crash inputs produced by a campaign reach later `all` runs only when the verifier copies them into `--vav` by hand; nothing in the engine carries them over.
+59. `required` in `[criteria.fuzz]` is checked against the declared `[[fuzz]]` targets only: a campaign over a vav with no targets dies before running, and a target name that is not declared is an exit-2 config error.
+60. Saved hangs are replayed under `SAN_TIMEOUT` like every replayed input; a hang that needs the fuzzer's own timing usually replays as `ok` and is reported as not reproduced.
