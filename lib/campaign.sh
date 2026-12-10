@@ -234,7 +234,9 @@ campaign_evidence() {
         mkdir -p "$tdir/$d" || return 1
         [ -d "$adir/$d" ] || continue
         for f in "$adir/$d"/*; do
-            [ -f "$f" ] && [ ! -L "$f" ] || continue
+            if [ ! -f "$f" ] || [ -L "$f" ]; then
+                continue
+            fi
             [ "${f##*/}" = README.txt ] && continue
             cp "$f" "$tdir/$d/" || return 1
         done
