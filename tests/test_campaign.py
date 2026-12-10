@@ -46,6 +46,17 @@ total_edges : 500
 
 PLOT_TXT = "#,unix_time,run_time,total_crashes\n1,1700000000,0,0\n2,1700000600,600,3\n"
 
+# the shape AFL++ 4.09c (Ubuntu 24.04) writes: no total_tmout key and
+# no total_crashes column in plot_data
+STATS_409C = "\n".join(
+    ln for ln in STATS_TXT.splitlines()
+    if not ln.startswith("total_tmout")) + "\n"
+PLOT_409C = ("# relative_time, cycles_done, cur_item, corpus_count, "
+             "pending_total, pending_favs, map_size, saved_crashes, "
+             "saved_hangs, max_depth, execs_per_sec, total_execs, "
+             "edges_found\n"
+             "1,0,0,30,0,0,0,1,1,0,83.3,50000,400\n")
+
 
 def write_stats(td, stats=STATS_TXT, plot=PLOT_TXT):
     sp = os.path.join(td, "fuzzer_stats")
@@ -122,6 +133,23 @@ class FuzzStatsTest(unittest.TestCase):
         m = self.metrics(self.run_stats(
             plot="#,unix_time,run_time\n1,1700000000,0\n"))
         self.assertNotIn("crashing_execs", m)
+
+    def test_afl_409c_shape(self):
+        # no total_tmout key, no total_crashes column: the metrics
+        # are absent, never zero
+        m = self.metrics(self.run_stats(
+            stats=STATS_409C, plot=PLOT_409C))
+        self.assertNotIn("timeouts", m)
+        self.assertNotIn("crashing_execs", m)
+        self.assertEqual(m["run_seconds"], "600")
+        self.assertEqual(m["stability_bp"], "9250")
+        self.assertEqual(m["seconds_without_new_path"], "200")
+
+    def test_malformed_optional_is_error(self):
+        r = self.run_stats(STATS_TXT.replace(
+            "total_tmout : 0", "total_tmout : abc"))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("total_tmout", r.stderr)
 
 
 class FuzzCampaignToolTest(unittest.TestCase):

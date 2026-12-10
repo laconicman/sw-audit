@@ -6,7 +6,9 @@ Usage: fuzz_stats.py <fuzzer_stats> <plot_data>
 Prints one 'name<TAB>integer' line per metric on stdout. Every
 required fuzzer_stats key must be present with a parseable value - a
 missing key or a malformed value is an error naming the key (exit 2),
-never a default. plot_data is comma-separated with a header row; the
+never a default. Optional keys (written only by some AFL++ versions)
+omit their metric when absent; a present but malformed value is still
+an error. plot_data is comma-separated with a header row; the
 optional 'crashing_execs' metric is the total_crashes column of its
 last row and is absent when the header has no such column.
 
@@ -15,7 +17,9 @@ last_update and start_time are epoch seconds; run_time and
 time_wo_finds are seconds. time_wo_finds is documented as the LONGEST
 time without a new path, not the time since the last one - that is
 why 'seconds_without_new_path' is computed as last_update - last_find
-instead of being read from a field.
+instead of being read from a field. AFL++ 4.09c (Ubuntu 24.04) writes
+no total_tmout key and its plot_data has no total_crashes column, so
+'timeouts' and 'crashing_execs' are absent there.
 """
 
 import sys
@@ -25,8 +29,11 @@ REQUIRED = (
     "start_time", "last_update", "run_time", "last_find",
     "time_wo_finds", "execs_done", "execs_per_sec", "corpus_count",
     "corpus_found", "stability", "saved_crashes", "saved_hangs",
-    "total_tmout", "edges_found", "total_edges",
+    "edges_found", "total_edges",
 )
+
+# keys only some AFL++ versions write; absent -> the metric is absent
+OPTIONAL = ("total_tmout",)
 
 
 def _fail(msg):
@@ -91,6 +98,13 @@ def metrics(stats_path, plot_path):
             raise KeyError(f"{stats_path}: missing key {key}")
         except ValueError as exc:
             raise ValueError(f"{stats_path}: {exc}")
+    for key in OPTIONAL:
+        if key not in stats:
+            continue
+        try:
+            vals[key] = _num(stats, key)
+        except ValueError as exc:
+            raise ValueError(f"{stats_path}: {exc}")
     run_time = int(vals["run_time"])
     last_find = int(vals["last_find"])
     last_update = int(vals["last_update"])
@@ -111,8 +125,9 @@ def metrics(stats_path, plot_path):
         ("stability_bp", int(round(vals["stability"] * 100))),
         ("saved_crashes", int(vals["saved_crashes"])),
         ("saved_hangs", int(vals["saved_hangs"])),
-        ("timeouts", int(vals["total_tmout"])),
     ]
+    if "total_tmout" in vals:
+        out.append(("timeouts", int(vals["total_tmout"])))
     header, row = _read_plot(plot_path)
     if "total_crashes" in header:
         idx = header.index("total_crashes")
