@@ -864,6 +864,39 @@ int other_fn(const uint8_t *buf, size_t len) {
             self.out, "campaign", "demo", "coverage-summary.txt"))
         self.assertIn("src/other.c", summary)
 
+    def test_symlinked_excluded_tsv_is_error(self):
+        # a file the campaign writes under --work must not follow a
+        # pre-existing symlink: excluded.tsv linked to a decoy keeps
+        # the decoy's content and every target row is ERROR
+        decoy = os.path.join(self.td.name, "decoy.txt")
+        write_file(decoy, "keep me\n")
+        os.makedirs(os.path.join(self.work, "campaign"))
+        os.symlink(decoy, os.path.join(self.work, "campaign",
+                                       "excluded.tsv"))
+        r = self.run_campaign("clean")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["fuzz-demo"][0], "ERROR")
+        self.assertIn("work file is a symlink", rows["fuzz-demo"][1])
+        self.assertIn("excluded.tsv", rows["fuzz-demo"][1])
+        self.assertEqual(read_text(decoy), "keep me\n")
+
+    def test_symlinked_target_file_is_error(self):
+        # same for a per-target file: metrics.tsv linked to a decoy
+        # - that row is ERROR and the decoy keeps its content
+        decoy = os.path.join(self.td.name, "decoy.txt")
+        write_file(decoy, "keep me\n")
+        tdir = os.path.join(self.work, "campaign", "demo")
+        os.makedirs(tdir)
+        os.symlink(decoy, os.path.join(tdir, "metrics.tsv"))
+        r = self.run_campaign("clean")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["fuzz-demo"][0], "ERROR")
+        self.assertIn("work file is a symlink", rows["fuzz-demo"][1])
+        self.assertIn("metrics.tsv", rows["fuzz-demo"][1])
+        self.assertEqual(read_text(decoy), "keep me\n")
+
     def test_stale_exclusion_fails(self):
         # an excluded line that is not an instrumented line is stale:
         # the row FAILs naming it, whatever else the run showed

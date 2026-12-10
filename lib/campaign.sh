@@ -41,6 +41,18 @@ campaign_last_log_line() {
         | tail -1 | cut -c1-120
 }
 
+# campaign_fresh_file <path> - prepare a file the campaign is about
+# to (re)write under --work: refuse a symlink at the destination
+# (the write would land wherever it points, outside --work), left in
+# place, and otherwise remove the previous contents. -> 1 on a
+# symlink.
+campaign_fresh_file() {
+    if [ -L "$1" ]; then
+        return 1
+    fi
+    rm -f "$1"
+}
+
 # campaign_selfcheck - proof that the fuzzer can find a failure here:
 # the p_fuzz probe built with the campaign compiler under the
 # sanitizers plus -fsanitize=fuzzer, seeded with the non-triggering
@@ -111,7 +123,7 @@ campaign_selfcheck() {
 # the reason and every target row becomes ERROR.
 campaign_builds() {
     CAMPAIGN_BUILD_ERR=''
-    local ov hf overr ovrc badh bd instr_msg
+    local ov hf overr ovrc badh bd instr_msg wf ext
     ov=$(work_plain campaign/overlay) || {
         CAMPAIGN_BUILD_ERR="$(status_rel "$WORK/campaign/overlay") is not a plain directory under --work"
         return 1
@@ -122,6 +134,12 @@ campaign_builds() {
     }
     hf=$WORK/campaign/harness-files.txt
     overr=$WORK/campaign/overlay.err
+    for wf in "$hf" "$overr" "$ov/CMakeLists.txt"; do
+        if ! campaign_fresh_file "$wf"; then
+            CAMPAIGN_BUILD_ERR="work file is a symlink: $(status_rel "$wf")"
+            return 1
+        fi
+    done
     python3 "$ENGINE_DIR/tools/fuzz_overlay.py" "$PDESC" "$ov" \
         --vav "$VAV" --check-dict > "$hf" 2> "$overr"
     ovrc=$?
@@ -204,8 +222,13 @@ campaign_builds() {
     }
     # the excluded lines reach corpus_cov.py as file data - the
     # reasons are free text and never go through shell eval
+    ext=$WORK/campaign/excluded.tsv
+    if ! campaign_fresh_file "$ext"; then
+        CAMPAIGN_BUILD_ERR="work file is a symlink: $(status_rel "$ext")"
+        return 1
+    fi
     python3 "$ENGINE_DIR/tools/policy_config.py" "$VDESC" \
-        --write-excluded "$WORK/campaign/excluded.tsv" || {
+        --write-excluded "$ext" || {
         CAMPAIGN_BUILD_ERR='cannot write the excluded-lines list'
         return 1
     }
@@ -227,11 +250,17 @@ campaign_builds() {
 campaign_run_fuzzers() {
     CAMPAIGN_FUZZ_ERR=''
     local spec=$WORK/campaign/spec.tsv rows=$WORK/campaign/rows.tsv
-    local vav_real vreal i t corpus dict
+    local vav_real vreal i t corpus dict wf
     vav_real=$(realpath -m "$VAV") || {
         CAMPAIGN_FUZZ_ERR='cannot resolve --vav'
         return 1
     }
+    for wf in "$spec" "$rows" "$WORK/campaign/fuzz_campaign.err"; do
+        if ! campaign_fresh_file "$wf"; then
+            CAMPAIGN_FUZZ_ERR="work file is a symlink: $(status_rel "$wf")"
+            return 1
+        fi
+    done
     : > "$spec" || {
         CAMPAIGN_FUZZ_ERR="cannot write $(status_rel "$spec")"
         return 1
@@ -313,11 +342,17 @@ campaign_coverage() {
     local covbin=$cbd/swa-fuzz-$t covcwd=$src/covcwd
     local srows=$src/cov-seed-rows.tsv qrows=$src/cov-final-rows.tsv
     local cerr=$src/cov.err smet=$src/cov-seed.met fmet=$src/cov-final.met
-    local fns=${FUZZ_FUNCTIONS[$i]:-} cargs=() gv cs cf
+    local fns=${FUZZ_FUNCTIONS[$i]:-} cargs=() gv cs cf wf
     # the function list and the exclusion TSV are the same for every
     # corpus_cov.py call of this target
     [ -n "$fns" ] && cargs+=(--functions "$fns")
     cargs+=(--excluded "$WORK/campaign/excluded.tsv" --target "$t")
+    for wf in "$srows" "$cerr" "$qrows" "$smet" "$fmet"; do
+        if ! campaign_fresh_file "$wf"; then
+            CAMPAIGN_COV_ERR="work file is a symlink: $(status_rel "$wf")"
+            return 1
+        fi
+    done
     find "$cbd" -type f -name '*.gcda' -delete 2>/dev/null || {
         CAMPAIGN_COV_ERR='cannot clear coverage counters'
         return 1
@@ -500,17 +535,32 @@ campaign_target() {
     # the stats are the run's own record: an unreadable or incomplete
     # fuzzer_stats/plot_data is an ERROR, never a default
     local met=$WORK/campaign/$t/metrics.tsv
+    local serr=$WORK/campaign/$t/stats.err wf
+    for wf in "$met" "$serr"; do
+        if ! campaign_fresh_file "$wf"; then
+            set_status "$row" ERROR \
+                "work file is a symlink: $(status_rel "$wf")"
+            return
+        fi
+    done
     if ! python3 "$ENGINE_DIR/tools/fuzz_stats.py" \
             "$tdir/fuzzer_stats" "$tdir/plot_data" > "$met" \
-            2> "$WORK/campaign/$t/stats.err"; then
+            2> "$serr"; then
         set_status "$row" ERROR \
-            "fuzzer stats not understood: $(head -1 "$WORK/campaign/$t/stats.err")"
+            "fuzzer stats not understood: $(head -1 "$serr")"
         return
     fi
     # replay the kept corpus and the saved crashes and hangs on the
     # replay build, under the sanitizers
     local rlog=$tdir/replay.log rows=$WORK/campaign/$t/replay-rows.tsv
     local rerr=$WORK/campaign/$t/replay.err
+    for wf in "$rows" "$rerr"; do
+        if ! campaign_fresh_file "$wf"; then
+            set_status "$row" ERROR \
+                "work file is a symlink: $(status_rel "$wf")"
+            return
+        fi
+    done
     if ! env "${SAN_ENV[@]}" python3 "$ENGINE_DIR/tools/fuzz_replay.py" \
             "$WORK/build/campaign-replay/swa-fuzz-$t" "$rlog" \
             "$SAN_TIMEOUT" "$WORK/campaign/$t" \
