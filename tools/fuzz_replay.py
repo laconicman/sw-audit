@@ -94,6 +94,33 @@ def _kill_group(pgid):
         pass
 
 
+def _reap_children():
+    """Reap every exited child without blocking. Orphans of the
+    replayed inputs reparent to this process while it is a child
+    subreaper; unreaped they stay zombies and keep their process
+    group looking alive forever."""
+    while True:
+        try:
+            pid, _status = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            return
+        if pid == 0:
+            return
+
+
+def _become_subreaper():
+    """Best effort: mark this process a child subreaper (Linux) so
+    orphaned workers of the replayed inputs reparent here and can be
+    reaped; elsewhere they go to init as before."""
+    if sys.platform != "linux":
+        return
+    try:
+        import ctypes
+        ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0)
+    except Exception:
+        pass
+
+
 def _run_one(binary, path, timeout, workdir):
     """-> (result, output): result ok|exit:N|signal:N|timeout.
 
@@ -122,15 +149,21 @@ def _run_one(binary, path, timeout, workdir):
             if rc is None:
                 _kill_group(proc.pid)
                 proc.wait()
+                _reap_children()
                 result = "timeout"
             else:
-                while _group_alive(proc.pid):
+                while True:
+                    _reap_children()
+                    if not _group_alive(proc.pid):
+                        break
                     left = deadline - time.monotonic()
                     if left <= 0:
                         break
                     time.sleep(min(0.05, left))
+                _reap_children()
                 if _group_alive(proc.pid):
                     _kill_group(proc.pid)
+                    _reap_children()
                     result = "timeout"
                 elif rc == 0:
                     result = "ok"
@@ -168,6 +201,7 @@ def main(argv):
     ap.add_argument("--corpus", required=True)
     ap.add_argument("--crashes")
     args = ap.parse_args(argv)
+    _become_subreaper()
 
     corpus, err = _inputs(args.corpus, "corpus", required=True)
     if err:

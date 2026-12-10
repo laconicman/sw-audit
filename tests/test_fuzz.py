@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -474,6 +475,38 @@ exit 0
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines(),
                          ["corpus\tx\ttimeout"])
+
+    def test_zombie_worker_is_reaped(self):
+        """A worker exiting after the driver leaves a zombie in the
+        group until something reaps it; under a parent that is a
+        non-reaping child subreaper the replay tool must reap it
+        itself (it marks itself a subreaper on Linux) and still
+        return ok promptly."""
+        warden = os.path.join(self.td.name, "warden.py")
+        write_file(warden, """#!/usr/bin/env python3
+import ctypes, subprocess, sys
+if sys.platform == "linux":
+    ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0)
+sys.exit(subprocess.run(sys.argv[1:]).returncode)
+""")
+        write_file(self.bin, """#!/bin/sh
+( sleep 0.5; echo "runtime error: late" ) &
+exit 0
+""")
+        os.chmod(self.bin, os.stat(self.bin).st_mode | stat.S_IXUSR
+                 | stat.S_IXGRP | stat.S_IXOTH)
+        one = os.path.join(self.td.name, "one")
+        os.makedirs(one)
+        write_file(os.path.join(one, "x"), "x")
+        start = time.monotonic()
+        r = subprocess.run(
+            [sys.executable, warden, sys.executable, REPLAY, self.bin,
+             self.log, "10", self.work, "--corpus", one],
+            capture_output=True, text=True, timeout=30)
+        self.assertLess(time.monotonic() - start, 5)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), ["corpus\tx\tok"])
+        self.assertIn("runtime error: late", read_text(self.log))
 
 
 class FindingsToolTest(unittest.TestCase):
