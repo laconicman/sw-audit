@@ -219,6 +219,15 @@ corpus = "f/corpus"
                       '"${SWA_DRIVER}")', cmake)
         self.assertIn("target_link_libraries(swa-fuzz-demo PRIVATE fuzzlib)",
                       cmake)
+        # a link that is no CMake target must fail the configure, not
+        # degrade into a linker search for an installed library
+        self.assertIn("if(NOT TARGET fuzzlib)\n"
+                      "    message(FATAL_ERROR \"fuzz target demo: "
+                      "link 'fuzzlib' is not a CMake target of the "
+                      "tree\")\n"
+                      "endif()\n"
+                      "target_link_libraries(swa-fuzz-demo PRIVATE "
+                      "fuzzlib)", cmake)
         self.assertIn('add_executable(swa-fuzz-other '
                       '"${SWA_VAV}/f/h.cpp" "${SWA_DRIVER}")', cmake)
         self.assertIn("target_link_libraries(swa-fuzz-other "
@@ -647,6 +656,18 @@ class FuzzStepTest(EngineTestCase):
         write_file(os.path.join(self.vav, "project.toml"),
                    toml.replace('link = "fuzzlib"',
                                 'link = "nosuchlib"'))
+        r = self.run_step("fuzz")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        first, rows = status_rows(self.out)
+        self.assertEqual(first, "ERROR")
+        self.assertEqual(rows["fuzz"][0], "ERROR")
+
+    def test_link_that_is_not_a_target_is_error(self):
+        """'m' exists as a system library: without the NOT TARGET
+        guard the link would silently succeed against libm."""
+        toml = read_text(os.path.join(self.vav, "project.toml"))
+        write_file(os.path.join(self.vav, "project.toml"),
+                   toml.replace('link = "fuzzlib"', 'link = "m"'))
         r = self.run_step("fuzz")
         self.assertEqual(r.returncode, 2, r.stderr)
         first, rows = status_rows(self.out)

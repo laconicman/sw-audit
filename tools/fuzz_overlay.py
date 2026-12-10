@@ -37,6 +37,13 @@ def render(cfg):
         exe = f"swa-fuzz-{e['target']}"
         srcs = " ".join(f'"${{SWA_VAV}}/{h}"' for h in e["harness"])
         out.append(f"add_executable({exe} {srcs} \"${{SWA_DRIVER}}\")\n")
+        # a plain name that is not a target would silently become a
+        # linker search for an installed library: refuse it
+        out.append(f"if(NOT TARGET {e['link']})\n")
+        out.append(f"    message(FATAL_ERROR \"fuzz target {e['target']}: "
+                   f"link '{e['link']}' is not a CMake target of the "
+                   "tree\")\n")
+        out.append("endif()\n")
         out.append(f"target_link_libraries({exe} PRIVATE {e['link']})\n")
     return "".join(out)
 
