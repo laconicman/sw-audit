@@ -230,6 +230,51 @@ class CorpusCovTest(unittest.TestCase):
         m = self.metrics(path, "--functions", "ns::g(int)")
         self.assertEqual(m["functions_total"], "1")
 
+    def test_template_instantiation_name_matching(self):
+        # a declared 'ns::parse' must match demangled
+        # 'int ns::parse<int>(int)': the bare qualified name - cut
+        # at the first '(' outside <...>, every <...> group removed,
+        # last whitespace token - is a candidate too
+        data = report(fentry(
+            "src/a.cpp",
+            [fn("_ZN2ns5parseIiEEvT_", 10, 1,
+                demangled="int ns::parse<int>(int)"),
+             fn("_ZN1a1bISt6vectorIiEE3runEi", 20, 0,
+                demangled="void a::b<std::vector<int> >::run(int)")],
+            [line(10, 1), line(20, 0)]))
+        path = self.write_report(data)
+        m = self.metrics(path, "--functions", "ns::parse")
+        self.assertEqual(m["functions_total"], "1")
+        self.assertEqual(m["functions_covered"], "1")
+        self.assertEqual(m["lines_total"], "1")
+        m = self.metrics(path, "--functions", "a::b::run")
+        self.assertEqual(m["functions_total"], "1")
+        self.assertEqual(m["lines_total"], "1")
+        # a plain C name is unchanged
+        data = report(fentry(
+            "src/a.c", [fn("demo_sum", 4, 1)], [line(4, 1)]))
+        path = self.write_report(data, "c.json")
+        m = self.metrics(path, "--functions", "demo_sum")
+        self.assertEqual(m["functions_total"], "1")
+
+    def test_operator_name_does_not_crash(self):
+        # operator< and operator() carry '<' and '(' that are not
+        # template/argument delimiters: the bare-name extraction
+        # must not crash and the tool still answers
+        data = report(fentry(
+            "src/a.cpp",
+            [fn("_ZNK2ns1AltERKS0_", 10, 1,
+                demangled="bool ns::A::operator<(ns::A const&) const"),
+             fn("_ZN2ns1AclERKS0_", 20, 0,
+                demangled="ns::A ns::A::operator()(int) const"),
+             fn("plain", 30, 1)],
+            [line(10, 1), line(20, 0), line(30, 1)]))
+        path = self.write_report(data)
+        m = self.metrics(path, "--functions", "plain")
+        self.assertEqual(m["functions_total"], "1")
+        r = self.run_cov(path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_metrics_prefix(self):
         path = self.write_report(self.TWO_FN)
         r = self.run_cov(path, "--functions", "fa", "--metrics",

@@ -25,9 +25,11 @@ code with functions defined inside other functions or classes
 function are attributed to it, not to the enclosing one.
 
 A declared name matches a function entry's name, its demangled_name
-when present, or either of those up to the first '(' - gcovr 7.x
-prints the signature inside name for C++. A name matching entries in
-several files selects all of them. A declared name absent from the
+when present, either of those up to the first '(', or the bare
+qualified name of either - template arguments removed, so 'ns::parse'
+matches 'int ns::parse<int>(int)'; gcovr 7.x prints the signature
+inside name for C++. A name matching entries in several files
+selects all of them. A declared name absent from the
 report is an error (exit 2) naming it. Without --functions the
 denominator is every line, branch and function gcovr reports for the
 analyse scope.
@@ -93,16 +95,53 @@ def _groups(fentry):
     return sorted(groups.items())
 
 
+def _bare_name(value):
+    """-> the bare qualified name of a display name: cut at the
+    first '(' outside <...>, remove every <...> group, keep the
+    last whitespace-separated token - 'int ns::parse<int>(int)'
+    gives 'ns::parse'. '' when nothing usable remains, as with
+    operator names whose '<' and '(' are not delimiters."""
+    depth = 0
+    cut = len(value)
+    for i, ch in enumerate(value):
+        if ch == "<":
+            depth += 1
+        elif ch == ">":
+            depth = max(0, depth - 1)
+        elif ch == "(" and depth == 0:
+            cut = i
+            break
+    out = []
+    depth = 0
+    for ch in value[:cut]:
+        if ch == "<":
+            depth += 1
+        elif ch == ">":
+            if depth:
+                depth -= 1
+            else:
+                out.append(ch)
+        elif depth == 0:
+            out.append(ch)
+    tokens = "".join(out).split()
+    return tokens[-1] if tokens else ""
+
+
 def _candidates(fn):
     """The strings a declared name may match: name and demangled_name,
     each also up to the first '(' so a signatured display name still
-    matches the bare qualified name."""
+    matches the bare qualified name, plus that bare qualified name
+    itself - template arguments removed - so 'ns::parse' matches
+    'int ns::parse<int>(int)'."""
     cands = set()
     for key in ("name", "demangled_name"):
         value = fn.get(key)
         if isinstance(value, str) and value:
             cands.add(value)
             cands.add(value.split("(", 1)[0])
+            bare = _bare_name(value)
+            if bare:
+                cands.add(bare)
     return cands
 
 
