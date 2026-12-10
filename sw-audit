@@ -18,7 +18,9 @@
 # versions, probe, build, cppcheck, tidy, test, cov, san, fuzz,
 # symbols, scope, criteria, accepted and provenance, ingest which judges the
 # foreign reports --from holds as
-# project.toml's [[ingest]] entries describe, and record/compare which
+# project.toml's [[ingest]] entries describe, campaign which runs
+# AFL++ on the declared [[fuzz]] targets and judges the run against
+# policy.toml's [criteria.fuzz], and record/compare which
 # work on a finished run's --out and a reference directory instead of
 # a tree. Exit codes: 0 clean,
 # 1 findings/failure or a differing reference, 2 the run did not happen
@@ -65,6 +67,8 @@ commands:
   provenance    record run id, engine and tree/vav identities
   ingest        judge the foreign reports --from holds, as the
                 [[ingest]] entries of project.toml describe them
+  campaign      run AFL++ on the declared [[fuzz]] targets, judge the
+                run against policy.toml's [criteria.fuzz]
   record        save a finished run's deterministic summaries as a
                 reference for later comparison (--out DIR --ref DIR)
   compare       diff a finished run against a recorded reference
@@ -254,15 +258,24 @@ else
 fi
 
 # an --out produced by ingest holds foreign reports judged into
-# records, not engine evidence: no step or 'all' may add to it
+# records, not engine evidence: no step, 'all' or 'campaign' may add
+# to it
 if [ "$CMD" != ingest ] && [ -f "$OUT/inputs" ] \
     && grep -q '^from sha256 ' "$OUT/inputs"; then
     die "--out holds an ingest run; use a new --out"
 fi
+# an --out produced by campaign holds fuzzer evidence, not a sealed
+# run: no other command may add to it (record/compare already refuse
+# it - a campaign --out is never sealed)
+if [ "$CMD" != campaign ] && [ -f "$OUT/inputs" ] \
+    && grep -q '^command campaign$' "$OUT/inputs"; then
+    die "--out holds a campaign run; use a new --out"
+fi
 
-# 'all' and 'ingest' write evidence of one run only: refuse to mix it
-# into a used --out.
-if { [ "$CMD" = all ] || [ "$CMD" = ingest ]; } && [ -d "$OUT" ] \
+# 'all', 'ingest' and 'campaign' write evidence of one run only:
+# refuse to mix it into a used --out.
+if { [ "$CMD" = all ] || [ "$CMD" = ingest ] || [ "$CMD" = campaign ]; } \
+    && [ -d "$OUT" ] \
     && [ -n "$(find "$OUT" -mindepth 1 -print -quit 2>/dev/null)" ]; then
     die "--out must be absent or empty for '$CMD': $OUT"
 fi
@@ -280,6 +293,15 @@ cfg=$(python3 "$ENGINE_DIR/tools/project_config.py" "$PDESC" \
 eval "$cfg"
 [ -n "${PROJECT_NAME:-}" ] || die "project description gave no name"
 
+# [criteria.fuzz] required names must be declared [[fuzz]] targets -
+# for every command, so a typo fails before any step runs
+for r in "${CRIT_FUZZ_REQUIRED[@]}"; do
+    case " ${FUZZ_TARGETS[*]} " in
+        *" $r "*) ;;
+        *) die "criteria.fuzz.required: '$r' is not a declared " \
+               "[[fuzz]] target" ;;
+    esac
+done
 # analyse dirs must exist inside the tree (the loader already rejected
 # absolute paths, '..' and '.' components)
 a_seen=0
@@ -291,10 +313,26 @@ done
 
 # shellcheck disable=SC1091
 . "$ENGINE_DIR/config/tools.sh"
+# the campaign knobs are numbers or empty: a malformed value fails
+# here for every command, not only when campaign runs
+case $FUZZ_JOBS in
+    ''|*[!0-9]*) die "FUZZ_JOBS must be a positive integer: $FUZZ_JOBS" ;;
+esac
+[ "$FUZZ_JOBS" -ge 1 ] || die "FUZZ_JOBS must be at least 1"
+case $FUZZ_MAX_SECONDS in
+    '') ;;
+    *[!0-9]*) die "FUZZ_MAX_SECONDS must be a positive integer or " \
+              "empty: $FUZZ_MAX_SECONDS" ;;
+    *) [ "$FUZZ_MAX_SECONDS" -ge 1 ] \
+        || die "FUZZ_MAX_SECONDS must be at least 1" ;;
+esac
 # shellcheck disable=SC1091
 . "$ENGINE_DIR/lib/common.sh"
 # shellcheck disable=SC1091
 . "$ENGINE_DIR/lib/elf.sh"
+RUN_COMMAND=$CMD
+SWA_CAMPAIGN=0
+BIND_COMMAND=''
 if [ "$CMD" = ingest ]; then
     # the checks are data from project.toml, not step files: this
     # invocation's STATUS_STEPS are the configured check names in
@@ -306,6 +344,28 @@ if [ "$CMD" = ingest ]; then
     . "$ENGINE_DIR/steps/provenance.sh"
     # shellcheck disable=SC1091
     . "$ENGINE_DIR/lib/ingest.sh"
+elif [ "$CMD" = campaign ]; then
+    # the campaign's rows: versions, the fuzzer self-check, one
+    # fuzz-<target> row per declared target in file order, provenance
+    [ "${#FUZZ_TARGETS[@]}" -gt 0 ] \
+        || die "project.toml has no [[fuzz]] entries"
+    [ -n "$CRIT_FUZZ_NO_NEW_PATH" ] || [ -n "$FUZZ_MAX_SECONDS" ] \
+        || die "campaign needs a stop rule: set " \
+               "[criteria.fuzz] no_new_path_seconds in policy.toml " \
+               "or FUZZ_MAX_SECONDS"
+    STATUS_STEPS=(versions selfcheck)
+    for t in "${FUZZ_TARGETS[@]}"; do
+        STATUS_STEPS+=("fuzz-$t")
+    done
+    STATUS_STEPS+=(provenance)
+    SWA_CAMPAIGN=1
+    BIND_COMMAND=campaign
+    # shellcheck disable=SC1091
+    . "$ENGINE_DIR/steps/versions.sh"
+    # shellcheck disable=SC1091
+    . "$ENGINE_DIR/steps/provenance.sh"
+    # shellcheck disable=SC1091
+    . "$ENGINE_DIR/lib/campaign.sh"
 else
     for s in "${STATUS_STEPS[@]}"; do
         # shellcheck disable=SC1090
@@ -313,8 +373,9 @@ else
     done
 fi
 
-# the command is 'all', 'ingest' or one of the steps in STATUS_STEPS
-if [ "$CMD" != all ] && [ "$CMD" != ingest ]; then
+# the command is 'all', 'ingest', 'campaign' or one of the steps in
+# STATUS_STEPS
+if [ "$CMD" != all ] && [ "$CMD" != ingest ] && [ "$CMD" != campaign ]; then
     case " ${STATUS_STEPS[*]} " in
         *" $CMD "*) ;;
         *) usage ;;
@@ -356,11 +417,11 @@ if [ "$CMD" = all ]; then
         4) die "cannot seal --out: $OUT" ;;
         *) exit "$src" ;;
     esac
-elif [ "$CMD" = ingest ]; then
-    step_ingest
+elif [ "$CMD" = ingest ] || [ "$CMD" = campaign ]; then
+    "step_$CMD"
     # run.json and the status verdict must agree, exactly as 'all'
-    # checks them - but an ingest --out is never sealed: it is not a
-    # reference an 'all' run could have produced
+    # checks them - but an ingest or campaign --out is never sealed:
+    # it is not a reference an 'all' run could have produced
     run_json_rc=$(python3 "$ENGINE_DIR/tools/record.py" run --out "$OUT" \
         --engine "$(engine_id)" --steps "${STATUS_STEPS[@]}") \
         || die "cannot write run.json"

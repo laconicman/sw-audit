@@ -413,9 +413,24 @@ evidence_of() { # <step> - fill EVIDENCE_PATHS with the evidence paths
         criteria) EVIDENCE_PATHS=("$OUT/logs/criteria-summary.txt") ;;
         accepted) EVIDENCE_PATHS=("$OUT/logs/accepted-summary.txt") ;;
         provenance) EVIDENCE_PATHS=("$OUT/provenance.txt") ;;
-        # an ingest check owns its copied report and summary under
-        # $OUT/ingest/<check>/
-        *) EVIDENCE_PATHS=("$OUT/ingest/$1") ;;
+        # the rows of a non-step command: driven by the command, not
+        # by the row name - an ingest check may be named fuzz-x or
+        # selfcheck and must still land under $OUT/ingest/
+        *) if [ "${RUN_COMMAND:-}" = campaign ]; then
+               case $1 in
+                   selfcheck) EVIDENCE_PATHS=(
+                       "$WORK/campaign/selfcheck"
+                       "$OUT/logs/selfcheck-build.log"
+                       "$OUT/logs/selfcheck-afl.log") ;;
+                   fuzz-*) EVIDENCE_PATHS=(
+                       "$OUT/campaign/${1#fuzz-}") ;;
+                   *) EVIDENCE_PATHS=("$OUT/ingest/$1") ;;
+               esac
+           else
+               # an ingest check owns its copied report and summary
+               # under $OUT/ingest/<check>/
+               EVIDENCE_PATHS=("$OUT/ingest/$1")
+           fi ;;
     esac
 }
 
@@ -616,6 +631,58 @@ san_report_entries() { # [--cols] <log>... - the de-duplicated
             | sed -E "s|$tsed/||g; s|$rsed/||g"
 }
 
+# fuzz_outcome_rows <target> <replay-log> - the unlocated findings
+# rows of one replay log: one 'timeout' row when an input timed out,
+# one 'exit' row when an input ended with a non-zero exit or a signal
+# without a sanitizer report in its block. Driver exit 2 was already
+# an ERROR of the step, so it never reaches here.
+fuzz_outcome_rows() {
+    local target=$1
+    strip_ansi < "$2" | awk -v t="$target" '
+            function abnormal() {
+                return (res ~ /^exit [1-9]/ || res ~ /^signal /) \
+                    && rep == 0
+            }
+            function timedout() { return res == "timeout" }
+            function finish() {
+                if (kind == "") return
+                if (timedout()) tmo = 1
+                if (abnormal()) abn = 1
+            }
+            /^\$ / {
+                finish()
+                kind = $2; rep = 0; res = ""
+                next
+            }
+            /^\[(exit [0-9]+|signal [0-9]+|timeout)\]$/ {
+                res = $0; gsub(/[][]/, "", res)
+                next
+            }
+            /Sanitizer:|runtime error:/ { rep = 1; next }
+            END {
+                finish()
+                if (tmo) print "-\t0\t0\ttimeout\ttimeout in target " t
+                if (abn) print "-\t0\t0\texit\tabnormal exit without a sanitizer report in target " t
+            }
+        '
+}
+
+# fuzz_log_rows <target> <replay-log> - fill FUZZ_LOG_PROWS (the
+# sanitizer findings rows), FUZZ_LOG_OROWS (the unlocated outcome
+# rows) and FUZZ_LOG_ENTRIES (the count of sanitizer report entries)
+# of one replay log; the fuzz step and the campaign command share
+# this one implementation
+fuzz_log_rows() {
+    local entries
+    entries=$(san_report_entries --cols "$2")
+    FUZZ_LOG_ENTRIES=$(printf '%s\n' "$entries" \
+        | grep -c '^  [^[:space:]]' || true)
+    FUZZ_LOG_PROWS=$(printf '%s\n' "$entries" \
+        | python3 "$ENGINE_DIR/tools/fuzz_findings.py" \
+            --tree "$TREE" --target "$1")
+    FUZZ_LOG_OROWS=$(fuzz_outcome_rows "$1" "$2")
+}
+
 build_stamp_ok() { # <kind> -> 0 when <work>/build/<kind>/.sw-audit-run
     # holds this run's id followed by exactly this run's inputs
     local f=$WORK/build/$1/.sw-audit-run
@@ -684,6 +751,10 @@ bind_inputs() { # an --out is bound to the tree+vav digests it was
             {
                 printf 'tree sha256 %s\nvav sha256 %s\n' "$td" "$tv"
                 [ -z "$tf" ] || printf 'from sha256 %s\n' "$tf"
+                # a non-step command marks its --out so no other
+                # command may add to it later
+                [ -z "${BIND_COMMAND:-}" ] \
+                    || printf 'command %s\n' "$BIND_COMMAND"
             } > "$inf"
         ) 2>/dev/null || [ -f "$inf" ] || die "cannot write $inf"
     fi

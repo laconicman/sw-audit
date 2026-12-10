@@ -1,0 +1,483 @@
+#!/usr/bin/env python3
+"""Tests for the campaign command: the --out guards, the config
+checks, tools/fuzz_stats.py and tools/fuzz_campaign.py, and the
+campaign flow itself (driven by a stub afl-fuzz where a real fuzzer
+is not needed)."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+from helpers import (  # noqa: E402
+    EngineTestCase, io_args, read_status, tools_on_path, write_file,
+    write_shim)
+from test_fuzz import (  # noqa: E402
+    make_fuzz_project, status_rows, read_text, write_bin)
+
+STATS = os.path.join(ROOT, "tools", "fuzz_stats.py")
+CAMPAIGN_TOOL = os.path.join(ROOT, "tools", "fuzz_campaign.py")
+
+AFL_TOOLS = ("afl-fuzz", "afl-clang-fast")
+
+STATS_TXT = """\
+start_time : 1700000000
+last_update : 1700000600
+run_time : 600
+last_find : 1700000400
+time_wo_finds : 200
+execs_done : 50000
+execs_per_sec : 83.3
+corpus_count : 30
+corpus_found : 25
+stability : 92.5
+saved_crashes : 1
+saved_hangs : 1
+total_tmout : 0
+edges_found : 400
+total_edges : 500
+"""
+
+PLOT_TXT = "#,unix_time,run_time,total_crashes\n1,1700000000,0,0\n2,1700000600,600,3\n"
+
+
+def write_stats(td, stats=STATS_TXT, plot=PLOT_TXT):
+    sp = os.path.join(td, "fuzzer_stats")
+    pp = os.path.join(td, "plot_data")
+    write_file(sp, stats)
+    write_file(pp, plot)
+    return sp, pp
+
+
+class FuzzStatsTest(unittest.TestCase):
+    """tools/fuzz_stats.py on sample texts: the metric arithmetic,
+    the never-found path and every rejection."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+
+    def run_stats(self, stats=STATS_TXT, plot=PLOT_TXT):
+        sp, pp = write_stats(self.td.name, stats, plot)
+        return subprocess.run(
+            [sys.executable, STATS, sp, pp],
+            capture_output=True, text=True, timeout=30)
+
+    def metrics(self, r):
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return dict(ln.split("\t") for ln in r.stdout.splitlines())
+
+    def test_metrics(self):
+        m = self.metrics(self.run_stats())
+        self.assertEqual(m["run_seconds"], "600")
+        self.assertEqual(m["seconds_without_new_path"], "200")
+        self.assertEqual(m["longest_seconds_without_new_path"], "200")
+        self.assertEqual(m["execs"], "50000")
+        self.assertEqual(m["execs_per_second"], "83")
+        self.assertEqual(m["corpus_seed"], "5")
+        self.assertEqual(m["corpus_final"], "30")
+        self.assertEqual(m["edges_found"], "400")
+        self.assertEqual(m["edges_total"], "500")
+        self.assertEqual(m["stability_bp"], "9250")
+        self.assertEqual(m["saved_crashes"], "1")
+        self.assertEqual(m["saved_hangs"], "1")
+        self.assertEqual(m["timeouts"], "0")
+        self.assertEqual(m["crashing_execs"], "3")
+
+    def test_never_found_uses_run_time(self):
+        m = self.metrics(self.run_stats(
+            STATS_TXT.replace("last_find : 1700000400",
+                              "last_find : 0")))
+        self.assertEqual(m["seconds_without_new_path"], "600")
+
+    def test_missing_key_is_error(self):
+        for key in ("run_time", "stability", "total_edges"):
+            with self.subTest(key=key):
+                r = self.run_stats(
+                    "\n".join(ln for ln in STATS_TXT.splitlines()
+                              if not ln.startswith(key + " ")) + "\n")
+                self.assertEqual(r.returncode, 2)
+                self.assertIn(key, r.stderr)
+
+    def test_malformed_value_is_error(self):
+        r = self.run_stats(STATS_TXT.replace(
+            "run_time : 600", "run_time : abc"))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("run_time", r.stderr)
+
+    def test_plot_without_total_crashes(self):
+        m = self.metrics(self.run_stats(
+            plot="#,unix_time,run_time\n1,1700000000,0\n"))
+        self.assertNotIn("crashing_execs", m)
+
+
+class FuzzCampaignToolTest(unittest.TestCase):
+    """tools/fuzz_campaign.py with a stub afl-fuzz: seeds, spec,
+    per-target results and --jobs."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.root = os.path.join(self.td.name, "camp")
+        self.shim = os.path.join(self.td.name, "shim")
+        os.makedirs(self.shim)
+        self.log = os.path.join(self.shim, "afl-log")
+        write_shim(self.shim, "afl-fuzz", """#!/usr/bin/env bash
+# the versions probe greps the banner line for 'afl-fuzz++'
+echo "afl-fuzz++9.9 stub" >&2
+out='' inp='' binary=''
+while [ $# -gt 0 ]; do
+    case $1 in
+        -o) out=$2; shift 2 ;;
+        -i) inp=$2; shift 2 ;;
+        --) binary=$2; shift 2; break ;;
+        *) shift ;;
+    esac
+done
+echo "stub afl-fuzz $binary" >> "$AFL_STUB_LOG"
+mkdir -p "$out/default/queue" "$out/default/crashes" "$out/default/hangs"
+cp "$inp"/* "$out/default/queue/" 2>/dev/null || true
+: > "$out/default/crashes/id:000000"
+printf 'start_time : 1\\nlast_update : 2\\nrun_time : 1\\nlast_find : 0\\ntime_wo_finds : 1\\nexecs_done : 1\\nexecs_per_sec : 1.0\\ncorpus_count : 1\\ncorpus_found : 0\\nstability : 100.0\\nsaved_crashes : 0\\nsaved_hangs : 0\\ntotal_tmout : 0\\nedges_found : 1\\ntotal_edges : 1\\n' > "$out/default/fuzzer_stats"
+printf 'total_crashes\\n0\\n' > "$out/default/plot_data"
+exit "${AFL_STUB_RC:-0}"
+""")
+        env = dict(os.environ)
+        env["PATH"] = self.shim + os.pathsep + env["PATH"]
+        env["AFL_STUB_LOG"] = self.log
+        self.env = env
+
+    def run_tool(self, spec_text, *extra):
+        spec = os.path.join(self.td.name, "spec.tsv")
+        write_file(spec, spec_text)
+        return subprocess.run(
+            [sys.executable, CAMPAIGN_TOOL, "--root", self.root,
+             "--jobs", "2", "--spec", spec, *extra],
+            capture_output=True, text=True, timeout=60, env=self.env)
+
+    def test_two_targets_stub(self):
+        c1 = os.path.join(self.td.name, "c1")
+        c2 = os.path.join(self.td.name, "c2")
+        for c in (c1, c2):
+            os.makedirs(c)
+            write_file(os.path.join(c, "s"), "x")
+        r = self.run_tool(
+            "t1\t%s\t%s\t\n"
+            "t2\t%s\t%s\t\n" % ("/bin/true", c1, "/bin/true", c2))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(),
+                         ["t1\t0", "t2\t0"])
+        for t, c in (("t1", c1), ("t2", c2)):
+            self.assertTrue(os.path.isfile(
+                os.path.join(self.root, t, "seeds", "s")))
+            self.assertTrue(os.path.isfile(
+                os.path.join(self.root, t, "afl", "default",
+                             "fuzzer_stats")))
+            self.assertTrue(os.path.exists(
+            os.path.join(self.root, t, "afl.log")))
+
+    def test_no_seeds_and_spawn_error(self):
+        empty = os.path.join(self.td.name, "empty")
+        os.makedirs(empty)
+        write_file(os.path.join(empty, "zero"), "")
+        r = self.run_tool("t1\t/bin/true\t%s\t\n" % empty)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "t1\tno-seeds")
+
+    def test_spec_errors(self):
+        spec = os.path.join(self.td.name, "bad.tsv")
+        write_file(spec, "only\ttwo\n")
+        r = subprocess.run(
+            [sys.executable, CAMPAIGN_TOOL, "--root", self.root,
+             "--jobs", "1", "--spec", spec],
+            capture_output=True, text=True, timeout=30, env=self.env)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("tab-separated", r.stderr)
+
+
+class CampaignGuardTest(EngineTestCase):
+    """The campaign invocation guards: dies before any build."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.tree, self.vav = make_fuzz_project(self.td.name)
+        self.out = os.path.join(self.td.name, "out")
+        self.work = os.path.join(self.td.name, "work")
+
+    def args(self, out=None, work=None):
+        return io_args(self.tree, self.vav,
+                       out or self.out, work or self.work)
+
+    def write_policy(self, text):
+        write_file(os.path.join(self.vav, "policy.toml"), text)
+
+    def test_no_stop_rule_dies(self):
+        r = self.run_engine("campaign", *self.args())
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("stop rule", r.stderr)
+
+    def test_no_fuzz_entries_dies(self):
+        vav = os.path.join(self.td.name, "vav-nofuzz")
+        os.makedirs(vav)
+        write_file(os.path.join(vav, "project.toml"),
+                   'name = "x"\nanalyse = ["src"]\n')
+        write_file(os.path.join(vav, "policy.toml"),
+                   "[criteria.fuzz]\nno_new_path_seconds = 5\n")
+        r = self.run_engine("campaign", *io_args(
+            self.tree, vav, self.out, self.work))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("[[fuzz]]", r.stderr)
+
+    def test_required_not_declared_dies_for_all_commands(self):
+        self.write_policy(
+            "[criteria.fuzz]\nno_new_path_seconds = 5\n"
+            'required = ["ghost"]\n')
+        for cmd in ("all", "campaign", "versions"):
+            with self.subTest(cmd=cmd):
+                out = os.path.join(self.td.name, "out-" + cmd)
+                work = os.path.join(self.td.name, "work-" + cmd)
+                r = self.run_engine(cmd, *io_args(
+                    self.tree, self.vav, out, work))
+                self.assertEqual(r.returncode, 2)
+                self.assertIn("ghost", r.stderr)
+                self.assertIn("[[fuzz]]", r.stderr)
+
+    def test_campaign_refuses_used_out(self):
+        self.write_policy(
+            "[criteria.fuzz]\nno_new_path_seconds = 5\n")
+        os.makedirs(self.out)
+        write_file(os.path.join(self.out, "junk"), "x")
+        r = self.run_engine("campaign", *self.args())
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("absent or empty", r.stderr)
+
+    def test_all_refuses_campaign_out(self):
+        # a fake campaign binding is enough for the guard
+        self.write_policy(
+            "[criteria.fuzz]\nno_new_path_seconds = 5\n")
+        os.makedirs(self.out)
+        write_file(os.path.join(self.out, "inputs"),
+                   "tree sha256 0\nvav sha256 0\ncommand campaign\n")
+        for cmd in ("all", "versions", "fuzz"):
+            with self.subTest(cmd=cmd):
+                r = self.run_engine(cmd, *self.args())
+                self.assertEqual(r.returncode, 2)
+                self.assertIn("campaign run", r.stderr)
+
+
+@unittest.skipUnless(tools_on_path(list(AFL_TOOLS))
+                     and tools_on_path(["gcc", "g++", "clang",
+                                        "clang++", "cmake", "make",
+                                        "python3"]),
+                     "AFL++ toolchain not on PATH")
+class CampaignRunTest(EngineTestCase):
+    """The campaign flow end to end with a stub afl-fuzz: builds are
+    real, the fuzzer is scripted."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.tree, self.vav = make_fuzz_project(self.td.name)
+        self.out = os.path.join(self.td.name, "out")
+        self.work = os.path.join(self.td.name, "work")
+        self.shim = os.path.join(self.td.name, "shim")
+        os.makedirs(self.shim)
+        self.stub_log = os.path.join(self.td.name, "stub.log")
+        write_file(os.path.join(self.vav, "policy.toml"),
+                   "[criteria.fuzz]\nno_new_path_seconds = 100\n")
+        # the vav's declared crashes stay out of the campaign: the
+        # stub decides what afl 'finds'
+        toml = read_text(os.path.join(self.vav, "project.toml"))
+        write_file(os.path.join(self.vav, "project.toml"),
+                   toml.replace('crashes = "fuzz/demo/crashes"\n', ""))
+        shutil.rmtree(os.path.join(self.vav, "fuzz", "demo",
+                                   "crashes"), ignore_errors=True)
+
+    def write_stub(self, mode):
+        write_shim(self.shim, "afl-fuzz", """#!/usr/bin/env bash
+# the versions probe greps the banner line for 'afl-fuzz++'
+echo "afl-fuzz++9.9 stub" >&2
+mode=%s
+out='' inp=''
+while [ $# -gt 0 ]; do
+    case $1 in
+        -o) out=$2; shift 2 ;;
+        -i) inp=$2; shift 2 ;;
+        --) shift; break ;;
+        *) shift ;;
+    esac
+done
+echo "stub $mode" >> "$AFL_STUB_LOG"
+mkdir -p "$out/default/queue"
+cp "$inp"/* "$out/default/queue/" 2>/dev/null || true
+if [ "$mode" != nothing ]; then
+    printf 'start_time : 1700000000\\nlast_update : 1700000600\\nrun_time : 600\\nlast_find : 1700000400\\ntime_wo_finds : 200\\nexecs_done : 50000\\nexecs_per_sec : 83.3\\ncorpus_count : 30\\ncorpus_found : 25\\nstability : 92.5\\nsaved_crashes : 1\\nsaved_hangs : 1\\ntotal_tmout : 0\\nedges_found : 400\\ntotal_edges : 500\\n' > "$out/default/fuzzer_stats"
+    printf '#,unix_time,run_time,total_crashes\\n1,1700000000,0,0\\n2,1700000600,600,3\\n' > "$out/default/plot_data"
+    echo 'cmdline' > "$out/default/cmdline"
+fi
+if [ "$mode" = crash ]; then
+    mkdir -p "$out/default/crashes" "$out/default/hangs"
+    printf '\\x00' > "$out/default/crashes/id:000000"
+    printf '\\x00' > "$out/default/hangs/id:000000"
+elif [ "$mode" = clean ]; then
+    mkdir -p "$out/default/crashes" "$out/default/hangs"
+fi
+exit 0
+""" % mode)
+
+    def run_campaign(self, mode="crash", env_extra=None,
+                     policy=None):
+        self.write_stub(mode)
+        if policy is not None:
+            write_file(os.path.join(self.vav, "policy.toml"), policy)
+        env = dict(os.environ)
+        env["PATH"] = self.shim + os.pathsep + env["PATH"]
+        env["AFL_STUB_LOG"] = self.stub_log
+        if env_extra:
+            env.update(env_extra)
+        return self.run_engine("campaign", *io_args(
+            self.tree, self.vav, self.out, self.work), env=env)
+
+    def test_stub_campaign_findings_and_guards(self):
+        r = self.run_campaign("crash")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["versions"][0], "OK")
+        self.assertEqual(rows["selfcheck"][0], "OK")
+        self.assertIn("probe defect", rows["selfcheck"][1])
+        self.assertEqual(rows["fuzz-demo"][0], "FINDINGS")
+        # the not-reproduced rows: the stub's benign crash and hang
+        # replay clean, so each yields one unlocated row
+        findings = [json.loads(ln) for ln in read_text(os.path.join(
+            self.out, "campaign", "demo", "findings.jsonl")
+        ).splitlines()]
+        rules = sorted(f["rule"] for f in findings)
+        self.assertEqual(rules, ["not-reproduced", "not-reproduced"],
+                         findings)
+        tdir = os.path.join(self.out, "campaign", "demo")
+        for f in ("fuzzer_stats", "plot_data", "cmdline",
+                  "afl-log.txt", "replay.log", "findings.jsonl",
+                  "summary.txt"):
+            self.assertTrue(os.path.isfile(os.path.join(tdir, f)), f)
+        for d in ("queue", "crashes", "hangs"):
+            self.assertTrue(os.path.isdir(os.path.join(tdir, d)), d)
+        summary = read_text(os.path.join(tdir, "summary.txt"))
+        self.assertIn("no_new_path_seconds=100", summary)
+        self.assertIn("cap=none", summary)
+        self.assertIn("ended by: no-new-path criterion", summary)
+        self.assertIn("stability", summary)
+        # inputs binding carries the command marker
+        self.assertIn("command campaign\n",
+                      read_text(os.path.join(self.out, "inputs")))
+        # record and compare refuse the unsealed campaign --out
+        ref = os.path.join(self.td.name, "ref")
+        for cmd in ("record", "compare"):
+            with self.subTest(cmd=cmd):
+                rr = self.run_engine(cmd, "--out", self.out,
+                                     "--ref", ref)
+                self.assertEqual(rr.returncode, 2)
+        # a second campaign on the same --out is refused too
+        rr = self.run_engine("campaign", *io_args(
+            self.tree, self.vav, self.out, self.work))
+        self.assertEqual(rr.returncode, 2)
+        self.assertIn("absent or empty", rr.stderr)
+
+    def test_stub_campaign_clean_ok(self):
+        r = self.run_campaign("clean")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["fuzz-demo"][0], "OK")
+        self.assertIn("corpus", rows["fuzz-demo"][1])
+        # metrics landed in the step record
+        rec = json.loads(read_text(os.path.join(
+            self.out, "records", "fuzz-demo.json")))
+        metrics = rec.get("metrics", {})
+        self.assertEqual(metrics.get("run_seconds"), 600)
+        self.assertEqual(metrics.get("stopped_by_cap"), 0)
+        self.assertEqual(metrics.get("findings"), 0)
+
+    def test_criterion_fail_and_cap_metric(self):
+        # no_new_path 400 > measured 200 -> FAIL; cap below run time
+        r = self.run_campaign(
+            "clean",
+            env_extra={"FUZZ_MAX_SECONDS": "100"},
+            policy="[criteria.fuzz]\nno_new_path_seconds = 400\n")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["fuzz-demo"][0], "FAIL")
+        self.assertIn("no new path", rows["fuzz-demo"][1])
+        rec = json.loads(read_text(os.path.join(
+            self.out, "records", "fuzz-demo.json")))
+        self.assertEqual(
+            rec.get("metrics", {}).get("stopped_by_cap"), 1)
+
+    def test_selfcheck_error_stub(self):
+        r = self.run_campaign("nothing")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["selfcheck"][0], "ERROR")
+        # the target rows are still attempted
+        self.assertEqual(rows["fuzz-demo"][0], "ERROR")
+        self.assertIn("stats", rows["fuzz-demo"][1])
+
+    def test_fuzz_jobs_two_targets(self):
+        # a second trivial clean target in a temp vav
+        toml = read_text(os.path.join(self.vav, "project.toml"))
+        c2 = os.path.join(self.vav, "fuzz", "clean", "corpus")
+        os.makedirs(c2)
+        write_bin(os.path.join(c2, "s"), b"\x00")
+        write_file(os.path.join(self.vav, "fuzz", "clean",
+                                "harness.c"),
+                   'int LLVMFuzzerTestOneInput(const unsigned char*d,'
+                   'unsigned long s){(void)d;(void)s;return 0;}\n')
+        write_file(os.path.join(self.vav, "project.toml"), toml + """
+[[fuzz]]
+target = "clean"
+harness = ["fuzz/clean/harness.c"]
+link = "fuzzlib"
+corpus = "fuzz/clean/corpus"
+""")
+        r = self.run_campaign("clean",
+                              env_extra={"FUZZ_JOBS": "2"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["fuzz-demo"][0], "OK")
+        self.assertEqual(rows["fuzz-clean"][0], "OK")
+        # both targets ran through the tool
+        stub = read_text(self.stub_log)
+        self.assertIn("swa-fuzz-demo", stub)
+        self.assertIn("swa-fuzz-clean", stub)
+
+    def test_real_campaign_finds_d11(self):
+        # the genuine fuzzer on the sample: D11 must be found within
+        # the cap. No stub on PATH here - run_engine inherits the
+        # real environment.
+        sample_vav = os.path.join(ROOT, "seeded-defects-sample", "vav")
+        sample_tree = os.path.join(ROOT, "seeded-defects-sample",
+                                   "tree")
+        out = os.path.join(self.td.name, "sample-out")
+        work = os.path.join(self.td.name, "sample-work")
+        env = dict(os.environ)
+        env["FUZZ_MAX_SECONDS"] = "45"
+        env["FUZZ_JOBS"] = "1"
+        env["SAN_TIMEOUT"] = "10"
+        r = self.run_engine("campaign", *io_args(
+            sample_tree, sample_vav, out, work), env=env)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        first, rows = status_rows(out)
+        row = rows.get("fuzz-def-fuzz", ("?", ""))
+        self.assertIn(row[0], ("FINDINGS", "FAIL"), row)
+        findings = read_text(os.path.join(
+            out, "campaign", "def-fuzz", "findings.jsonl"))
+        self.assertIn("defects/defects.c", findings)
+
+
+if __name__ == "__main__":
+    unittest.main()

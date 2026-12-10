@@ -9,42 +9,6 @@
 # <out>/logs/fuzz-replay-<target>.log, <out>/logs/fuzz-summary.txt,
 # <out>/findings/fuzz.jsonl
 
-# fuzz_outcome_rows <target> <replay-log> - the unlocated findings
-# rows of one replay log: one 'timeout' row when an input timed out,
-# one 'exit' row when an input ended with a non-zero exit or a signal
-# without a sanitizer report in its block. Driver exit 2 was already
-# an ERROR of the step, so it never reaches here.
-fuzz_outcome_rows() {
-    local target=$1
-    strip_ansi < "$2" | awk -v t="$target" '
-            function abnormal() {
-                return (res ~ /^exit [1-9]/ || res ~ /^signal /) \
-                    && rep == 0
-            }
-            function timedout() { return res == "timeout" }
-            function finish() {
-                if (kind == "") return
-                if (timedout()) tmo = 1
-                if (abnormal()) abn = 1
-            }
-            /^\$ / {
-                finish()
-                kind = $2; rep = 0; res = ""
-                next
-            }
-            /^\[(exit [0-9]+|signal [0-9]+|timeout)\]$/ {
-                res = $0; gsub(/[][]/, "", res)
-                next
-            }
-            /Sanitizer:|runtime error:/ { rep = 1; next }
-            END {
-                finish()
-                if (tmo) print "-\t0\t0\ttimeout\ttimeout in target " t
-                if (abn) print "-\t0\t0\texit\tabnormal exit without a sanitizer report in target " t
-            }
-        '
-}
-
 step_fuzz() {
     fresh_evidence fuzz || return
     # accepted reads this step's findings list: its verdict is stale
@@ -100,7 +64,7 @@ step_fuzz() {
         badh=$(cat "$overr")
         if [ -n "$badh" ]; then
             set_status fuzz ERROR \
-                "harness not a regular file in --vav: $badh"
+                "fuzz file not a regular file in --vav: $badh"
         else
             set_status fuzz ERROR 'cannot check harness files'
         fi
@@ -145,7 +109,7 @@ step_fuzz() {
         set_status fuzz ERROR 'cannot resolve --vav'
         return
     }
-    local i t corpus crashes rlog rows entries prows orows bad
+    local i t corpus crashes rlog rows prows orows bad
     local -a rargs=()
     local findings_tsv='' sanrep=0 inputs=0 failing=0
     local n_in n_fail n_cor n_cr
@@ -188,15 +152,12 @@ step_fuzz() {
             set_status fuzz ERROR "driver exit 2 in target $t"
             return
         fi
-        entries=$(san_report_entries --cols "$rlog")
-        prows=$(printf '%s\n' "$entries" \
-            | python3 "$ENGINE_DIR/tools/fuzz_findings.py" \
-                --tree "$TREE" --target "$t")
-        orows=$(fuzz_outcome_rows "$t" "$rlog")
+        fuzz_log_rows "$t" "$rlog"
+        prows=$FUZZ_LOG_PROWS
+        orows=$FUZZ_LOG_OROWS
         [ -n "$prows" ] && findings_tsv+="$prows"$'\n'
         [ -n "$orows" ] && findings_tsv+="$orows"$'\n'
-        sanrep=$((sanrep + $(printf '%s\n' "$entries" \
-            | grep -c '^  [^[:space:]]' || true)))
+        sanrep=$((sanrep + FUZZ_LOG_ENTRIES))
         n_in=$(wc -l < "$rows" | tr -d ' ')
         n_fail=$(awk -F'\t' '$3 != "ok"' "$rows" | wc -l | tr -d ' ')
         inputs=$((inputs + n_in))
