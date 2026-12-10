@@ -552,6 +552,28 @@ class FindingsToolTest(unittest.TestCase):
         self.assertIn("N + N", rows[0])
         self.assertNotIn("2147483647", rows[0])
 
+    def test_ubsan_quoted_type_names_keep_digits(self):
+        """Digits inside single quotes are static type facts, not
+        operand values: same index with different types stays two
+        rows, different indices with the same type is one."""
+        r = self.run_findings(
+            "  runtime error: index 4 out of bounds for type 'int [2]'\n"
+            "    %s/src/lib.c:7:12\n"
+            "  runtime error: index 4 out of bounds for type 'int [4]'\n"
+            "    %s/src/lib.c:7:12\n" % (self.tree, self.tree))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(r.stdout.splitlines()), 2)
+        r = self.run_findings(
+            "  runtime error: index 2 out of bounds for type 'int [4]'\n"
+            "    %s/src/lib.c:7:12\n"
+            "  runtime error: index 9 out of bounds for type 'int [4]'\n"
+            "    %s/src/lib.c:7:12\n" % (self.tree, self.tree))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rows = r.stdout.splitlines()
+        self.assertEqual(len(rows), 1, rows)
+        self.assertIn("index N out of bounds", rows[0])
+        self.assertIn("'int [4]'", rows[0])
+
     def test_each_leak_block_is_a_row(self):
         """Two leak blocks at two locations give two findings rows."""
         write_file(os.path.join(self.tree, "src", "other.c"), "y\n")

@@ -29,9 +29,17 @@ _ADDR_RE = re.compile(r"0x[0-9a-fA-F]+")
 _LOC_COLON_RE = re.compile(r"^(.*):([0-9]+):([0-9]+)$")
 _LOC_LINE_RE = re.compile(r"^(.*):([0-9]+)$")
 # ubsan messages carry the runtime operand values; they are not part
-# of the finding, so every number collapses to N before the row is
-# built (two inputs hitting one place with different values dedupe)
+# of the finding, so every number outside single-quoted text (quoted
+# type names are static facts) collapses to N before the row is built
 _UBSAN_NUM_RE = re.compile(r"-?\d+")
+_QUOTED_RE = re.compile(r"('[^']*')")
+
+
+def _ubsan_message(message):
+    parts = _QUOTED_RE.split(message)
+    for i in range(0, len(parts), 2):
+        parts[i] = _UBSAN_NUM_RE.sub("N", parts[i])
+    return "".join(parts)
 
 
 def _rule(kind):
@@ -91,7 +99,7 @@ def main(argv):
             return
         rule, message = _rule(kind)
         if rule == "ubsan":
-            message = _UBSAN_NUM_RE.sub("N", message)
+            message = _ubsan_message(message)
         file, line, col = "-", 0, 0
         if loc:
             path, lno, cno = _loc_path_line_col(loc)

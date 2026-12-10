@@ -29,7 +29,7 @@ Every diagnostic that can make a step `FINDINGS` is in the step's list - the acc
 - `build` - the verdict counts the unique in-tree warnings of `logs/build-warnings.txt` and the list is built from the same lines, so the verdict set and the list are the same set (warnings outside the tree are counted in `warnings_outside` but never reach the verdict);
 - `cppcheck` - the verdict counts in-scope reports and `--findings` emits the same in-scope set as rows, so every in-scope finding is listed (exact duplicates collapse to one row, as everywhere);
 - `tidy` - the verdict reads the list's length: every located diagnostic, in-tree or labelled outside it, and every unlocated diagnostic header is a row. Diagnostic-shaped lines the list rejects cannot make the step `FINDINGS`; when they are all it saw (`diagnostics` > 0, empty list) the step is `ERROR` "diagnostics not understood" instead of `OK`.
-- `fuzz` - one row per sanitizer report entry of `logs/fuzz-<target>.log`, located by the report's in-tree frame (`-`/`0` when it has none, and then the message carries ` in target <name>`). For `ubsan` rows every run of digits in the message is first replaced by `N`: the operand values a report prints are not part of the finding, so two reports at one place with different values collapse to one row.
+- `fuzz` - one row per sanitizer report entry of `logs/fuzz-<target>.log`, located by the report's in-tree frame (`-`/`0` when it has none, and then the message carries ` in target <name>`). For `ubsan` rows every run of digits outside single-quoted type names is first replaced by `N`: the operand values a report prints are not part of the finding, so two reports at one place with different values collapse to one row.
 
 ## Fingerprint v1
 
