@@ -49,9 +49,9 @@ campaign_last_log_line() {
 # fuzzer that did not start is ERROR.
 campaign_selfcheck() {
     local pd afld crashes last
-    pd=$(work_subdir campaign/selfcheck) || {
+    pd=$(work_plain campaign/selfcheck) || {
         set_status selfcheck ERROR \
-            "$(status_rel "$WORK/campaign/selfcheck") leaves --work"
+            "$(status_rel "$WORK/campaign/selfcheck") is not a plain directory under --work"
         return
     }
     # a reused --work must not let a previous run's binary, seeds or
@@ -112,8 +112,8 @@ campaign_selfcheck() {
 campaign_builds() {
     CAMPAIGN_BUILD_ERR=''
     local ov hf overr ovrc badh bd instr_msg
-    ov=$(work_subdir campaign/overlay) || {
-        CAMPAIGN_BUILD_ERR="$(status_rel "$WORK/campaign/overlay") leaves --work"
+    ov=$(work_plain campaign/overlay) || {
+        CAMPAIGN_BUILD_ERR="$(status_rel "$WORK/campaign/overlay") is not a plain directory under --work"
         return 1
     }
     mkdir -p "$ov" "$WORK/campaign" "$OUT/logs" || {
@@ -276,6 +276,9 @@ campaign_target() {
     case $res in
         no-seeds)
             set_status "$row" ERROR 'no usable seeds'
+            return ;;
+        work-symlink)
+            set_status "$row" ERROR 'work dir is a symlink'
             return ;;
         ''|*[!0-9]*)
             campaign_evidence "$t" "$src" "$tdir" || true

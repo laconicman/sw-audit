@@ -486,6 +486,19 @@ work_subdir() { # <relative> - print <work>/<relative> resolved
     esac
 }
 
+work_plain() { # <relative> - like work_subdir, and additionally
+    # refuses when the resolved path differs from the lexical path
+    # under the physical --work: a symlink on the way (even to a
+    # sibling inside --work) would redirect a wipe or a recreate into
+    # a directory the run does not own
+    local rel=$1 base p
+    base=$(realpath -m "$WORK") || return 1
+    base=${base%/}
+    p=$(work_subdir "$rel") || return 1
+    [ "$p" = "$base/$rel" ] || return 1
+    printf '%s\n' "$p"
+}
+
 cmake_build() { # <kind> <configure-log> <build-log> <build-type>
     # [extra cmake args...] - configure and build the tree itself
     cmake_build_src "$TREE" "$@"
@@ -503,8 +516,8 @@ cmake_build_src() { # <src> <kind> <configure-log> <build-log>
     # CMAKE_BUILD_BAD names the stages.
     local src=$1 kind=$2 cfglog=$3 buildlog=$4 btype=$5 bd bad=''
     shift 5
-    bd=$(work_subdir "build/$kind") || {
-        CMAKE_BUILD_BAD="work path escapes --work"
+    bd=$(work_plain "build/$kind") || {
+        CMAKE_BUILD_BAD="work path is not a plain directory under --work"
         return 1
     }
     rm -rf "$bd"

@@ -635,6 +635,44 @@ exit "${AFL_STUB_RC:-0}"
         first, rows = status_rows(out2)
         self.assertEqual(rows["selfcheck"][0], "ERROR")
 
+    def test_selfcheck_refuses_symlinked_scratch(self):
+        # <work>/campaign/selfcheck -> a sibling dir inside --work:
+        # the wipe must not follow the link; the row is ERROR and the
+        # sibling's file survives
+        camp = os.path.join(self.work, "campaign")
+        decoy = os.path.join(camp, "decoy")
+        os.makedirs(decoy)
+        keep = os.path.join(decoy, "keep.txt")
+        write_file(keep, "x\n")
+        os.symlink(decoy, os.path.join(camp, "selfcheck"))
+        r = self.run_campaign("clean")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["selfcheck"][0], "ERROR")
+        self.assertIn("not a plain directory under --work",
+                      rows["selfcheck"][1])
+        # the rest of the run is unaffected
+        self.assertEqual(rows["fuzz-demo"][0], "OK")
+        self.assertEqual(sorted(os.listdir(decoy)), ["keep.txt"])
+
+    def test_symlinked_target_dir_is_error(self):
+        # <work>/campaign/demo -> a sibling dir: the tool refuses
+        # before wiping through the link; the row is ERROR and the
+        # sibling is untouched
+        camp = os.path.join(self.work, "campaign")
+        decoy = os.path.join(camp, "decoy")
+        os.makedirs(decoy)
+        keep = os.path.join(decoy, "keep.txt")
+        write_file(keep, "x\n")
+        os.symlink(decoy, os.path.join(camp, "demo"))
+        r = self.run_campaign("clean")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        first, rows = status_rows(self.out)
+        self.assertEqual(rows["fuzz-demo"][0], "ERROR")
+        self.assertIn("work dir is a symlink", rows["fuzz-demo"][1])
+        self.assertEqual(rows["selfcheck"][0], "OK")
+        self.assertEqual(sorted(os.listdir(decoy)), ["keep.txt"])
+
     def test_selfcheck_error_stub(self):
         r = self.run_campaign("nothing")
         self.assertEqual(r.returncode, 2, r.stderr)

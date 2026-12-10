@@ -10,7 +10,10 @@ The spec file holds one TSV line per target:
 For every target the tool copies the regular, non-empty files of
 corpus-dir into <root>/<target>/seeds (AFL++ skips zero-length seeds
 anyway; a target with none left is reported 'no-seeds'), wipes
-<root>/<target>/afl and <root>/<target>/cwd and runs
+<root>/<target>/afl and <root>/<target>/cwd and runs. A symlinked
+<root>, target or scratch dir is reported 'work-symlink' instead:
+rmtree does not follow links, so the wipe would land in a directory
+this run does not own.
 
     afl-fuzz [-V cap] -m none -i seeds [-x dict] -o afl -- binary
 
@@ -25,7 +28,8 @@ is a list.
 
 stdout carries one 'target<TAB>result' line per spec entry, in spec
 order: the afl-fuzz exit status, 'no-seeds' when the corpus gave no
-usable seed, or 'spawn-error' when afl-fuzz could not be started.
+usable seed, 'spawn-error' when afl-fuzz could not be started, or
+'work-symlink' when a work dir is a symlink.
 """
 
 import argparse
@@ -68,6 +72,9 @@ def _run_target(afl, root, target, binary, corpus, dict_path, cap,
     seeds = os.path.join(tdir, "seeds")
     aflout = os.path.join(tdir, "afl")
     cwd = os.path.join(tdir, "cwd")
+    if any(os.path.islink(p)
+           for p in (root, tdir, seeds, aflout, cwd)):
+        return target, "work-symlink"
     shutil.rmtree(seeds, ignore_errors=True)
     shutil.rmtree(aflout, ignore_errors=True)
     shutil.rmtree(cwd, ignore_errors=True)
