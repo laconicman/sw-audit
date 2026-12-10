@@ -407,6 +407,25 @@ exit 0
         self.assertIn("cannot exec", r.stderr)
         self.assertNotIn("exit:127", r.stdout)
 
+    def test_timeout_setsid_descendant_cannot_block(self):
+        """A descendant that left the process group and still holds
+        the output must not hold the replay open: the child's output
+        goes to a file, so the timeout row returns promptly."""
+        write_file(self.bin, """#!/bin/sh
+setsid sleep 15 >&1 &
+sleep 15
+""")
+        os.chmod(self.bin, os.stat(self.bin).st_mode | stat.S_IXUSR
+                 | stat.S_IXGRP | stat.S_IXOTH)
+        r = subprocess.run(
+            [sys.executable, REPLAY, self.bin, self.log, "1",
+             self.work, "--corpus", self.corpus],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rows = [ln.split("\t") for ln in r.stdout.splitlines()]
+        self.assertEqual(len(rows), 4)
+        self.assertTrue(all(row[2] == "timeout" for row in rows), rows)
+
 
 class FindingsToolTest(unittest.TestCase):
     """fuzz_findings.py: san_report_entries --cols blocks -> findings

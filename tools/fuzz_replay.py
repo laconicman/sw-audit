@@ -28,6 +28,7 @@ import resource
 import signal
 import subprocess
 import sys
+import tempfile
 
 
 def _fail(msg):
@@ -75,29 +76,46 @@ def _child_setup():
 
 
 def _run_one(binary, path, timeout, workdir):
-    """-> (result, output): result ok|exit:N|signal:N|timeout."""
+    """-> (result, output): result ok|exit:N|signal:N|timeout.
+
+    The child's output goes to a file, not a pipe: a descendant that
+    left the process group and still holds the output open cannot
+    block the replay, because nothing waits on it."""
+    fd, out_path = tempfile.mkstemp(prefix="replay-", dir=workdir)
     try:
-        proc = subprocess.Popen(
-            [binary, path], cwd=workdir, stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            preexec_fn=_child_setup)
-    except OSError as exc:
-        raise _ExecError(f"cannot exec {binary}: {exc}")
-    try:
-        out, _ = proc.communicate(timeout=timeout)
-        rc = proc.returncode
-    except subprocess.TimeoutExpired:
+        with os.fdopen(fd, "wb") as out_f:
+            try:
+                proc = subprocess.Popen(
+                    [binary, path], cwd=workdir,
+                    stdin=subprocess.DEVNULL, stdout=out_f,
+                    stderr=subprocess.STDOUT, preexec_fn=_child_setup)
+            except OSError as exc:
+                raise _ExecError(f"cannot exec {binary}: {exc}")
+            try:
+                rc = proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+                proc.wait()
+                rc = None
+        if rc is None:
+            result = "timeout"
+        elif rc == 0:
+            result = "ok"
+        elif rc < 0:
+            result = f"signal:{-rc}"
+        else:
+            result = f"exit:{rc}"
+        with open(out_path, "rb") as fh:
+            out = fh.read()
+        return result, out
+    finally:
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
+            os.unlink(out_path)
+        except OSError:
             pass
-        out, _ = proc.communicate()
-        return "timeout", out
-    if rc == 0:
-        return "ok", out
-    if rc < 0:
-        return f"signal:{-rc}", out
-    return f"exit:{rc}", out
 
 
 def _result_line(result):
