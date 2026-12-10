@@ -37,7 +37,8 @@ _CHECK_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 # CMake library target the harness links to, written into a generated
 # CMake file as data, so it is held to CMake's target-name alphabet.
 _FUZZ_HARNESS_RE = re.compile(r"[A-Za-z0-9_./+-]+\.(?:c|cc|cpp|cxx)")
-_FUZZ_LINK_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.+-]*")
+_FUZZ_LINK_RE = re.compile(
+    r"[A-Za-z_][A-Za-z0-9_.+-]*(::[A-Za-z0-9_.+-]+)*")
 # A project name is path-like segments of [A-Za-z0-9_.-]; no empty
 # segments, no leading/trailing slash. The ".." component is rejected
 # separately below.

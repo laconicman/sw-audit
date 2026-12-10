@@ -156,10 +156,19 @@ corpus = "c2"
             self.assertEqual(r.returncode, 0, entry + ": " + r.stderr)
 
     def test_bad_link(self):
-        for link in ("9lib", "a b", "a$b", "", "lib;rm"):
+        for link in ("9lib", "a b", "a$b", "", "lib;rm",
+                     "Foo::", "::Bar", "Foo:Bar", "Foo:::Bar"):
             self.check_invalid(
                 '[[fuzz]]\ntarget = "a"\nharness = ["h.c"]\n'
                 'link = "%s"\ncorpus = "c"\n' % link)
+
+    def test_namespaced_link(self):
+        for link in ("Foo::Bar", "foo::bar_baz::Qux2", "a::b"):
+            r = self.run_cfg(
+                'name = "x"\nanalyse = ["src"]\n'
+                '[[fuzz]]\ntarget = "a"\nharness = ["h.c"]\n'
+                'link = "%s"\ncorpus = "c"\n' % link)
+            self.assertEqual(r.returncode, 0, link + ": " + r.stderr)
 
     def test_harness_not_a_list(self):
         self.check_invalid(
