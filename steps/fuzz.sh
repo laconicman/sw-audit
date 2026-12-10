@@ -74,7 +74,8 @@ step_fuzz() {
         return
     fi
     need_tools fuzz cmake make "$SAN_CC" "$SAN_CXX" python3 timeout || return
-    local ov rdir bd instr_msg hf=$WORK/fuzz/harness-files.txt
+    local ov rdir bd instr_msg hf=$WORK/fuzz/harness-files.txt \
+        overr=$WORK/fuzz/overlay.err ovrc badh
     ov=$(work_subdir fuzz/overlay) || {
         set_status fuzz ERROR \
             "$(status_rel "$WORK/fuzz/overlay") leaves --work"
@@ -89,32 +90,14 @@ step_fuzz() {
         set_status fuzz ERROR "cannot create $(status_rel "$WORK/fuzz")"
         return
     }
-    # every harness file must be a regular, non-symlink file inside
-    # --vav; harness lists are not emitted to bash, so the check reads
-    # them back through project_config.load and leaves one
-    # 'target<TAB>harness,harness,...' line per target for the summary
-    local badh
-    if ! badh=$(python3 - "$ENGINE_DIR/tools" "$PDESC" "$VAV" "$hf" <<'PY'
-import os
-import sys
-
-sys.path.insert(0, sys.argv[1])
-import project_config
-
-cfg = project_config.load(sys.argv[2])
-vav = os.path.realpath(sys.argv[3])
-out = open(sys.argv[4], "w")
-for e in cfg["fuzz"]:
-    for h in e["harness"]:
-        p = os.path.join(vav, h)
-        if os.path.islink(p) or not os.path.isfile(p) \
-                or not os.path.realpath(p).startswith(vav + os.sep):
-            print(h)
-            sys.exit(1)
-    out.write(e["target"] + "\t" + ",".join(e["harness"]) + "\n")
-out.close()
-PY
-    ); then
+    # fuzz_overlay verifies every harness file is a regular,
+    # non-symlink file inside --vav (exit 1 names the offender) and
+    # prints the 'target<TAB>harness,...' lines the summary needs
+    python3 "$ENGINE_DIR/tools/fuzz_overlay.py" "$PDESC" "$ov" \
+        --vav "$VAV" > "$hf" 2> "$overr"
+    ovrc=$?
+    if [ "$ovrc" -eq 1 ]; then
+        badh=$(cat "$overr")
         if [ -n "$badh" ]; then
             set_status fuzz ERROR \
                 "harness not a regular file in --vav: $badh"
@@ -123,15 +106,15 @@ PY
         fi
         return
     fi
+    if [ "$ovrc" -ne 0 ]; then
+        set_status fuzz ERROR 'cannot write fuzz overlay'
+        return
+    fi
     local -A HF=()
     local ht hl
     while IFS=$'\t' read -r ht hl; do
         HF[$ht]=$hl
     done < "$hf"
-    python3 "$ENGINE_DIR/tools/fuzz_overlay.py" "$PDESC" "$ov" || {
-        set_status fuzz ERROR 'cannot write fuzz overlay'
-        return
-    }
     bd=$WORK/build/fuzz-san
     cmake_build_src "$ov" fuzz-san fuzz-configure.log fuzz-build.log \
         Debug \
@@ -155,6 +138,13 @@ PY
     }
     printf '%s\n' "$instr_msg" >&2
 
+    # the dirs are replayed in place: a symlinked parent must not
+    # pull inputs from outside --vav
+    local vav_real vreal
+    vav_real=$(realpath -m "$VAV") || {
+        set_status fuzz ERROR 'cannot resolve --vav'
+        return
+    }
     local i t corpus crashes rlog rows entries prows orows bad
     local -a rargs=()
     local findings_tsv='' sanrep=0 inputs=0 failing=0
@@ -165,6 +155,20 @@ PY
         t=${FUZZ_TARGETS[$i]}
         corpus=${FUZZ_CORPORA[$i]}
         crashes=${FUZZ_CRASHES[$i]}
+        vreal=$(realpath -m "$VAV/$corpus")
+        case $vreal in
+            "$vav_real"|"$vav_real"/*) ;;
+            *) set_status fuzz ERROR "corpus leaves --vav: $corpus"
+               return ;;
+        esac
+        if [ -n "$crashes" ]; then
+            vreal=$(realpath -m "$VAV/$crashes")
+            case $vreal in
+                "$vav_real"|"$vav_real"/*) ;;
+                *) set_status fuzz ERROR "crashes leaves --vav: $crashes"
+                   return ;;
+            esac
+        fi
         rlog=$OUT/logs/fuzz-replay-$t.log
         rows=$WORK/fuzz/rows-$t.tsv
         rargs=(python3 "$ENGINE_DIR/tools/fuzz_replay.py" \

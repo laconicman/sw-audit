@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """CMake overlay for the fuzz replay build.
 
-Usage: fuzz_overlay.py <project.toml> <out-dir>
+Usage: fuzz_overlay.py <project.toml> <out-dir> --vav DIR
 
 Writes <out-dir>/CMakeLists.txt: the tree under verification as a
 subdirectory plus one swa-fuzz-<target> executable per [[fuzz]] entry
-of project.toml, each linking the entry's CMake library target. The
-three locations arrive as CMake cache variables at configure time
-(-DSWA_TREE=, -DSWA_VAV=, -DSWA_DRIVER=); only validated tokens -
-target names, vav-relative harness paths, the link target - are
-written into the file, so no absolute path is ever generated. The
-tree itself is never modified; the build is out of source under
---work.
+of project.toml, each linking the entry's CMake library target. Every
+harness file must be a regular, non-symlink file whose real path lies
+inside the real --vav; the first offender is printed vav-relative on
+stderr and the tool exits 1. The three locations arrive as CMake
+cache variables at configure time (-DSWA_TREE=, -DSWA_VAV=,
+-DSWA_DRIVER=); only validated tokens - target names, vav-relative
+harness paths, the link target - are written into the file, so no
+absolute path is ever generated. The tree itself is never modified;
+the build is out of source under --work. On success stdout carries
+one 'target<TAB>harness,harness,...' line per [[fuzz]] entry.
 """
 
 import argparse
@@ -38,12 +41,28 @@ def render(cfg):
     return "".join(out)
 
 
+def bad_harness(cfg, vav):
+    """-> the vav-relative name of the first harness file that is not
+    a regular, non-symlink file inside the real --vav, else None."""
+    vav_real = os.path.realpath(vav)
+    for e in cfg["fuzz"]:
+        for h in e["harness"]:
+            p = os.path.join(vav_real, h)
+            if os.path.islink(p) or not os.path.isfile(p) \
+                    or not os.path.realpath(p).startswith(
+                        vav_real + os.sep):
+                return h
+    return None
+
+
 def main(argv):
     ap = argparse.ArgumentParser(
         prog="fuzz_overlay.py",
         description="write the fuzz replay CMake overlay")
     ap.add_argument("project", help="project.toml file")
     ap.add_argument("out", help="directory for CMakeLists.txt")
+    ap.add_argument("--vav", required=True,
+                    help="vav directory the harness paths live under")
     args = ap.parse_args(argv)
 
     try:
@@ -51,6 +70,10 @@ def main(argv):
     except project_config.ConfigError as exc:
         print(exc, file=sys.stderr)
         return 2
+    bad = bad_harness(cfg, args.vav)
+    if bad is not None:
+        print(bad, file=sys.stderr)
+        return 1
     try:
         os.makedirs(args.out, exist_ok=True)
         with open(os.path.join(args.out, "CMakeLists.txt"), "w",
@@ -60,6 +83,9 @@ def main(argv):
         print(f"fuzz_overlay.py: cannot write {args.out}: {exc}",
               file=sys.stderr)
         return 2
+    for e in cfg["fuzz"]:
+        sys.stdout.write(e["target"] + "\t"
+                         + ",".join(e["harness"]) + "\n")
     return 0
 
 
