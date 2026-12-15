@@ -77,6 +77,9 @@
                        'false-positive': 'ложное срабатывание',
                        'deliberate': 'намеренное',
                        'not-applicable': 'неприменимо'} -%}
+{%- set SCOPE_KIND_RU = {'unanalysed': 'статический анализ',
+                         'uncovered': 'покрытие кода тестами',
+                         'untested': 'запуск тестами'} -%}
 {%- set run = results[0] -%}
 {%- set src = sources[0] -%}
 {%- set BY_NAME = {} -%}
@@ -228,13 +231,20 @@
 ## 4. Среда и инструменты
 
 {% if run.get('tools') %}
-| Инструмент | Путь | Версия |
-|---|---|---|
+{% set passport_missing = passports|selectattr('file', 'none')|list|length %}
+| Инструмент | Путь | Версия | Паспорт |
+|---|---|---|---|
 {% for tool in run['tools'] %}
-| {{ tool['name']|md }} | {{ tool['path']|md }} | {{ tool['version']|md }} |
+| {{ tool['name']|md }} | {{ tool['path']|md }} | {{ tool['version']|md }} | {{ (passports[loop.index0]['file'] or 'нет')|md }} |
 {% endfor %}
 
+{% if passport_missing == 0 %}
+Паспорта инструментов находятся в снимке настроек проверки, в каталоге `passports/`.
+{% elif passport_missing == passports|length %}
 В таблице приведены названия, пути и версии. Паспорта инструментов (назначение, происхождение, способ проверки результатов, известные ограничения) генератору отчёта не переданы; см. раздел 10 «Ограничения и непроверенное».
+{% else %}
+Паспорт инструмента описывает его назначение, происхождение, способ проверки результатов и известные ограничения. Инструменты без паспорта перечислены в разделе 10 «Ограничения и непроверенное».
+{% endif %}
 {% else %}
 Список инструментов не записан (шаг `versions` не выполнен или завершился ошибкой).
 {% endif %}
@@ -273,11 +283,46 @@
 
 | Что не охвачено | Файлов | Из них сверх согласованных изъятий | Согласованные изъятия: файлы, которые разрешено не охватывать |
 |---|---:|---:|---|
-| Не прочитано статическими анализаторами | {{ scope_metrics.get('unanalysed', '—') }} | {{ scope_metrics.get('unanalysed_beyond', '—') }} | {{ (scope_policy['unanalysed']|join(', ') or 'нет')|md }} |
-| Нет в отчёте о покрытии кода тестами | {{ scope_metrics.get('uncovered', '—') }} | {{ scope_metrics.get('uncovered_beyond', '—') }} | {{ (scope_policy['uncovered']|join(', ') or 'нет')|md }} |
-| Исполняемые файлы, которые не запускает ни один тест | {{ scope_metrics.get('untested', '—') }} | {{ scope_metrics.get('untested_beyond', '—') }} | {{ (scope_policy['untested']|join(', ') or 'нет')|md }} |
+| Не прочитано статическими анализаторами | {{ scope_metrics.get('unanalysed', '—') }} | {{ scope_metrics.get('unanalysed_beyond', '—') }} | {{ (scope_policy['unanalysed']|map(attribute='path')|join(', ') or 'нет')|md }} |
+| Нет в отчёте о покрытии кода тестами | {{ scope_metrics.get('uncovered', '—') }} | {{ scope_metrics.get('uncovered_beyond', '—') }} | {{ (scope_policy['uncovered']|map(attribute='path')|join(', ') or 'нет')|md }} |
+| Исполняемые файлы, которые не запускает ни один тест | {{ scope_metrics.get('untested', '—') }} | {{ scope_metrics.get('untested_beyond', '—') }} | {{ (scope_policy['untested']|map(attribute='path')|join(', ') or 'нет')|md }} |
 
 Согласованные изъятия заданы в `policy.toml` до проверки; столбец показывает настройку, а не наблюдение.{% if scope_listed %} Какие файлы фактически не охвачены, записано в `logs/scope-summary.txt`.{% endif %}
+{% endif %}
+
+{% set grounds_ns = namespace(legacy=false) %}
+{% for key in ['unanalysed', 'uncovered', 'untested'] %}
+{% for e in scope_policy[key] %}{% if e['date'] is none or e['reason'] is none %}{% set grounds_ns.legacy = true %}{% endif %}{% endfor %}
+{% endfor %}
+{% if scope_policy['unanalysed'] or scope_policy['uncovered'] or scope_policy['untested'] %}
+
+Обоснования согласованных изъятий:
+
+| Файл | Что не охвачено | Дата решения | Обоснование | Ссылка |
+|---|---|---|---|---|
+{% for key in ['unanalysed', 'uncovered', 'untested'] %}
+{% for e in scope_policy[key] %}
+| {{ e['path']|md }} | {{ SCOPE_KIND_RU[key]|md }} | {{ (e['date'] or 'не записано')|md }} | {{ (e['reason'] or 'не записано')|md }} | {{ (e['ref'] or '—')|md }} |
+{% endfor %}
+{% endfor %}
+
+{% for key in ['unanalysed', 'uncovered', 'untested'] %}
+{% for e in scope_policy[key] %}
+{% if e['statement_text'] %}
+
+Заявление, на которое отвечает решение по {{ e['path']|md }} (`{{ e['statement']|md }}`):
+{% for line in e['statement_text'].splitlines() %}
+{% if line %}> {{ line|md }}
+{% else %}>
+{% endif %}
+{% endfor %}
+{% endif %}
+{% endfor %}
+{% endfor %}
+{% if grounds_ns.legacy %}
+
+Проверка выполнена версией `sw-audit`, которая не требовала записывать обоснования.
+{% endif %}
 {% endif %}
 
 
@@ -324,13 +369,24 @@
 {% if decided %}
 Решения верификатора, сопоставленные по полному отпечатку (инструмент, правило и файл совпали):
 
-| Отпечаток | Инструмент | Правило | Файл | Решение | Причина |
-|---|---|---|---|---|---|
+| Отпечаток | Инструмент | Правило | Файл | Решение | Дата решения | Ссылка | Причина |
+|---|---|---|---|---|---|---|---|
 {% for f in decided %}
-| {{ f['fingerprint'][:12]|md }}… | {{ f['tool']|md }} | {{ f['rule']|md }} | {{ f['file']|md }}:{{ f['line']|md }} | {{ DECISION_RU.get(f['decision'], f['decision'])|md }} | {{ f['reason']|md }} |
+| {{ f['fingerprint'][:12]|md }}… | {{ f['tool']|md }} | {{ f['rule']|md }} | {{ f['file']|md }}:{{ f['line']|md }} | {{ DECISION_RU.get(f['decision'], f['decision'])|md }} | {{ (f['date'] or 'не записано')|md }} | {{ (f['ref'] or '—')|md }} | {{ f['reason']|md }} |
 {% endfor %}
 
 Отпечаток показан сокращённо; полные значения — в `report.json` (`findings[]`).
+{% for f in decided %}
+{% if f['statement_text'] %}
+
+Заявление, на которое отвечает решение по находке {{ f['fingerprint'][:12]|md }}… (`{{ f['statement']|md }}`):
+{% for line in f['statement_text'].splitlines() %}
+{% if line %}> {{ line|md }}
+{% else %}>
+{% endif %}
+{% endfor %}
+{% endif %}
+{% endfor %}
 {% elif acc and acc['verdict'] in ('OK', 'FINDINGS') %}
 Сопоставленных решений нет.
 {% else %}
@@ -350,6 +406,23 @@
 {% for row in coverage %}
 | {{ COVERAGE_RU.get(row['name'], row['name'])|md }} | {% if not row['measured'] %}не измерено{% else %}{{ row['covered'] }}/{{ row['total'] }}{% endif %} | {% if not row['measured'] %}—{% elif row['total'] == 0 %}не определено{% else %}{{ row['pct'] // 100 }} %{% endif %} | {% if row['threshold'] is none %}измерение, критерия нет{% else %}не менее {{ row['threshold'] }} %{% endif %} |
 {% endfor %}
+
+{% if criteria_grounds['coverage'] %}
+{% if criteria_grounds['coverage']['reason'] %}
+Обоснование критериев покрытия (решение от {{ (criteria_grounds['coverage']['date'] or 'не записано')|md }}): {{ criteria_grounds['coverage']['reason']|md }}{{ (' Ссылка: ' ~ criteria_grounds['coverage']['ref']|md ~ '.') if criteria_grounds['coverage']['ref'] else '' }}
+{% else %}
+Обоснование критериев покрытия в настройках проверки не записано.
+{% endif %}
+{% if criteria_grounds['coverage']['statement_text'] %}
+
+Заявление, на которое отвечает решение по критериям покрытия (`{{ criteria_grounds['coverage']['statement']|md }}`):
+{% for line in criteria_grounds['coverage']['statement_text'].splitlines() %}
+{% if line %}> {{ line|md }}
+{% else %}>
+{% endif %}
+{% endfor %}
+{% endif %}
+{% endif %}
 
 Доли округлены вниз до целого процента; критерии проверяются по точным значениям. Покрытие кода входами фаззера измеряется отдельно и сюда не входит. Итоги проверки критериев приведены в разделе 5 «Критерии приемки и методы».
 

@@ -21,7 +21,13 @@ the optional `--job`.
   equal the recorded `vav` input; `project.toml` (project name
   only), `policy.toml` and `accepted.toml` are the only files whose
   *contents* are read, through the producers' own loaders after
-  refusing symlinks and non-regular files.
+  refusing symlinks and non-regular files. The loaders run in their
+  legacy mode: snapshots verified before grounds were required -
+  string scope lists, missing decision dates and reasons - still
+  read, with the absent grounds as `null`. A `statement` file named
+  by a grounds entry is read as text: a regular file inside the
+  snapshot with no symlinked component, valid UTF-8, at most 16384
+  bytes, or the render is refused.
 
 Only verified sources are used: the run's records, the evidence files
 they list (JUnit XML for `test`/`cov`/`san`, `findings/*.jsonl` for
@@ -77,23 +83,38 @@ report-only dependencies the producers never import - and Python
   evaluated the run, a decision and reason from the frozen
   `accepted.toml` is attached by full fingerprint where tool, rule
   and file agree - a fingerprint hit on disagreeing fields is
-  refused, never a reclassification. When all four lists parsed and
+  refused, never a reclassification; the entry's `date`, `ref` and
+  `statement` come with it, and a `statement`'s text lands in
+  `statement_text` (`null` when the entry names none). When all four
+  lists parsed and
   the accepted record reported its metrics, the totals (all rows,
   known defects, other decisions, still new) must add up.
 - `finding_counts` - per producer (`build`, `cppcheck`, `tidy`,
   `fuzz`) the parsed row count, `null` until its verified list was
   read - an absent, ERROR or unlisted artifact is not a zero.
 - `scope_policy` - the frozen `policy.toml` `[scope]` allowance
-  lists (`unanalysed`, `uncovered`, `untested`): configured
-  allowances, not observations of the run.
+  entries (`unanalysed`, `uncovered`, `untested`): each a `path`
+  plus the recorded grounds `date`, `reason`, `ref`, `statement`
+  (null in a legacy snapshot) and `statement_text` - configured
+  allowances and their justifications, not observations of the run.
+- `criteria_grounds` - `coverage` and `fuzz`: the grounds dict of
+  the frozen `policy.toml` criteria (null when no criterion is set),
+  with `statement_text` likewise.
+- `passports` - one entry per recorded tool row, in order:
+  `{"tool", "file"}` where `file` is `passports/<basename of the
+  tool's recorded path>.md` when that file is a regular non-symlink
+  file in the snapshot, `null` when absent.
 - `evidence[]` - one entry per distinct evidence path: bytes, sha256,
   the steps referring to it and source, sorted by path.
 - `gaps[]` - field, level, subject, state, reason, role, locator.
   Always present: the approved plan/specification, test values, the
-  bench justification, the tool passports and the signed conclusion
-  are stated as *not provided to the generator* - not as claims of
+  bench justification and the signed conclusion are stated as *not
+  provided to the generator* - not as claims of
   absence - plus every
-  recorded missing step, ERROR step and missing detail file.
+  recorded missing step, ERROR step and missing detail file. The
+  tool-passports gap is emitted only when a recorded tool has no
+  passport (or the run recorded no tools), its reason naming the
+  passport-less basenames.
 - `coverage[]` - the `cov` record's lines/branches/functions pairs
   with the frozen `policy.toml` thresholds; a missing measurement, a
   zero denominator, an absent criterion and an inconsistent pair

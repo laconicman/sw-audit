@@ -16,15 +16,21 @@ tool = "compiler"
 rule = "-Wunused-variable"
 file = "defects/defects.c"
 decision = "false-positive"
+date = 2026-12-15      # the day the decision was taken
 reason = "the variable is written for its side effect on the hardware register"
+# ref = "..."          # optional: where the decision is recorded
+# statement = "..."    # optional: a file beside accepted.toml with the decision's statement
 ```
 
-The key set is closed: top level only `accepted`, each entry exactly `fingerprint`, `tool`, `rule`, `file`, `decision` and `reason`. A file that does not parse, an entry with a missing or unknown key, a bad value or a duplicate fingerprint exits 2 before any step runs, exactly like an invalid `policy.toml`.
+The key set is closed: top level only `accepted`, each entry exactly `fingerprint`, `tool`, `rule`, `file`, `decision`, `reason` and `date` plus the optional `ref` and `statement`. A file that does not parse, an entry with a missing or unknown key, a bad value or a duplicate fingerprint exits 2 before any step runs, exactly like an invalid `policy.toml`.
 
 - `fingerprint` - the 32 lowercase hex digits of the finding's fingerprint (`docs/findings.md`);
 - `tool`, `rule`, `file` - the finding's own fields; `file` may be `-` for an unlocated finding. An entry whose fields disagree with the finding its fingerprint matches is an `ERROR`, not a silent mismatch;
 - `decision` - `false-positive`, `deliberate`, `not-applicable` or `defect`;
-- `reason` - non-empty after stripping, no control characters: the grounds for the decision, kept because the conclusion must have grounds.
+- `date` - a TOML local date: the day the decision was taken;
+- `reason` - non-empty after stripping, no control characters: the grounds for the decision, kept because the conclusion must have grounds;
+- `ref` - an optional non-empty string without control characters: where the decision is recorded (a discussion, a document);
+- `statement` - an optional plain relative path resolved against the directory of `accepted.toml`, naming a regular file with no symlinked component: the decision's statement, quoted by the report.
 
 `false-positive`, `deliberate` and `not-applicable` are the accepted decisions; `defect` records a finding the verifier knows is a real defect and accepts anyway - it is reported as a known defect, not silently absorbed.
 
@@ -63,7 +69,7 @@ When every step verdict is `OK` but exceptions exist, the first line of `status.
 
 1. Run the engine (`all`, or the single steps `build`, `cppcheck`, `tidy`, `fuzz` on an existing `--out`).
 2. Open `<out>/logs/accepted-summary.txt`; the `new findings:` lines carry `fingerprint tool rule file:line:col`.
-3. Copy the fingerprint and the `tool`/`rule`/`file` fields into a `[[accepted]]` entry in `accepted.toml`, choose the decision and write the reason.
+3. Copy the fingerprint and the `tool`/`rule`/`file` fields into a `[[accepted]]` entry in `accepted.toml`, choose the decision and write the date and the reason.
 4. Re-run into a fresh `--out` - the changed `accepted.toml` is a changed `--vav`.
 
 The fingerprint survives edits elsewhere in the file and reworded messages, but not a moved finding, a renamed rule or a changed flagged line (`docs/findings.md` lists exactly what changes one); the weaknesses listed in `docs/limitations.md` apply here too.

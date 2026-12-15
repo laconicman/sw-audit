@@ -14,16 +14,30 @@ A CTest name credits an executable only when it is registered exactly once in th
 
 ## The policy
 
-`policy.toml` in `--vav`, beside `project.toml`, is optional; an absent file means every bound is empty:
+`policy.toml` in `--vav`, beside `project.toml`, is optional; an absent file means every bound is empty. Each allowance is a table of its own, carrying the file it tolerates and the recorded grounds of the decision:
 
 ```toml
-[scope]
-unanalysed = ["app", "tests"]   # tree-relative paths
-uncovered  = ["app", "tests"]
-untested   = ["locker-app"]     # release-build-relative executable paths
+[[scope.unanalysed]]
+path = "app"          # tree-relative path
+date = 2026-12-15     # the day the decision was taken
+reason = "app/ is built but lies outside analyse"
+# ref = "..."         # optional: where the decision is recorded
+# statement = "..."   # optional: a file beside policy.toml with the decision's statement
+
+[[scope.uncovered]]
+path = "tests"
+date = 2026-12-15
+reason = "tests/ are not part of the coverage build"
+
+[[scope.untested]]
+path = "locker-app"   # release-build-relative executable path
+date = 2026-12-15
+reason = "the product binary no CTest test runs"
 ```
 
-The key set is closed: top level only `scope`, inside it only those three keys, each an optional list of plain relative paths - the same validation `project.toml` applies (strings, not absolute, no empty, `.` or `..` components, no control characters). An entry tolerates the file equal to it or every file under it as a directory; there are no globs, and `tes` does not tolerate `tests/x.c`. An invalid policy makes `sw-audit` exit 2 before any step runs, and the effective lists are written into `logs/versions.txt` between the project description and the environment blocks, so they are part of the reference basis. `policy.toml` itself is covered by the `vav` digest like everything else in `--vav`.
+The key set is closed: top level only `scope` and `criteria` (see `docs/criteria.md`), and inside `scope` only the three keys `unanalysed`, `uncovered` and `untested`, each an array of tables with exactly `path`, `date`, `reason` and the optional `ref` and `statement`. `path` is a plain relative path - the same validation `project.toml` applies (a string, not absolute, no empty, `.` or `..` components, no control characters); `date` a TOML local date; `reason` a non-empty string without control characters; `ref` an optional non-empty string without control characters; `statement` an optional plain relative path resolved against the directory of `policy.toml` that must name a regular file with no symlinked component. A duplicate `path` inside one list is rejected. An invalid policy makes `sw-audit` exit 2 before any step runs, and the effective lists are written into `logs/versions.txt` between the project description and the environment blocks, so they are part of the reference basis. `policy.toml` itself is covered by the `vav` digest like everything else in `--vav`.
+
+An entry tolerates the file equal to it or every file under it as a directory; there are no globs, and `tes` does not tolerate `tests/x.c`. The grounds record *why* the allowance exists - the decision date and its reason are required, the reference and the statement optional; they change no verdict, they are the justification a reader of the report sees.
 
 Each list is split into tolerated and beyond-bound entries: a tolerated file is listed in the summary with the policy entry that tolerates it; a beyond-bound one has no such entry.
 

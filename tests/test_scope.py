@@ -488,9 +488,15 @@ class ScopeEngineTest(EngineTestCase):
         # the same orphan tolerated by exact paths: unanalysed (never
         # compiled) and uncovered (absent from the gcovr report)
         write_file(os.path.join(vav, "policy.toml"), """\
-[scope]
-unanalysed = ["src/orphan.c"]
-uncovered = ["src/orphan.c"]
+[[scope.unanalysed]]
+path = "src/orphan.c"
+date = 2026-12-15
+reason = "orphan file tolerated for the test"
+
+[[scope.uncovered]]
+path = "src/orphan.c"
+date = 2026-12-15
+reason = "orphan file tolerated for the test"
 """)
         r, out, _work = self.fixture_all("orphan-policy", tree, vav)
         self.assertEqual(r.returncode, 0,

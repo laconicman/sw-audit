@@ -290,10 +290,34 @@ class SampleCliTest(unittest.TestCase):
         # policy tolerates it all, and locker-app is the product
         # binary no CTest test runs
         write_file(os.path.join(vav, "policy.toml"), """\
-[scope]
-unanalysed = ["app", "defects", "tests"]
-uncovered = ["app", "defects", "tests"]
-untested = ["locker-app"]
+[[scope.unanalysed]]
+path = "app"
+date = 2026-12-15
+reason = "outside analyse for the test"
+[[scope.unanalysed]]
+path = "defects"
+date = 2026-12-15
+reason = "outside analyse for the test"
+[[scope.unanalysed]]
+path = "tests"
+date = 2026-12-15
+reason = "outside analyse for the test"
+[[scope.uncovered]]
+path = "app"
+date = 2026-12-15
+reason = "outside analyse for the test"
+[[scope.uncovered]]
+path = "defects"
+date = 2026-12-15
+reason = "outside analyse for the test"
+[[scope.uncovered]]
+path = "tests"
+date = 2026-12-15
+reason = "outside analyse for the test"
+[[scope.untested]]
+path = "locker-app"
+date = 2026-12-15
+reason = "product binary no CTest test runs"
 """)
         r, out = self.run_sample("off", SAMPLE_TREE, vav)
         self.assertEqual(r.returncode, 0, r.stderr + read_status(out))
@@ -350,10 +374,26 @@ untested = ["locker-app"]
         # same scope picture as the committed sample: app/ and tests/
         # are compiled but outside analyse, locker-app runs no test
         write_file(os.path.join(vav, "policy.toml"), """\
-[scope]
-unanalysed = ["app", "tests"]
-uncovered = ["app", "tests"]
-untested = ["locker-app"]
+[[scope.unanalysed]]
+path = "app"
+date = 2026-12-15
+reason = "outside analyse for the test"
+[[scope.unanalysed]]
+path = "tests"
+date = 2026-12-15
+reason = "outside analyse for the test"
+[[scope.uncovered]]
+path = "app"
+date = 2026-12-15
+reason = "outside analyse for the test"
+[[scope.uncovered]]
+path = "tests"
+date = 2026-12-15
+reason = "outside analyse for the test"
+[[scope.untested]]
+path = "locker-app"
+date = 2026-12-15
+reason = "product binary no CTest test runs"
 """)
         # a failing test is a failed run, not a missing one: 'all'
         # exits 1, test and cov both FAIL (coverage is still measured),

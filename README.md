@@ -177,23 +177,37 @@ The key set is closed; `target` must be unique, `harness` entries plain relative
 
 ## policy.toml
 
-Optional, in `--vav` beside `project.toml`; an absent file means no bounds and no criteria. The key set is closed - `scope` bounds the scope step's file lists, `criteria.coverage` sets the minimum coverage percentages the `criteria` step judges against the `cov` totals, `criteria.fuzz` declares what a `campaign` run must show:
+Optional, in `--vav` beside `project.toml`; an absent file means no bounds and no criteria. The key set is closed - `scope` bounds the scope step's file lists, `criteria.coverage` sets the minimum coverage percentages the `criteria` step judges against the `cov` totals, `criteria.fuzz` declares what a `campaign` run must show. Every verifier decision records its grounds - a date and a reason, with an optional reference and statement file:
 
 ```toml
-[scope]
-unanalysed = ["app", "tests"]
-uncovered  = ["app", "tests"]
-untested   = ["locker-app"]
+[[scope.unanalysed]]
+path = "app"
+date = 2026-12-15
+reason = "app/ is built but lies outside analyse"
+
+[[scope.uncovered]]
+path = "app"
+date = 2026-12-15
+reason = "app/ is not part of the coverage build"
+
+[[scope.untested]]
+path = "locker-app"
+date = 2026-12-15
+reason = "the product binary no CTest test runs"
 
 [criteria.coverage]
 lines = 100        # minimum percent of lines covered
 branches = 90.5
 # functions unset: measured, no criterion
+date = 2026-12-15  # grounds, required when a threshold is set
+reason = "the verification plan's coverage targets"
 
 [criteria.fuzz]
 no_new_path_seconds = 300   # a target must not go this long without a new path
 stability = 80              # percent of executions with the same bitmap edges
 required = ["frame-parse"]  # targets that must be declared in project.toml
+date = 2026-12-15           # grounds, required when a criterion is set
+reason = "the campaign's acceptance criteria"
 ```
 
 See `docs/scope.md`, `docs/criteria.md` and `docs/fuzzing.md`.

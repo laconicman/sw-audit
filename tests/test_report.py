@@ -120,11 +120,53 @@ def write_jsonl(path, rows):
     write_file(path, "".join(json.dumps(r) + "\n" for r in rows))
 
 
+def toml_str(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+SCOPE_GROUNDS = {"date": "2026-12-15",
+                 "reason": "fixture scope grounds"}
+COVERAGE_GROUNDS = {"date": "2026-12-01",
+                    "reason": "fixture coverage grounds"}
+
+
+def _scope_entry_dicts(value):
+    """-> entry dicts of a make_vav scope value: a path string, a
+    list of paths, or a list of entry dicts; missing grounds get the
+    fixture defaults."""
+    if isinstance(value, str):
+        value = [value]
+    out = []
+    for item in value:
+        if isinstance(item, str):
+            item = {"path": item}
+        e = dict(SCOPE_GROUNDS)
+        e.update(item)
+        e.setdefault("ref", None)
+        e.setdefault("statement", None)
+        out.append(e)
+    return out
+
+
+def _grounds_lines(grounds):
+    """-> the TOML lines of one grounds dict (date stays a bare
+    ISO date; ref/statement only when set)."""
+    out = "date = %s\nreason = %s\n" % (grounds["date"],
+                                      toml_str(grounds["reason"]))
+    if grounds.get("ref") is not None:
+        out += "ref = %s\n" % toml_str(grounds["ref"])
+    if grounds.get("statement") is not None:
+        out += "statement = %s\n" % toml_str(grounds["statement"])
+    return out
+
+
 def make_vav(td, name="vav", project_name="fixture-project",
-             thresholds=True, accepted=None, scope=None):
+             thresholds=True, accepted=None, scope=None,
+             legacy=False):
     """A V&V snapshot: project.toml with a name, policy.toml coverage
     thresholds and optionally an accepted.toml list and [scope]
-    allowance paths."""
+    allowance entries. legacy=True writes the pre-grounds format the
+    report still reads: string scope lists and no grounds."""
     vav = os.path.join(td, name)
     os.makedirs(vav)
     write_file(os.path.join(vav, "project.toml"),
@@ -134,16 +176,39 @@ def make_vav(td, name="vav", project_name="fixture-project",
         if thresholds:
             policy += ("[criteria.coverage]\nlines = 90\n"
                        "branches = 80.5\nfunctions = 100\n")
+            if not legacy:
+                policy += _grounds_lines(COVERAGE_GROUNDS)
         if scope is not None:
-            policy += ("[scope]\n" + "".join(
-                '%s = ["%s"]\n' % (k, v) for k, v in scope.items()))
+            if legacy:
+                policy += ("[scope]\n" + "".join(
+                    '%s = [%s]\n' % (
+                        k, ", ".join(toml_str(e["path"])
+                                     for e in _scope_entry_dicts(v)))
+                    for k, v in scope.items()))
+            else:
+                for k, v in scope.items():
+                    for e in _scope_entry_dicts(v):
+                        policy += ("[[scope.%s]]\npath = %s\n"
+                                   % (k, toml_str(e["path"])))
+                        policy += _grounds_lines(e)
         write_file(os.path.join(vav, "policy.toml"), policy)
     if accepted is not None:
-        entries = "".join(
-            '[[accepted]]\nfingerprint = "%s"\ntool = "%s"\n'
-            'rule = "%s"\nfile = "%s"\ndecision = "%s"\n'
-            'reason = "%s"\n' % entry
-            for entry in accepted)
+        entries = ""
+        for entry in accepted:
+            if isinstance(entry, dict):
+                e = dict(entry)
+            else:
+                e = dict(zip(("fingerprint", "tool", "rule", "file",
+                              "decision", "reason"), entry))
+            entries += "[[accepted]]\n"
+            for k in ("fingerprint", "tool", "rule", "file",
+                      "decision", "reason"):
+                entries += "%s = %s\n" % (k, toml_str(e[k]))
+            if not legacy:
+                entries += "date = %s\n" % e.get("date", "2026-12-15")
+            for k in ("ref", "statement"):
+                if e.get(k) is not None:
+                    entries += "%s = %s\n" % (k, toml_str(e[k]))
         write_file(os.path.join(vav, "accepted.toml"), entries)
     return vav
 
@@ -151,7 +216,7 @@ def make_vav(td, name="vav", project_name="fixture-project",
 def make_results(td, vav_hex, verdicts=None, missing=(),
                  engine=ENGINE_ID, rich=False, bad_junit=False,
                  wrong_totals=False, run_id=RUN_ID,
-                 accepted_metrics=None):
+                 accepted_metrics=None, tools=None):
     """A complete sealed 'all' results dir. Every detail step gets its
     JUnit report or findings list, hashed into its evidence; rich=True
     adds the coverage pairs and the scope/criteria/accepted/probe/
@@ -206,8 +271,9 @@ def make_results(td, vav_hex, verdicts=None, missing=(),
                "evidence": []}
         if step == "versions":
             rec["evidence"] = evidence_of("logs/versions.txt")
-            rec["tools"] = [{"name": "gcc", "path": "/usr/bin/gcc",
-                             "version": "gcc 15"}]
+            rec["tools"] = tools if tools is not None else [
+                {"name": "gcc", "path": "/usr/bin/gcc",
+                 "version": "gcc 15"}]
         elif step in JUNIT_FILES:
             rec["evidence"] = evidence_of(JUNIT_FILES[step])
             if bad_junit and step == "test":
@@ -365,7 +431,8 @@ def read_json(path):
                      "jsonschema and jinja2 not installed")
 class ReportTest(unittest.TestCase):
 
-    VAV_KEYS = ("project_name", "thresholds", "accepted", "scope")
+    VAV_KEYS = ("project_name", "thresholds", "accepted", "scope",
+                "legacy")
 
     def fixture(self, td, **kw):
         vav = make_vav(td, **{k: v for k, v in kw.items()
@@ -1010,9 +1077,21 @@ class ReportTest(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             model = self.model(dest)
             self.assertEqual(model["scope_policy"], {
-                "unanalysed": ["src/legacy"],
-                "uncovered": ["src/gen"],
-                "untested": ["tools"]})
+                "unanalysed": [{"path": "src/legacy",
+                                "date": "2026-12-15",
+                                "reason": "fixture scope grounds",
+                                "ref": None, "statement": None,
+                                "statement_text": None}],
+                "uncovered": [{"path": "src/gen",
+                               "date": "2026-12-15",
+                               "reason": "fixture scope grounds",
+                               "ref": None, "statement": None,
+                               "statement_text": None}],
+                "untested": [{"path": "tools",
+                              "date": "2026-12-15",
+                              "reason": "fixture scope grounds",
+                              "ref": None, "statement": None,
+                              "statement_text": None}]})
             text = self.markdown(dest)
             self.assertIn("Согласованные изъятия: файлы, которые "
                           "разрешено не охватывать", text)
@@ -1023,6 +1102,241 @@ class ReportTest(unittest.TestCase):
             self.assertIn(
                 "Файл, присутствующий в отчёте о покрытии, не "
                 "обязательно исполнен полностью", text)
+
+    def test_grounds_and_statements_render(self):
+        """New-format grounds: the section 5 justifications table,
+        the section 7 decision columns, the section 8 coverage
+        grounds line and the statement quotes - hostile Markdown
+        escaped everywhere it renders."""
+        fp = "3" * 32
+        accepted = [dict(
+            zip(("fingerprint", "tool", "rule", "file",
+                 "decision", "reason"),
+                (fp, "tidy", "modernize-use-nullptr", "src/c.c",
+                 "false-positive", "hostile | reason `x`")),
+            date="2026-12-11",
+            ref="ref | `one`",
+            statement="statements/finding.md")]
+        scope = {"unanalysed": [dict(
+            path="src/generated.h", date="2026-12-10",
+            reason="generated | reason", ref="ref-1",
+            statement="statements/generated-h.md")]}
+        with tempfile.TemporaryDirectory() as td:
+            vav = make_vav(td, accepted=accepted, scope=scope)
+            os.makedirs(os.path.join(vav, "statements"))
+            write_file(os.path.join(vav, "statements",
+                                    "generated-h.md"),
+                       "scope statement | * text\n\n> not a quote\n")
+            write_file(os.path.join(vav, "statements", "finding.md"),
+                       "finding statement & <b> text\n\nlast `line`\n")
+            out, run = make_results(
+                td, dir_digest(vav), rich=True,
+                accepted_metrics={"findings": 4, "new": 3,
+                                  "accepted": 1, "known_defects": 0,
+                                  "stale": 0})
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            text = self.markdown(dest)
+            model = self.model(dest)
+            # section 5: the justifications table and the escaped
+            # statement quote
+            self.assertIn("Обоснования согласованных изъятий:", text)
+            self.assertIn(
+                "| src/generated.h | статический анализ | "
+                "2026-12-10 | generated \\| reason | ref-1 |", text)
+            self.assertIn(
+                "Заявление, на которое отвечает решение по "
+                "src/generated.h (`statements/generated-h.md`):",
+                text)
+            self.assertIn("> scope statement \\| \\* text", text)
+            self.assertIn("\n>\n", text)
+            self.assertIn("> &gt; not a quote", text)
+            self.assertNotIn("не требовала записывать обоснования",
+                             text)
+            # section 7: date and ref columns on the decision row
+            self.assertIn(
+                "| %s… | tidy | modernize-use-nullptr | src/c.c:11 "
+                "| ложное срабатывание | 2026-12-11 | "
+                "ref \\| \\`one\\` | hostile \\| reason \\`x\\` |"
+                % fp[:12], text)
+            self.assertIn(
+                "Заявление, на которое отвечает решение по находке "
+                "%s… (`statements/finding.md`):" % fp[:12], text)
+            self.assertIn("> finding statement &amp; &lt;b&gt; text",
+                          text)
+            self.assertIn("> last \\`line\\`", text)
+            # section 8: the coverage grounds line
+            self.assertIn(
+                "Обоснование критериев покрытия (решение от "
+                "2026-12-01): fixture coverage grounds\n", text)
+            # the model carries the grounds and the statement text
+            tidy = [f for f in model["findings"]
+                    if f["step"] == "tidy"][0]
+            self.assertEqual(tidy["date"], "2026-12-11")
+            self.assertEqual(tidy["ref"], "ref | `one`")
+            self.assertEqual(tidy["statement"],
+                             "statements/finding.md")
+            self.assertEqual(tidy["statement_text"],
+                             "finding statement & <b> text\n\n"
+                             "last `line`\n")
+            cov = model["criteria_grounds"]["coverage"]
+            self.assertEqual(cov["date"], "2026-12-01")
+            self.assertIsNone(model["criteria_grounds"]["fuzz"])
+            ent = model["scope_policy"]["unanalysed"][0]
+            self.assertEqual(ent["statement_text"],
+                             "scope statement | * text\n\n"
+                             "> not a quote\n")
+
+    def test_passports_render_and_gap(self):
+        """passports/<tool>.md presence drives the section 4 column,
+        the sentence and the conditional tool-passports gap."""
+        tools = [{"name": "gcc", "path": "/usr/bin/gcc",
+                  "version": "gcc 15"},
+                 {"name": "clang", "path": "/usr/bin/clang",
+                  "version": "clang 21"}]
+        passport = ("Инструмент: gcc\nВерсия: 15\n"
+                    "Назначение: компилятор\n")
+        # none: both missing -> the not-provided sentence and the
+        # gap naming both basenames
+        with tempfile.TemporaryDirectory() as td:
+            r, out, vav, run, dest = self.render(
+                td, rich=True, tools=tools)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            text = self.markdown(dest)
+            self.assertIn("| gcc | /usr/bin/gcc | gcc 15 | нет |",
+                          text)
+            self.assertIn("| clang | /usr/bin/clang | clang 21 | "
+                          "нет |", text)
+            self.assertIn("Паспорта инструментов (назначение, "
+                          "происхождение", text)
+            gaps = {g["field"]: g for g in self.model(dest)["gaps"]}
+            self.assertEqual(
+                gaps["document.tool_passports"]["reason"],
+                "не переданы для: gcc, clang")
+        # partial: only gcc has a passport
+        with tempfile.TemporaryDirectory() as td:
+            vav = make_vav(td)
+            os.makedirs(os.path.join(vav, "passports"))
+            write_file(os.path.join(vav, "passports", "gcc.md"),
+                       passport)
+            out, run = make_results(td, dir_digest(vav), rich=True,
+                                    tools=tools)
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            text = self.markdown(dest)
+            self.assertIn("| gcc | /usr/bin/gcc | gcc 15 | "
+                          "passports/gcc.md |", text)
+            self.assertIn("| clang | /usr/bin/clang | clang 21 | "
+                          "нет |", text)
+            self.assertIn("Инструменты без паспорта перечислены в "
+                          "разделе 10", text)
+            gaps = {g["field"]: g for g in self.model(dest)["gaps"]}
+            self.assertEqual(
+                gaps["document.tool_passports"]["reason"],
+                "не переданы для: clang")
+            self.assertEqual(
+                self.model(dest)["passports"],
+                [{"tool": "gcc", "file": "passports/gcc.md"},
+                 {"tool": "clang", "file": None}])
+        # all present: the catalog sentence and no gap
+        with tempfile.TemporaryDirectory() as td:
+            vav = make_vav(td)
+            os.makedirs(os.path.join(vav, "passports"))
+            write_file(os.path.join(vav, "passports", "gcc.md"),
+                       passport)
+            write_file(os.path.join(vav, "passports", "clang.md"),
+                       passport.replace("gcc", "clang"))
+            out, run = make_results(td, dir_digest(vav), rich=True,
+                                    tools=tools)
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            text = self.markdown(dest)
+            self.assertIn("Паспорта инструментов находятся в снимке "
+                          "настроек проверки, в каталоге "
+                          "`passports/`.", text)
+            fields = {g["field"] for g in self.model(dest)["gaps"]}
+            self.assertNotIn("document.tool_passports", fields)
+        # no recorded tools: the generic reason
+        with tempfile.TemporaryDirectory() as td:
+            r, out, vav, run, dest = self.render(
+                td, rich=True, tools=[])
+            self.assertEqual(r.returncode, 0, r.stderr)
+            gaps = {g["field"]: g for g in self.model(dest)["gaps"]}
+            self.assertEqual(
+                gaps["document.tool_passports"]["reason"],
+                "не переданы генератору отчёта")
+
+    def test_legacy_configs_render_ne_pisano(self):
+        """A pre-grounds snapshot: string scope lists and an
+        accepted entry without date read through legacy=True and
+        render 'не записано' plus the legacy sentence."""
+        fp = "3" * 32
+        with tempfile.TemporaryDirectory() as td:
+            vav = make_vav(
+                td, legacy=True,
+                scope={"uncovered": "src/gen"},
+                accepted=[(fp, "tidy", "modernize-use-nullptr",
+                           "src/c.c", "deliberate", "old reason")])
+            out, run = make_results(
+                td, dir_digest(vav), rich=True,
+                accepted_metrics={"findings": 4, "new": 3,
+                                  "accepted": 1, "known_defects": 0,
+                                  "stale": 0})
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            text = self.markdown(dest)
+            model = self.model(dest)
+            ent = model["scope_policy"]["uncovered"][0]
+            self.assertEqual(ent["path"], "src/gen")
+            self.assertIsNone(ent["date"])
+            self.assertIsNone(ent["reason"])
+            self.assertIn("| src/gen | покрытие кода тестами | "
+                          "не записано | не записано | — |", text)
+            self.assertIn("Проверка выполнена версией `sw-audit`, "
+                          "которая не требовала записывать "
+                          "обоснования.", text)
+            tidy = [f for f in model["findings"]
+                    if f["step"] == "tidy"][0]
+            self.assertIsNone(tidy["date"])
+            self.assertIn("| %s… | tidy | modernize-use-nullptr | "
+                          "src/c.c:11 | намеренное | не записано | "
+                          "— | old reason |" % fp[:12], text)
+            cov = model["criteria_grounds"]["coverage"]
+            self.assertIsNone(cov["date"])
+            self.assertIsNone(cov["reason"])
+            self.assertIn("Обоснование критериев покрытия в "
+                          "настройках проверки не записано.", text)
+
+    def test_bad_statement_file_rejected(self):
+        """A statement that is oversize, not UTF-8 or reached
+        through a symlink refuses the report before publish."""
+        scope = {"unanalysed": [dict(
+            path="src/generated.h", date="2026-12-10",
+            reason="grounds", statement="statements/gen.md")]}
+        for kind in ("oversize", "utf8", "symlink"):
+            with self.subTest(kind=kind), \
+                    tempfile.TemporaryDirectory() as td:
+                vav = make_vav(td, scope=scope)
+                os.makedirs(os.path.join(vav, "statements"))
+                stmt = os.path.join(vav, "statements", "gen.md")
+                if kind == "oversize":
+                    write_file(stmt, "x" * (report.STATEMENT_MAX + 1))
+                elif kind == "utf8":
+                    with open(stmt, "wb") as fh:
+                        fh.write(b"\xff\xfe bad utf-8")
+                else:
+                    target = os.path.join(td, "real.md")
+                    write_file(target, "real statement\n")
+                    os.symlink(target, stmt)
+                out, run = make_results(td, dir_digest(vav))
+                dest = os.path.join(td, "dest")
+                r = run_report(out, vav, dest)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertFalse(os.path.exists(dest))
 
     def test_job_description_renders(self):
         """A --job file bound to the run's recorded commits adds

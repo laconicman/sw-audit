@@ -185,13 +185,15 @@ def load_configs(vav):
             project = name
     # the optional configs may be absent - the loaders give the empty
     # policy / no accepted list - but a symlinked or non-regular one
-    # is refused before any read
+    # is refused before any read; legacy=True because snapshots
+    # verified before grounds were required carry the old forms
     _config_file(vav, "policy.toml")
     _config_file(vav, "accepted.toml")
     try:
-        policy = policy_config.load(os.path.join(vav, "policy.toml"))
+        policy = policy_config.load(os.path.join(vav, "policy.toml"),
+                                    legacy=True)
         accepted = accepted_config.load(
-            os.path.join(vav, "accepted.toml"))
+            os.path.join(vav, "accepted.toml"), legacy=True)
     except (policy_config.ConfigError,
             accepted_config.ConfigError) as exc:
         raise record.RecordError(str(exc))
@@ -214,10 +216,13 @@ def _gap(field, level, subject, state, reason, role, locator):
             "locator": locator}
 
 
-def standing_gaps():
+def standing_gaps(passport_reason=None):
     """The gaps every draft carries: inputs the generator was never
-    given, stated as not provided - never as claims of absence."""
-    return [
+    given, stated as not provided - never as claims of absence. The
+    tool-passports gap is emitted only when a recorded tool has no
+    passport (or the run recorded no tools); passport_reason is its
+    reason then, None when every tool has one."""
+    gaps = [
         _gap("document.approved_plan", "document",
              "утверждённый план верификации и спецификация испытаний",
              "not_provided",
@@ -236,17 +241,19 @@ def standing_gaps():
              "not_provided",
              "не предоставлено генератору отчёта",
              "верификатор", None),
-        _gap("document.tool_passports", "document",
-             "паспорта инструментов",
-             "not_provided",
-             "не переданы генератору отчёта",
-             "верификатор", None),
-        _gap("document.signed_conclusion", "document",
-             "подписанное заключение группы верификации",
-             "not_provided",
-             "не предоставлено генератору отчёта",
-             "группа верификации", None),
     ]
+    if passport_reason is not None:
+        gaps.append(_gap("document.tool_passports", "document",
+                         "паспорта инструментов",
+                         "not_provided",
+                         passport_reason,
+                         "верификатор", None))
+    gaps.append(_gap("document.signed_conclusion", "document",
+                     "подписанное заключение группы верификации",
+                     "not_provided",
+                     "не предоставлено генератору отчёта",
+                     "группа верификации", None))
+    return gaps
 
 
 def recorded_utc(results, run):
@@ -481,6 +488,9 @@ def collect_findings(results, run, accepted_entries,
                         f"{rel}:{lineno} on tool/rule/file")
                 item["decision"] = entry["decision"]
                 item["reason"] = entry["reason"]
+                item["date"] = entry["date"]
+                item["ref"] = entry["ref"]
+                item["statement"] = entry["statement"]
             findings.append(item)
     check_accepted_counts(recs, findings, counts)
     return findings, gaps, counts
@@ -705,6 +715,103 @@ def load_job(path, run, source):
     return {**facts, "sha256": sha}
 
 
+STATEMENT_MAX = 16384
+
+
+def statement_text(vav_real, rel):
+    """-> the text of a decision's statement file inside the
+    verified snapshot: a regular file with no symlinked component,
+    resolving inside the snapshot, valid UTF-8, at most 16384 bytes.
+    Anything else is a RecordError - the report refuses rather than
+    guesses."""
+    base = os.path.realpath(vav_real)
+    probe = base
+    for part in rel.split("/"):
+        probe = os.path.join(probe, part)
+        if os.path.islink(probe):
+            raise record.RecordError(
+                f"statement {rel} has a symlinked component")
+    full = os.path.join(base, rel)
+    real = os.path.realpath(full)
+    if not real.startswith(base + os.sep):
+        raise record.RecordError(
+            f"statement {rel} escapes the snapshot")
+    if not os.path.isfile(real):
+        raise record.RecordError(
+            f"statement {rel} is not a regular file")
+    try:
+        size = os.path.getsize(real)
+    except OSError as exc:
+        raise record.RecordError(
+            f"cannot stat statement {rel}: {exc}")
+    if size > STATEMENT_MAX:
+        raise record.RecordError(
+            f"statement {rel} exceeds {STATEMENT_MAX} bytes")
+    try:
+        with open(real, "rb") as fh:
+            data = fh.read()
+    except OSError as exc:
+        raise record.RecordError(
+            f"cannot read statement {rel}: {exc}")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise record.RecordError(
+            f"statement {rel} is not valid UTF-8: {exc}")
+
+
+def _snapshot_file(vav_real, rel):
+    """-> True when rel names a regular non-symlink file inside the
+    verified snapshot."""
+    base = os.path.realpath(vav_real)
+    probe = base
+    for part in rel.split("/"):
+        probe = os.path.join(probe, part)
+        if os.path.islink(probe):
+            return False
+    real = os.path.realpath(os.path.join(base, rel))
+    if not real.startswith(base + os.sep):
+        return False
+    return os.path.isfile(real)
+
+
+def collect_passports(vav_real, run):
+    """-> passports[]: one entry per recorded tool row, in order -
+    {"tool": name, "file": "passports/<basename of the tool's
+    recorded path>.md"} when that file is a regular non-symlink
+    file in the snapshot, file None when it is absent."""
+    out = []
+    for tool in run.get("tools") or []:
+        base = os.path.basename((tool.get("path") or "").rstrip("/"))
+        rel = f"passports/{base}.md" if base else None
+        present = rel is not None and _snapshot_file(vav_real, rel)
+        out.append({"tool": tool.get("name") or "",
+                    "file": rel if present else None})
+    return out
+
+
+def passport_gap_reason(run, passports):
+    """-> the tool-passports gap reason, or None when every recorded
+    tool has a passport: 'не переданы для: <basenames>' naming the
+    tools without one in recorded order, 'не переданы генератору
+    отчёта' when the run recorded no tools."""
+    tools = run.get("tools") or []
+    if not tools:
+        return "не переданы генератору отчёта"
+    missing = []
+    for tool, p in zip(tools, passports):
+        if p["file"] is None:
+            label = os.path.basename(
+                (tool.get("path") or "").rstrip("/")) \
+                or (tool.get("name") or "")
+            if label and label not in missing:
+                missing.append(label)
+    if not missing:
+        return None if all(p["file"] for p in passports) \
+            else "не переданы генератору отчёта"
+    return "не переданы для: " + ", ".join(missing)
+
+
 def build_model(results_real, vav_real, run, job_path=None):
     """-> the sw-audit.report/1 projection of a verified run, built
     only from the records report_reader proved and the evidence they
@@ -730,7 +837,31 @@ def build_model(results_real, vav_real, run, job_path=None):
         and accepted_rec.get("verdict") in ("OK", "FINDINGS")
     findings, finding_gaps, finding_counts = collect_findings(
         results_real, run, accepted, accepted_evaluated)
-    gaps = (standing_gaps() + run_gaps(run, names)
+    for f in findings:
+        if "statement" in f:
+            f["statement_text"] = (
+                statement_text(vav_real, f["statement"])
+                if f["statement"] else None)
+    scope_policy = {}
+    for k in ("unanalysed", "uncovered", "untested"):
+        scope_policy[k] = []
+        for e in policy["scope_entries"][k]:
+            ent = dict(e)
+            ent["statement_text"] = (
+                statement_text(vav_real, ent["statement"])
+                if ent["statement"] else None)
+            scope_policy[k].append(ent)
+    criteria_grounds = {}
+    for name in ("coverage", "fuzz"):
+        g = policy["criteria"][name + "_grounds"]
+        if g is not None:
+            g["statement_text"] = (
+                statement_text(vav_real, g["statement"])
+                if g["statement"] else None)
+        criteria_grounds[name] = g
+    passports = collect_passports(vav_real, run)
+    gaps = (standing_gaps(passport_gap_reason(run, passports))
+            + run_gaps(run, names)
             + case_gaps + finding_gaps)
     model = {
         "schema": "sw-audit.report/1",
@@ -741,9 +872,9 @@ def build_model(results_real, vav_real, run, job_path=None):
         "evidence": collect_evidence(run),
         "gaps": gaps,
         "coverage": collect_coverage(run, policy),
-        "scope_policy": {k: policy[k]
-                         for k in ("unanalysed", "uncovered",
-                                   "untested")},
+        "scope_policy": scope_policy,
+        "criteria_grounds": criteria_grounds,
+        "passports": passports,
         "finding_counts": finding_counts,
         "project": project,
         "job": (load_job(job_path, run, source)

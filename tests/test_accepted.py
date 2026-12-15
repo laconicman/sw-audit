@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -15,7 +16,10 @@ from helpers import (
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HERE = os.path.dirname(os.path.abspath(__file__))
-ACCEPTED_CONFIG = os.path.join(ROOT, "tools", "accepted_config.py")
+TOOLS = os.path.join(ROOT, "tools")
+sys.path.insert(0, TOOLS)
+import accepted_config  # noqa: E402
+ACCEPTED_CONFIG = os.path.join(TOOLS, "accepted_config.py")
 ACCEPTED_TOOL = os.path.join(ROOT, "tools", "accepted.py")
 INGEST_TREE = os.path.join(HERE, "fixtures", "ingest", "tree")
 INGEST_VAV = os.path.join(HERE, "fixtures", "ingest", "vav")
@@ -38,14 +42,21 @@ def finding(fingerprint, tool="compiler", rule="-Wunused-variable",
 
 def entry_text(fingerprint="a" * 32, tool="compiler",
                rule="-Wunused-variable", file="src/hello.c",
-               decision="false-positive", reason="demo reason"):
-    return ("[[accepted]]\n"
+               decision="false-positive", reason="demo reason",
+               date="2026-12-15", ref=None, statement=None):
+    text = ("[[accepted]]\n"
             f'fingerprint = "{fingerprint}"\n'
             f'tool = "{tool}"\n'
             f'rule = "{rule}"\n'
             f'file = "{file}"\n'
             f'decision = "{decision}"\n'
-            f'reason = "{reason}"\n')
+            f'reason = "{reason}"\n'
+            f'date = {date}\n')
+    if ref is not None:
+        text += f'ref = "{ref}"\n'
+    if statement is not None:
+        text += f'statement = "{statement}"\n'
+    return text
 
 
 def run_config(path, *extra):
@@ -182,7 +193,7 @@ class AcceptedConfigTest(unittest.TestCase):
 
     def test_missing_key(self):
         for key in ("fingerprint", "tool", "rule", "file",
-                    "decision", "reason"):
+                    "decision", "reason", "date"):
             text = entry_text()
             text = "\n".join(
                 ln for ln in text.splitlines()
@@ -235,6 +246,70 @@ class AcceptedConfigTest(unittest.TestCase):
 
     def test_duplicate_fingerprint(self):
         self.check_invalid(entry_text(fp("a")) + entry_text(fp("a")))
+
+    def test_bad_date(self):
+        # a TOML local date only: not a string, not a datetime, not
+        # an integer
+        self.check_invalid(entry_text(date='"2026-12-15"'))
+        self.check_invalid(entry_text(date="2026-12-15T10:00:00"))
+        self.check_invalid(entry_text(date="20261215"))
+
+    def test_bad_ref(self):
+        self.check_invalid(entry_text(ref=""))
+        self.check_invalid(entry_text(ref="   "))
+        self.check_invalid(entry_text().replace(
+            'date = 2026-12-15', 'ref = 1\ndate = 2026-12-15'))
+        self.check_invalid(entry_text().replace(
+            'date = 2026-12-15', 'ref = "a\\tb"\ndate = 2026-12-15'))
+
+    def test_statement(self):
+        # the statement file must exist beside accepted.toml as a
+        # regular file with no symlinked component
+        self.check_invalid(entry_text(statement="docs/why.md"))
+        os.makedirs(os.path.join(self.td.name, "docs"))
+        self.check_invalid(entry_text(statement="docs/why.md"))
+        write_file(os.path.join(self.td.name, "docs", "why.md"),
+                   "because reasons\n")
+        write_file(self.path, entry_text(statement="docs/why.md"))
+        r = run_config(self.path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # a bad statement path is a path error
+        self.check_invalid(entry_text(statement="../x.md"))
+        self.check_invalid(entry_text(statement="/abs/x.md"))
+        # a symlinked component is refused
+        os.remove(os.path.join(self.td.name, "docs", "why.md"))
+        os.rmdir(os.path.join(self.td.name, "docs"))
+        os.makedirs(os.path.join(self.td.name, "real"))
+        write_file(os.path.join(self.td.name, "real", "why.md"),
+                   "because reasons\n")
+        os.symlink(os.path.join(self.td.name, "real"),
+                   os.path.join(self.td.name, "docs"))
+        self.check_invalid(entry_text(statement="docs/why.md"))
+
+    def test_show_appends_date(self):
+        write_file(self.path, entry_text(ref="plan-1",
+                                         statement=None))
+        r = run_config(self.path, "--show")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(r.stdout.endswith("\t2026-12-15\n"),
+                        r.stdout)
+
+    def test_legacy_missing_date(self):
+        # legacy=True tolerates a missing date - snapshots verified
+        # before grounds were required; the reason stays required
+        text = entry_text().replace("date = 2026-12-15\n", "")
+        write_file(self.path, text)
+        entries = accepted_config.load(self.path, legacy=True)
+        self.assertEqual(len(entries), 1)
+        self.assertIsNone(entries[0]["date"])
+        self.assertIsNone(entries[0]["ref"])
+        self.assertIsNone(entries[0]["statement"])
+        with self.assertRaises(accepted_config.ConfigError):
+            accepted_config.load(self.path)
+        bad = text.replace('reason = "demo reason"\n', "")
+        write_file(self.path, bad)
+        with self.assertRaises(accepted_config.ConfigError):
+            accepted_config.load(self.path, legacy=True)
 
     def test_file_dash_valid(self):
         write_file(self.path, entry_text(file="-"))
@@ -656,10 +731,10 @@ class AcceptedRunTest(EngineTestCase):
                    "int helper(void) { return 42; }\n")
         vav = findings_vav(
             self.td.name, "vav-scope",
-            policy='[scope]\n'
-                   'unanalysed = ["tools"]\n'
-                   'uncovered = ["tools"]\n'
-                   'untested = ["tools"]\n')
+            policy=''.join(
+                '[[scope.%s]]\npath = "tools"\n'
+                'date = 2026-12-15\nreason = "test grounds"\n' % k
+                for k in ("unanalysed", "uncovered", "untested")))
         out = os.path.join(self.td.name, "scope", "out")
         work = os.path.join(self.td.name, "scope", "work")
         r = self.run_engine("all", "--tree", tree, "--vav", vav,

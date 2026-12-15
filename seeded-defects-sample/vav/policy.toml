@@ -1,13 +1,35 @@
 # Verifier policy for the seeded-defects sample: the bounds the scope
-# step applies to the files outside the reported scope.
+# step applies to the files outside the reported scope. Every
+# allowance records its grounds: the decision date and the reason.
 [scope]
 # app/ and tests/ are built and read by cppcheck but lie outside
 # analyse, so their findings are not reported and they are not in the
 # coverage report.
-unanalysed = ["app", "tests"]
-uncovered = ["app", "tests"]
+[[scope.unanalysed]]
+path = "app"
+date = 2026-12-15
+reason = "app/ is built and read by cppcheck but lies outside analyse, so its findings are not reported and it is not in the coverage report"
+
+[[scope.unanalysed]]
+path = "tests"
+date = 2026-12-15
+reason = "tests/ is built and read by cppcheck but lies outside analyse, so its findings are not reported and it is not in the coverage report"
+
+[[scope.uncovered]]
+path = "app"
+date = 2026-12-15
+reason = "app/ lies outside analyse and is not in the coverage report"
+
+[[scope.uncovered]]
+path = "tests"
+date = 2026-12-15
+reason = "tests/ lies outside analyse and is not in the coverage report"
+
 # locker-app is the product executable no CTest test runs.
-untested = ["locker-app"]
+[[scope.untested]]
+path = "locker-app"
+date = 2026-12-15
+reason = "locker-app is the product executable no CTest test runs"
 
 # Coverage acceptance criteria for the sample.
 # ГОСТ Р МЭК 60880-2010, 8.2.1 «План верификации», п. 8.2.1.6
@@ -20,3 +42,5 @@ lines = 60
 # Demonstration value - not met on the reference run, not a recommendation.
 branches = 70
 # functions is left unset: measured, no criterion.
+date = 2026-12-15
+reason = "demonstration thresholds for the sample, not a recommendation: lines 60 is met and branches 70 is not met on the reference run; the standard requires coverage criteria in the verification plan"

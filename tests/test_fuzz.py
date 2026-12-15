@@ -1052,7 +1052,8 @@ class FuzzStepTest(EngineTestCase):
                    'rule = "%s"\n' % f["rule"] +
                    'file = "%s"\n' % f["file"] +
                    'decision = "deliberate"\n'
-                   'reason = "test: seeded on purpose"\n')
+                   'reason = "test: seeded on purpose"\n'
+                   'date = 2026-12-15\n')
         # 'all' seals its --out: the accepted rerun needs a fresh pair
         out2 = os.path.join(self.td.name, "out2")
         work2 = os.path.join(self.td.name, "work2")

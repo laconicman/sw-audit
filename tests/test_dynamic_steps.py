@@ -421,7 +421,9 @@ class DynamicStepsTest(EngineTestCase):
         with tempfile.TemporaryDirectory() as td:
             vav = make_vav(td, "vav")
             write_file(os.path.join(vav, "policy.toml"),
-                       '[criteria.coverage]\nlines = 50\n')
+                       '[criteria.coverage]\nlines = 50\n'
+                       'date = 2026-12-15\n'
+                       'reason = "test grounds"\n')
             out = os.path.join(td, "out")
             work = os.path.join(td, "work")
             args = io_args(FIXTURE_TREE, vav, out, work)
