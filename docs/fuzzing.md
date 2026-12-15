@@ -160,11 +160,14 @@ A fuzzer that runs for hours without a crash has shown something only if it actu
 [criteria.fuzz]
 growth = 2.0                 # final corpus at least twice the seed corpus
 growth_waived_at_lines = 90  # ... unless the corpus covers 90 % of the lines
+date = 2026-12-15            # grounds of the criteria, required when any is set
+reason = "the campaign's acceptance criteria from the verification plan"
 
 [[criteria.fuzz.excluded]]   # a line no valid input can reach
 target = "reg-read"
 file = "src/exar.c"
 line = 62
+date = 2026-12-15             # grounds of the exclusion, required
 reason = "reachable only with call parameters the callers never pass"
 ```
 

@@ -7,16 +7,22 @@ accepted.toml sits in --vav beside project.toml and policy.toml. It
 is the verifier's record of the findings examined and accepted for
 the project: each [[accepted]] entry names a finding by the
 fingerprint of its findings-list row (docs/findings.md) together
-with the fields the finding carries - tool, rule, file - a decision
-and the reason for it. It is optional: an absent file means no
-finding is accepted. The key set is closed - top level only
-`accepted`, each entry exactly fingerprint, tool, rule, file,
-decision and reason; a duplicate fingerprint is invalid.
+with the fields the finding carries - tool, rule, file - a decision,
+the reason for it and the recorded grounds of the decision: date, a
+TOML local date, plus optional ref and statement validated like
+policy.toml's grounds (tools/policy_config.py grounds()). It is
+optional: an absent file means no finding is accepted. The key set
+is closed - top level only `accepted`, each entry fingerprint, tool,
+rule, file, decision, reason and date, plus optional ref and
+statement; a duplicate fingerprint is invalid.
 
 fingerprint is 32 lowercase hex digits; tool, rule and file are
 non-empty strings (file may be "-"); decision is one of
 false-positive, deliberate, not-applicable, defect; reason is
-non-empty after stripping and carries no control characters.
+non-empty after stripping and carries no control characters; date
+is required unless load() is called with legacy=True, which only
+tools/report.py does for snapshots verified before grounds were
+required.
 
 Without --show prints nothing: the entries are data for
 tools/accepted.py, not shell variables - the file is still parsed
@@ -36,6 +42,10 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import policy_config  # noqa: E402
+
 try:
     import tomllib
 except ImportError:  # Python older than 3.11 - tomllib is not in stdlib
@@ -45,7 +55,9 @@ FINGERPRINT_RE = re.compile(r"[0-9a-f]{32}")
 DECISIONS = ("false-positive", "deliberate", "not-applicable",
              "defect")
 ENTRY_KEYS = ("fingerprint", "tool", "rule", "file", "decision",
-              "reason")
+              "reason", "date", "ref", "statement")
+REQUIRED_KEYS = ("fingerprint", "tool", "rule", "file", "decision",
+                 "reason", "date")
 
 
 class ConfigError(Exception):
@@ -65,14 +77,28 @@ def _text(path, entry, key):
     return value
 
 
-def _entry(path, item):
+def _grounds(path, label, item, legacy):
+    """policy_config.grounds under this file's error label: the
+    shared validator reports 'verifier policy <file>: ...', re-label
+    it 'accepted list <file>: ...'."""
+    try:
+        return policy_config.grounds(path, label, item, legacy)
+    except policy_config.ConfigError as exc:
+        text = str(exc)
+        prefix = f"verifier policy {path}: "
+        _err(path, text[len(prefix):]
+             if text.startswith(prefix) else text)
+
+
+def _entry(path, item, legacy):
     if not isinstance(item, dict):
         _err(path, "accepted: every entry must be a table")
     unknown = sorted(set(item) - set(ENTRY_KEYS))
     if unknown:
         _err(path, f"entry: unknown keys {unknown}; "
                    f"allowed: {list(ENTRY_KEYS)}")
-    missing = [k for k in ENTRY_KEYS if k not in item]
+    required = [k for k in REQUIRED_KEYS if k != "date" or not legacy]
+    missing = [k for k in required if k not in item]
     if missing:
         _err(path, f"entry: missing keys {missing}")
     fp = item["fingerprint"]
@@ -83,23 +109,25 @@ def _entry(path, item):
     if decision not in DECISIONS:
         _err(path, f"entry {fp}: decision {decision!r} is not one of "
                    f"{list(DECISIONS)}")
-    reason = item["reason"]
-    if not isinstance(reason, str) or not reason.strip():
-        _err(path, f"entry {fp}: reason must be a non-empty string")
-    if any(ord(c) < 32 or ord(c) == 127 for c in reason):
-        _err(path, f"entry {fp}: reason contains a control character")
+    g = _grounds(path, f"entry {fp}", item, legacy)
     return {"fingerprint": fp,
             "tool": _text(path, item, "tool"),
             "rule": _text(path, item, "rule"),
             "file": _text(path, item, "file"),
             "decision": decision,
-            "reason": reason}
+            "reason": g["reason"],
+            "date": g["date"],
+            "ref": g["ref"],
+            "statement": g["statement"]}
 
 
-def load(path):
+def load(path, legacy=False):
     """The accepted entries of <file> as a list of dicts with keys
-    fingerprint, tool, rule, file, decision, reason; [] when the file
-    is absent. Raises ConfigError on any invalid content."""
+    fingerprint, tool, rule, file, decision, reason, date, ref,
+    statement; [] when the file is absent. legacy=True tolerates a
+    missing date (None) - snapshots verified before grounds were
+    required; tools/report.py is its only user. Raises ConfigError
+    on any invalid content."""
     if not os.path.lexists(path):
         return []
     try:
@@ -117,7 +145,7 @@ def load(path):
     items = cfg.get("accepted", [])
     if not isinstance(items, list):
         _err(path, "accepted: must be a list of tables")
-    entries = [_entry(path, item) for item in items]
+    entries = [_entry(path, item, legacy) for item in items]
     seen = set()
     for e in entries:
         if e["fingerprint"] in seen:
@@ -134,7 +162,9 @@ def reason_digest(reason):
 
 
 def show(entries, present):
-    """The effective list for versions.txt."""
+    """The effective list for versions.txt: one tab-separated line
+    per entry ending with the decision date ("not set" when a legacy
+    snapshot recorded none)."""
     if not present:
         return "no accepted list\n"
     out = []
@@ -142,7 +172,8 @@ def show(entries, present):
         out.append("\t".join((
             e["fingerprint"], e["tool"], e["rule"], e["file"],
             e["decision"],
-            "reason-sha256:" + reason_digest(e["reason"]))) + "\n")
+            "reason-sha256:" + reason_digest(e["reason"]),
+            e["date"] or "not set")) + "\n")
     return "".join(out)
 
 

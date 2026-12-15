@@ -307,6 +307,14 @@ verifier policy:
   criteria.coverage.lines = not set
   criteria.coverage.branches = not set
   criteria.coverage.functions = not set
+  criteria.fuzz.no_new_path_seconds = not set
+  criteria.fuzz.stability = not set
+  criteria.fuzz.growth = not set
+  criteria.fuzz.growth_waived_at_lines = not set
+  criteria.fuzz.required = []
+  criteria.fuzz.excluded = []
+  criteria.coverage.grounds = not set
+  criteria.fuzz.grounds = not set
 accepted findings:
   no accepted list
 environment:

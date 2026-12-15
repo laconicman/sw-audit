@@ -30,12 +30,19 @@ verifier policy:
   criteria.fuzz.growth_waived_at_lines = not set
   criteria.fuzz.required = []
   criteria.fuzz.excluded = []
+  scope.unanalysed.app = 2026-12-15 reason-sha256:af2cb5faf15e
+  scope.unanalysed.tests = 2026-12-15 reason-sha256:5c32f74ead9c
+  scope.uncovered.app = 2026-12-15 reason-sha256:b40bc4040a75
+  scope.uncovered.tests = 2026-12-15 reason-sha256:fd0736524e92
+  scope.untested.locker-app = 2026-12-15 reason-sha256:098d5c506443
+  criteria.coverage.grounds = 2026-12-15 reason-sha256:f4f06ed4e018
+  criteria.fuzz.grounds = not set
 accepted findings:
-  00000000000000000000000000000000	cppcheck	removedRule	defects/removed.c	deliberate	reason-sha256:6d5cce472bee
-  2b742371dd5465345251e12c137381d2	cppcheck	unusedStructMember	defects/defects.c	not-applicable	reason-sha256:64a2b8d747ef
-  37c91280869d07f788f99925c1a69862	compiler	-Wunused-variable	defects/defects.c	deliberate	reason-sha256:7d4409b74b69
-  63669a6227d23634367591eb24726041	fuzz-replay	asan:heap-buffer-overflow	defects/defects.c	defect	reason-sha256:ba582c2df7c8
-  8bc2e7ecc8d50a43a09c6b06ceaeda17	cppcheck	zerodiv	defects/defects.c	defect	reason-sha256:c243a4c4eb83
+  00000000000000000000000000000000	cppcheck	removedRule	defects/removed.c	deliberate	reason-sha256:6d5cce472bee	2026-12-15
+  2b742371dd5465345251e12c137381d2	cppcheck	unusedStructMember	defects/defects.c	not-applicable	reason-sha256:64a2b8d747ef	2026-12-15
+  37c91280869d07f788f99925c1a69862	compiler	-Wunused-variable	defects/defects.c	deliberate	reason-sha256:7d4409b74b69	2026-12-15
+  63669a6227d23634367591eb24726041	fuzz-replay	asan:heap-buffer-overflow	defects/defects.c	defect	reason-sha256:ba582c2df7c8	2026-12-15
+  8bc2e7ecc8d50a43a09c6b06ceaeda17	cppcheck	zerodiv	defects/defects.c	defect	reason-sha256:c243a4c4eb83	2026-12-15
 environment:
   SAN_CC=gcc
   SAN_CXX=g++
@@ -62,4 +69,4 @@ environment:
   CPLUS_INCLUDE_PATH=
   LIBRARY_PATH=
 tree sha256 c613fdd58eaa01c29439bda395b25bc678361662e075cea3ae9754f08dbccd93
-vav sha256 f64f56f0dedead6d0986f6808c05fb44a979fc1b78fd18e370e54d8ccec43ee9
+vav sha256 5ee03c739b1d5f9893c0593d1f594adcd37c6733357d46e588c8ec62a83d9e11

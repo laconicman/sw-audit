@@ -24,6 +24,9 @@ from test_fuzz import (  # noqa: E402
 STATS = os.path.join(ROOT, "tools", "fuzz_stats.py")
 CAMPAIGN_TOOL = os.path.join(ROOT, "tools", "fuzz_campaign.py")
 
+# the grounds a set [criteria.fuzz] criterion requires
+GROUNDS = 'date = 2026-12-15\nreason = "campaign grounds"\n'
+
 AFL_TOOLS = ("afl-fuzz", "afl-clang-fast")
 
 STATS_TXT = """\
@@ -290,7 +293,7 @@ class CampaignGuardTest(EngineTestCase):
         write_file(os.path.join(vav, "project.toml"),
                    'name = "x"\nanalyse = ["src"]\n')
         write_file(os.path.join(vav, "policy.toml"),
-                   "[criteria.fuzz]\nno_new_path_seconds = 5\n")
+                   "[criteria.fuzz]\nno_new_path_seconds = 5\n" + GROUNDS)
         r = self.run_engine("campaign", *io_args(
             self.tree, vav, self.out, self.work))
         self.assertEqual(r.returncode, 2)
@@ -299,7 +302,7 @@ class CampaignGuardTest(EngineTestCase):
     def test_required_not_declared_dies_for_all_commands(self):
         self.write_policy(
             "[criteria.fuzz]\nno_new_path_seconds = 5\n"
-            'required = ["ghost"]\n')
+            'required = ["ghost"]\n' + GROUNDS)
         for cmd in ("all", "campaign", "versions"):
             with self.subTest(cmd=cmd):
                 out = os.path.join(self.td.name, "out-" + cmd)
@@ -315,9 +318,10 @@ class CampaignGuardTest(EngineTestCase):
 
     def test_excluded_target_not_declared_dies_for_all_commands(self):
         self.write_policy(
-            "[criteria.fuzz]\nno_new_path_seconds = 5\n\n"
+            "[criteria.fuzz]\nno_new_path_seconds = 5\n" + GROUNDS + "\n"
             "[[criteria.fuzz.excluded]]\ntarget = \"ghost\"\n"
-            "file = \"src/lib.c\"\nline = 3\nreason = \"r\"\n")
+            "file = \"src/lib.c\"\nline = 3\nreason = \"r\"\n"
+            "date = 2026-12-15\n")
         for cmd in ("all", "campaign", "versions"):
             with self.subTest(cmd=cmd):
                 out = os.path.join(self.td.name, "out-" + cmd)
@@ -331,7 +335,7 @@ class CampaignGuardTest(EngineTestCase):
 
     def test_campaign_refuses_used_out(self):
         self.write_policy(
-            "[criteria.fuzz]\nno_new_path_seconds = 5\n")
+            "[criteria.fuzz]\nno_new_path_seconds = 5\n" + GROUNDS)
         os.makedirs(self.out)
         write_file(os.path.join(self.out, "junk"), "x")
         r = self.run_engine("campaign", *self.args())
@@ -341,7 +345,7 @@ class CampaignGuardTest(EngineTestCase):
     def test_all_refuses_campaign_out(self):
         # a fake campaign binding is enough for the guard
         self.write_policy(
-            "[criteria.fuzz]\nno_new_path_seconds = 5\n")
+            "[criteria.fuzz]\nno_new_path_seconds = 5\n" + GROUNDS)
         os.makedirs(self.out)
         write_file(os.path.join(self.out, "inputs"),
                    "tree sha256 0\nvav sha256 0\ncommand campaign\n")
@@ -371,7 +375,7 @@ class CampaignRunTest(EngineTestCase):
         os.makedirs(self.shim)
         self.stub_log = os.path.join(self.td.name, "stub.log")
         write_file(os.path.join(self.vav, "policy.toml"),
-                   "[criteria.fuzz]\nno_new_path_seconds = 100\n")
+                   "[criteria.fuzz]\nno_new_path_seconds = 100\n" + GROUNDS)
         # the vav's declared crashes stay out of the campaign: the
         # stub decides what afl 'finds'
         toml = read_text(os.path.join(self.vav, "project.toml"))
@@ -508,7 +512,7 @@ exit "${AFL_STUB_RC:-0}"
         r = self.run_campaign(
             "clean",
             env_extra={"FUZZ_MAX_SECONDS": "100"},
-            policy="[criteria.fuzz]\nno_new_path_seconds = 400\n")
+            policy="[criteria.fuzz]\nno_new_path_seconds = 400\n" + GROUNDS)
         self.assertEqual(r.returncode, 1, r.stderr)
         first, rows = status_rows(self.out)
         self.assertEqual(rows["fuzz-demo"][0], "FAIL")
@@ -583,7 +587,7 @@ exit "${AFL_STUB_RC:-0}"
         r = self.run_campaign(
             "lowstab",
             policy="[criteria.fuzz]\nno_new_path_seconds = 100\n"
-                   "stability = 95\n")
+                   "stability = 95\n" + GROUNDS)
         self.assertEqual(r.returncode, 1, r.stderr)
         first, rows = status_rows(self.out)
         self.assertEqual(rows["fuzz-demo"][0], "FAIL")
@@ -624,7 +628,7 @@ exit "${AFL_STUB_RC:-0}"
                     "stab8004",
                     policy="[criteria.fuzz]\n"
                            "no_new_path_seconds = 100\n"
-                           "stability = %s\n" % pct)
+                           "stability = %s\n" % pct + GROUNDS)
                 first, rows = status_rows(self.out)
                 self.assertEqual(rows["fuzz-demo"][0], want,
                                  rows["fuzz-demo"])
@@ -748,7 +752,7 @@ corpus = "fuzz/clean/corpus"
         r = self.run_campaign(
             "clean",
             policy="[criteria.fuzz]\nno_new_path_seconds = 100\n"
-                   "growth = 2\n")
+                   "growth = 2\n" + GROUNDS)
         self.assertEqual(r.returncode, 0, r.stderr)
         first, rows = status_rows(self.out)
         self.assertEqual(rows["fuzz-demo"][0], "OK", rows["fuzz-demo"])
@@ -788,7 +792,7 @@ corpus = "fuzz/clean/corpus"
         r = self.run_campaign(
             "clean",
             policy="[criteria.fuzz]\nno_new_path_seconds = 100\n"
-                   "growth = 7\n")
+                   "growth = 7\n" + GROUNDS)
         self.assertEqual(r.returncode, 1, r.stderr)
         first, rows = status_rows(self.out)
         self.assertEqual(rows["fuzz-demo"][0], "FAIL")
@@ -802,7 +806,7 @@ corpus = "fuzz/clean/corpus"
             "clean",
             policy="[criteria.fuzz]\nno_new_path_seconds = 100\n"
                    "growth = 7\n"
-                   "growth_waived_at_lines = 0\n")
+                   "growth_waived_at_lines = 0\n" + GROUNDS)
         self.assertEqual(r.returncode, 0, r.stderr)
         first, rows = status_rows(self.out)
         self.assertEqual(rows["fuzz-demo"][0], "OK", rows["fuzz-demo"])
@@ -816,7 +820,7 @@ corpus = "fuzz/clean/corpus"
             "clean",
             policy="[criteria.fuzz]\nno_new_path_seconds = 100\n"
                    "growth = 7\n"
-                   "growth_waived_at_lines = 100\n")
+                   "growth_waived_at_lines = 100\n" + GROUNDS)
         self.assertEqual(r.returncode, 1, r.stderr)
         first, rows = status_rows(self.out)
         self.assertEqual(rows["fuzz-demo"][0], "FAIL")
@@ -850,11 +854,13 @@ int other_fn(const uint8_t *buf, size_t len) {
         policy = ("[criteria.fuzz]\nno_new_path_seconds = 100\n"
                   "growth = 7\n"
                   "growth_waived_at_lines = 90\n"
+                  + GROUNDS +
                   "[[criteria.fuzz.excluded]]\n"
                   'target = "demo"\n'
                   'file = "src/lib.c"\n'
                   "line = 6\n"
-                  'reason = "unreachable: inputs are never empty"\n')
+                  'reason = "unreachable: inputs are never empty"\n'
+                  "date = 2026-12-15\n")
         r = self.run_campaign("clean", policy=policy)
         self.assertEqual(r.returncode, 1, r.stderr)
         first, rows = status_rows(self.out)
@@ -901,11 +907,13 @@ int other_fn(const uint8_t *buf, size_t len) {
         # an excluded line that is not an instrumented line is stale:
         # the row FAILs naming it, whatever else the run showed
         policy = ("[criteria.fuzz]\nno_new_path_seconds = 100\n"
+                  + GROUNDS +
                   "[[criteria.fuzz.excluded]]\n"
                   'target = "demo"\n'
                   'file = "src/lib.c"\n'
                   "line = 1\n"
-                  'reason = "not a real line"\n')
+                  'reason = "not a real line"\n'
+                  "date = 2026-12-15\n")
         r = self.run_campaign("clean", policy=policy)
         self.assertEqual(r.returncode, 1, r.stderr)
         first, rows = status_rows(self.out)
@@ -923,7 +931,7 @@ int other_fn(const uint8_t *buf, size_t len) {
                                 'functions = ["demo_sum"]\n'))
         r = self.run_campaign(
             "clean",
-            policy="[criteria.fuzz]\nno_new_path_seconds = 100\n")
+            policy="[criteria.fuzz]\nno_new_path_seconds = 100\n" + GROUNDS)
         self.assertEqual(r.returncode, 0, r.stderr)
         first, rows = status_rows(self.out)
         self.assertEqual(rows["fuzz-demo"][0], "OK", rows["fuzz-demo"])
@@ -944,7 +952,7 @@ int other_fn(const uint8_t *buf, size_t len) {
                                 'functions = ["no_such_fn"]\n'))
         r = self.run_campaign(
             "clean",
-            policy="[criteria.fuzz]\nno_new_path_seconds = 100\n")
+            policy="[criteria.fuzz]\nno_new_path_seconds = 100\n" + GROUNDS)
         self.assertEqual(r.returncode, 2, r.stderr)
         first, rows = status_rows(self.out)
         self.assertEqual(rows["fuzz-demo"][0], "ERROR")

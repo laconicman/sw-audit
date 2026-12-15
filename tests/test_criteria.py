@@ -16,6 +16,10 @@ from helpers import (
 
 CRITERIA_PY = os.path.join(ROOT, "tools", "criteria.py")
 
+# the grounds a coverage criterion requires since the recorded-
+# justifications change
+GROUNDS = 'date = 2026-12-15\nreason = "test grounds"\n'
+
 
 def cov_record(metrics, verdict="OK"):
     rec = {"schema": "sw-audit.record/1", "step": "cov",
@@ -64,19 +68,19 @@ class CriteriaToolTest(unittest.TestCase):
         """2/3 = 66.66 %: criterion 66.66 met, 66.67 not met - the
         comparison is exact, not a float one; 1/1 with 100 met."""
         self.write_cov(self.metrics())
-        self.write_policy("[criteria.coverage]\nlines = 66.66\n")
+        self.write_policy("[criteria.coverage]\nlines = 66.66\n" + GROUNDS)
         r = self.run_tool()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[0],
                          "OK\tcriteria met: 1 of 1")
-        self.write_policy("[criteria.coverage]\nlines = 66.67\n")
+        self.write_policy("[criteria.coverage]\nlines = 66.67\n" + GROUNDS)
         r = self.run_tool()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[0],
                          "FAIL\tcriteria not met: 1 of 1")
         # an exactly-equal criterion is met (>=)
         self.write_cov({"lines_covered": 1, "lines_total": 1})
-        self.write_policy("[criteria.coverage]\nlines = 100\n")
+        self.write_policy("[criteria.coverage]\nlines = 100\n" + GROUNDS)
         r = self.run_tool()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[0],
@@ -131,7 +135,7 @@ class CriteriaToolTest(unittest.TestCase):
         self.write_cov({"lines_covered": 0, "lines_total": 0,
                         "branches_covered": 1, "branches_total": 2})
         self.write_policy("[criteria.coverage]\n"
-                          "lines = 60\nbranches = 70\n")
+                          "lines = 60\nbranches = 70\n" + GROUNDS)
         r = self.run_tool()
         self.assertEqual(r.returncode, 0, r.stderr)
         # lines is 0/0 -> cannot evaluate; branches is measured -> met
@@ -153,7 +157,7 @@ class CriteriaToolTest(unittest.TestCase):
         """A criterion over a metric the cov record lacks is
         'no measurement ... cannot evaluate'."""
         self.write_cov({"lines_covered": 2, "lines_total": 3})
-        self.write_policy("[criteria.coverage]\nfunctions = 80\n")
+        self.write_policy("[criteria.coverage]\nfunctions = 80\n" + GROUNDS)
         r = self.run_tool()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[0],
@@ -178,7 +182,7 @@ class CriteriaToolTest(unittest.TestCase):
         """A cov record with verdict FAIL still carries metrics: the
         criteria step evaluates them."""
         self.write_cov(self.metrics(), verdict="FAIL")
-        self.write_policy("[criteria.coverage]\nlines = 60\n")
+        self.write_policy("[criteria.coverage]\nlines = 60\n" + GROUNDS)
         r = self.run_tool()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[0],
@@ -191,7 +195,7 @@ class CriteriaToolTest(unittest.TestCase):
         measurement, no criterion' and the verdict is OK 'no criterion
         set'."""
         self.write_cov(self.metrics(), verdict="ERROR")
-        self.write_policy("[criteria.coverage]\nlines = 60\n")
+        self.write_policy("[criteria.coverage]\nlines = 60\n" + GROUNDS)
         r = self.run_tool()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[0],
@@ -209,7 +213,7 @@ class CriteriaToolTest(unittest.TestCase):
     def test_verdict_details(self):
         self.write_cov(self.metrics())
         self.write_policy("[criteria.coverage]\n"
-                          "lines = 60\nbranches = 70\n")
+                          "lines = 60\nbranches = 70\n" + GROUNDS)
         r = self.run_tool()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines()[0],
@@ -218,7 +222,7 @@ class CriteriaToolTest(unittest.TestCase):
                          ["criteria_set\t2", "criteria_met\t1",
                           "criteria_unmet\t1"])
         self.write_policy("[criteria.coverage]\n"
-                          "lines = 60\nbranches = 50\n")
+                          "lines = 60\nbranches = 50\n" + GROUNDS)
         r = self.run_tool()
         self.assertEqual(r.stdout.splitlines()[0],
                          "OK\tcriteria met: 2 of 2")
@@ -229,7 +233,7 @@ class CriteriaToolTest(unittest.TestCase):
     def test_summary_byte_exact(self):
         """One full case, byte for byte."""
         self.write_cov(self.metrics())
-        self.write_policy("[criteria.coverage]\nlines = 66.66\n")
+        self.write_policy("[criteria.coverage]\nlines = 66.66\n" + GROUNDS)
         r = self.run_tool()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(

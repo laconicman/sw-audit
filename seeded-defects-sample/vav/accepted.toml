@@ -13,6 +13,7 @@ tool = "compiler"
 rule = "-Wunused-variable"
 file = "defects/defects.c"
 decision = "deliberate"
+date = 2026-12-15
 reason = "demonstration defect D01: the unused variable is seeded on purpose to show the build step's warnings"
 
 [[accepted]]
@@ -23,6 +24,7 @@ tool = "cppcheck"
 rule = "unusedStructMember"
 file = "defects/defects.c"
 decision = "not-applicable"
+date = 2026-12-15
 reason = "demonstration: def_record_t::code stands for a register-layout field that is written but never read on purpose"
 
 [[accepted]]
@@ -32,6 +34,7 @@ tool = "cppcheck"
 rule = "zerodiv"
 file = "defects/defects.c"
 decision = "defect"
+date = 2026-12-15
 reason = "known defect S01: division by zero is seeded deliberately and tracked in DEFECTS.md"
 
 [[accepted]]
@@ -42,6 +45,7 @@ tool = "fuzz-replay"
 rule = "asan:heap-buffer-overflow"
 file = "defects/defects.c"
 decision = "defect"
+date = 2026-12-15
 reason = "known defect D11: def_fuzz_read trusts a length byte inside the buffer - heap out-of-bounds read seeded deliberately and tracked in DEFECTS.md"
 
 [[accepted]]
@@ -52,4 +56,5 @@ tool = "cppcheck"
 rule = "removedRule"
 file = "defects/removed.c"
 decision = "deliberate"
+date = 2026-12-15
 reason = "demonstration stale entry: matches no finding of this run"

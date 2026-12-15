@@ -19,9 +19,13 @@ The step runs after `scope` and before `provenance`, needs no external tool beyo
 lines = 100        # minimum percent of lines covered
 branches = 90.5
 functions = 100
+date = 2026-12-15  # the day the criteria were fixed
+reason = "the verification plan's coverage targets"
+# ref = "..."       # optional: where the decision is recorded
+# statement = "..." # optional: a file beside policy.toml with the decision's statement
 ```
 
-The key set is closed: top level only `scope` and `criteria`, inside `criteria` only `coverage` and `fuzz`, inside `coverage` only `lines`, `branches` and `functions` - each an optional TOML integer or float from 0 to 100 (a bool, a string, a value outside the range or a non-finite number is rejected with exit 2 before any step runs, exactly like a bad `scope` entry). An unset key means the metric is measured and reported but has no criterion. The effective values are written into `logs/versions.txt` between the project description and the environment blocks, so they are part of the reference basis; `policy.toml` itself is covered by the `vav` digest like everything else in `--vav`.
+The key set is closed: top level only `scope` and `criteria`, inside `criteria` only `coverage` and `fuzz`, inside `coverage` only `lines`, `branches` and `functions` plus the grounds keys `date`, `reason`, `ref` and `statement` - each threshold an optional TOML integer or float from 0 to 100 (a bool, a string, a value outside the range or a non-finite number is rejected with exit 2 before any step runs, exactly like a bad `scope` entry). An unset key means the metric is measured and reported but has no criterion. When at least one threshold is set, `date` (a TOML local date) and `reason` (non-empty, no control characters) are required; `ref` is an optional non-empty string and `statement` an optional plain relative path of a regular file beside `policy.toml` with no symlinked component - the recorded justification of the chosen criteria, as in `docs/scope.md`. Grounds keys without any threshold are a config error. The effective values are written into `logs/versions.txt` between the project description and the environment blocks, so they are part of the reference basis; `policy.toml` itself is covered by the `vav` digest like everything else in `--vav`.
 
 ## The fuzz criteria
 
@@ -34,15 +38,19 @@ stability = 80              # percent: the share of executions that produce the 
 required = ["exar-parse"]   # targets that must be declared in project.toml's [[fuzz]]
 growth = 2.0                # the final corpus must be at least this many times the seed corpus
 growth_waived_at_lines = 90 # growth is waived when the final corpus covers this percent of lines
+date = 2026-12-15           # grounds of the criteria, required when any is set
+reason = "the campaign's acceptance criteria from the verification plan"
 
 [[criteria.fuzz.excluded]]  # a line the corpus provably cannot reach
 target = "exar-parse"
 file = "src/exar.c"
 line = 212
+date = 2026-12-15            # grounds of the exclusion, required
 reason = "reachable only with call parameters the callers never pass"
+# ref / statement: optional, as for the scope entries
 ```
 
-`no_new_path_seconds` is an integer ≥ 1, `stability` a number from 0 to 100, `required` a list of names matching `[a-z0-9][a-z0-9-]*` without duplicates, `growth` a number ≥ 1, `growth_waived_at_lines` a number from 0 to 100 - every violation is rejected with exit 2 before any command runs, and `growth_waived_at_lines` without `growth` is a config error. `--show` prints all of them ("not set" when unset; each `excluded` entry one line with its reason) and they are emitted to `logs/versions.txt` as `CRIT_FUZZ_*`, so they are part of the reference basis; the excluded entries themselves reach the campaign as a TSV file under `--work`, their free-text reasons never through shell eval. The consistency check runs for every command: a `required` name or an `excluded.target` that is not a declared `[[fuzz]]` target in `project.toml` dies with exit 2 naming it, and a duplicate `(target, file, line)` exclusion is rejected. How a campaign applies them is in `docs/fuzzing.md`.
+`no_new_path_seconds` is an integer ≥ 1, `stability` a number from 0 to 100, `required` a list of names matching `[a-z0-9][a-z0-9-]*` without duplicates, `growth` a number ≥ 1, `growth_waived_at_lines` a number from 0 to 100 - every violation is rejected with exit 2 before any command runs, and `growth_waived_at_lines` without `growth` is a config error. The grounds keys are the same four as for `criteria.coverage`: when any fuzz criterion is set - a threshold present or `required` non-empty - `date` and `reason` are required and `ref`/`statement` optional; grounds without a criterion are a config error. Each `excluded` entry gains a required `date` and the optional `ref`/`statement` beside its `reason`. `--show` prints all of them ("not set" when unset; each `excluded` entry one line with its reason) and they are emitted to `logs/versions.txt` as `CRIT_FUZZ_*`, so they are part of the reference basis; the excluded entries themselves reach the campaign as a TSV file under `--work`, their free-text reasons never through shell eval. The consistency check runs for every command: a `required` name or an `excluded.target` that is not a declared `[[fuzz]]` target in `project.toml` dies with exit 2 naming it, and a duplicate `(target, file, line)` exclusion is rejected. How a campaign applies them is in `docs/fuzzing.md`.
 
 ## What is measured
 
