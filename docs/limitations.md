@@ -66,3 +66,8 @@
 61. Corpus entries and saved crash inputs produced by a campaign reach later `all` runs only when the verifier copies them into `--vav` by hand; nothing in the engine carries them over.
 62. `required` and `excluded.target` in `[criteria.fuzz]` are checked against the declared `[[fuzz]]` targets only: a campaign over a vav with no targets dies before running, and a target name that is not declared is an exit-2 config error.
 63. Saved hangs are replayed under `SAN_TIMEOUT` like every replayed input; a hang that needs the fuzzer's own timing usually replays as `ok` and is reported as not reproduced.
+64. `report` reads one sealed `all` run: an `ingest` or `campaign` output, a single-step `--out` and several runs at once are refused, so a campaign's figures do not reach the draft.
+65. `report` needs the Python packages `jinja2` and `jsonschema`, which no other command imports; `setup/install-tools.sh` and the offline bundle do not provide them, and without them the command exits 2.
+66. `report` proves that the results and the V&V snapshot agree with each other, not who produced them: a consistently forged results directory passes, and the optional `--job` description is bound to the run only through the commits it names.
+67. The draft is one fixed Russian template; its texts for missing inputs are part of `tools/report.py`, so `report.json` is not language-neutral.
+68. The draft states that the approved plan, test values, tool passports, bench justification and signed conclusion were not given to the generator; it cannot tell whether such documents exist.

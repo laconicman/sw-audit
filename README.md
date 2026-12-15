@@ -18,6 +18,8 @@ Two commands are not steps: `record` saves the deterministic summaries of a fini
 
 `campaign` is the fourth non-step command: `campaign --tree DIR --vav DIR --out DIR` runs AFL++ fuzzing on the declared `[[fuzz]]` targets, keeps the fuzzer's evidence under `<out>/campaign/<target>/` and judges each target's run against the `[criteria.fuzz]` thresholds of `policy.toml` and the `FUZZ_MAX_SECONDS` cap (see `docs/fuzzing.md`). It also measures the corpus coverage of the kept inputs on a separate coverage build - corpus coverage, not the `cov` step's test coverage - and applies the `growth`/`growth_waived_at_lines`/`excluded` criteria of the same table. Its `--out` must be absent or empty and is never sealed - `record`/`compare` refuse it, and every other command refuses an `--out` that holds a campaign run.
 
+`report` is the fifth non-step command: `report --from RESULTS --vav DIR --out DIR` renders one finished, sealed `all` run as a Markdown draft - `REPORT.md` plus the full `report.json` projection - after the same verification `report_reader.py` performs; the recorded verdict is preserved and a negative result is a valid input (see `docs/report.md`).
+
 ## The six paths
 
 The engine never derives one location from another:
@@ -129,6 +131,8 @@ tools/compile_tus.py     C/C++ translation units of a tree
                          (shared definition for the tools)
 tools/cppcheck_summary.py  cppcheck XML -> scoped findings summary
 tools/record.py           step records (records/<step>.json) and run.json
+tools/report_reader.py   sealed 'all' results -> verified run.json
+tools/report.py          verified run -> REPORT.md + report.json draft
 tools/hardening.sh       ELF hardening facts via readelf
 schema/records.schema.json  JSON Schema of the step records and run.json
 seeded-defects-sample/  parcel-locker sample project with a defect overlay
@@ -138,13 +142,14 @@ tests/                   unittest suite and the minimal fixture
 docs/limitations.md      known limitations
 docs/references.md       what a reference is; record and compare
 docs/records.md          step records and run.json
+docs/report.md           the report draft command: inputs, outputs, limits
 docs/ingest.md           judging foreign CI reports instead of running tools
 docs/criteria.md         coverage acceptance criteria of the verifier policy
 docs/accepted.md         the verifier's accepted-findings list
 docs/fuzzing.md          the fuzz step: replay of declared fuzz targets
 ```
 
-Target runtime: Linux, bash 5, Python >= 3.11 (stdlib only). Tests use stdlib `unittest`.
+Target runtime: Linux, bash 5, Python >= 3.11 (stdlib only; the `report` command alone also needs `jinja2` and `jsonschema`). Tests use stdlib `unittest`.
 
 ## project.toml
 
