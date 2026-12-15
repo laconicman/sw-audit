@@ -40,7 +40,7 @@ If the record cannot be written the step does not keep its verdict: the status b
 
 ## `run.json`
 
-Written by `tools/record.py run` at the end of `all`, before the run is sealed. Fields (`schema` is `sw-audit.run/1`):
+Written by `tools/record.py run` at the end of an aggregate command - `all`, `ingest` or `campaign` - before an `all` run is sealed. Fields (`schema` is `sw-audit.run/1`):
 
 - `run_id` - the content of `run-id`;
 - `engine` - the engine identity (`engine_id`);
@@ -52,11 +52,19 @@ Written by `tools/record.py run` at the end of `all`, before the run is sealed. 
 - `tools` - the `tools` array of the `versions` record, `[]` when absent;
 - `exceptions` - present only when non-empty: `{"accepted_findings": N, "scope_tolerated": T}` with only the non-zero keys, the same figures `status.txt`'s first line brackets as `OK (with exceptions: ...)` - the accepted step's `accepted` metric and the scope step's tolerated figure (listed minus beyond the policy bounds, summed over the three lists - a file tolerated in two lists counts twice).
 
-`run.json` exists only for a complete `all` run: any single-step command removes it together with `sealed`, because the rerun's record would no longer describe the whole run. `record`/`compare` do not read or copy either file - they are not part of `REFERENCE_FILES`.
+`run.json` is written by the aggregate commands - `all`, `ingest` and `campaign`; only `all` seals. A single-step command removes it together with `sealed`, because the rerun's record would no longer describe the whole run. `record`/`compare` do not read or copy either file - they are not part of `REFERENCE_FILES`.
 
 `run.json` is built from the step records while the verdict comes from the status records, so before sealing `all` cross-checks `exit_code` against the status verdict: on disagreement `run.json` is removed, nothing is sealed and the run exits 2.
 
 Deliberately absent in this version: per-finding detail inside the records themselves (findings live in the steps' findings lists - `docs/findings.md` - and the text summaries) and per-step tools other than the `versions` step's list and an ingest check's declared identity.
+
+## `tools/report_reader.py`
+
+A read-only consumer of a finished, sealed `all` run: `python3 tools/report_reader.py --from <results> --vav <snapshot>` checks the results directory and prints the verified `run.json` on stdout - exit 0 even when the recorded verdict is `FAIL`, `FINDINGS` or `ERROR`, exit 2 with a diagnostic on stderr when the evidence does not hold together. It is a standalone CLI: no `sw-audit` dispatch, no rendering, no step is re-run and no measurement is re-evaluated.
+
+What it checks: the control files `sealed`, `run-id`, `inputs` and `run.json` are regular files - symlinks and special files refused; the `sealed` marker is empty; the `inputs` bindings are exactly `tree` and `vav`, each a valid digest - no `from` or `command` marker; `run.json` parses; `records/` is a real directory holding exactly the expected `all` step records - the step set and the V&V digest come from `lib/common.sh` through one shell call, and the supplied `--vav` must digest to the recorded binding; every record validates against `schema/records.schema.json` with duplicate JSON keys and non-integer numbers refused; every listed evidence file is a regular file inside the results directory - no absolute, `.`/`..` or symlinked components, no special files - whose size and SHA-256 match; and `run.json` equals the aggregate rebuilt from the step records by `tools/record.py`'s `aggregate`, so a tampered verdict, a swapped record or mismatched bindings is refused. When the `provenance` step is `OK`, `provenance.txt` must be one of its evidence files and must open with the `run id` and `engine` lines followed by the `tree sha256` and `vav sha256` bindings of `inputs` (`steps/provenance.sh`'s format); an `ERROR` or missing `provenance` step is not held to this.
+
+Limitations: the reader proves local consistency, not authenticity - a consistently forged archive passes; the inputs are read frozen and nothing inside them is written; `ingest` and `campaign` outputs are refused because they are unsealed by design and carry different step sets; `jsonschema` is a report-only dependency - producers never import it, and the reader refuses to run without it.
 
 The JSON Schema is `schema/records.schema.json` (draft 2020-12, one self-contained file covering both); the engine does not validate at run time.
 
