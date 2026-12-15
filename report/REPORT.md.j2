@@ -1,0 +1,433 @@
+{#- Fixed Russian template of the single-run report draft.
+    Consumes only the sw-audit.report/1 model; every dynamic string
+    passes the `md` filter. Whitespace convention: a control tag on
+    its own line is followed by the block's content; blank lines in
+    the source survive as blank lines in the output. -#}
+{%- set STEPS = ['versions', 'probe', 'build', 'cppcheck', 'tidy',
+                 'test', 'cov', 'san', 'fuzz', 'symbols', 'scope',
+                 'criteria', 'accepted', 'provenance'] -%}
+{%- set TITLES = {
+    'versions': 'Версии инструментов и среды',
+    'probe': 'Самопроверка sw-audit',
+    'build': 'Сборка',
+    'cppcheck': 'Cppcheck',
+    'tidy': 'Clang-tidy',
+    'test': 'Тесты (сборка Release)',
+    'cov': 'Покрытие кода тестами',
+    'san': 'Санитайзеры',
+    'fuzz': 'Повторное выполнение сохранённых входов',
+    'symbols': 'Свойства исполняемых файлов',
+    'scope': 'Область анализа',
+    'criteria': 'Критерии приемки',
+    'accepted': 'Сопоставление с решениями верификатора',
+    'provenance': 'Происхождение результатов'} -%}
+{%- set METRIC_ORDER = {
+    'test': ['tests', 'failures', 'errors', 'skipped'],
+    'cov': ['tests', 'failures', 'errors', 'skipped'],
+    'san': ['tests', 'failures', 'errors', 'skipped',
+            'sanitizer_reports'],
+    'build': ['warnings', 'warnings_outside', 'findings'],
+    'cppcheck': ['files', 'findings', 'findings_outside'],
+    'tidy': ['diagnostics', 'units', 'findings'],
+    'fuzz': ['targets', 'inputs', 'failing_inputs',
+             'sanitizer_reports', 'findings'],
+    'symbols': ['executables', 'unhardened'],
+    'probe': ['detectors', 'fired', 'off', 'silent'],
+    'scope': ['tree_files', 'unanalysed', 'uncovered', 'untested',
+              'unanalysed_beyond', 'uncovered_beyond',
+              'untested_beyond'],
+    'criteria': ['criteria_set', 'criteria_met', 'criteria_unmet'],
+    'accepted': ['findings', 'new', 'accepted', 'known_defects',
+                 'stale']} -%}
+{%- set METRIC_RU = {
+    'tests': 'тесты', 'failures': 'не пройдено', 'errors': 'ошибки',
+    'skipped': 'пропуски', 'sanitizer_reports': 'сообщения санитайзеров',
+    'warnings': 'предупреждения',
+    'warnings_outside': 'предупреждения вне дерева',
+    'findings': 'находки', 'diagnostics': 'диагностических сообщений',
+    'units': 'единицы трансляции', 'targets': 'цели',
+    'inputs': 'входы', 'failing_inputs': 'нештатные завершения',
+    'executables': 'исполняемые файлы',
+    'unhardened': 'без защитных опций сборки (PIE, RELRO, NX)',
+    'detectors': 'детекторы', 'fired': 'сработали', 'off': 'отключены',
+    'silent': 'не сработали', 'tree_files': 'файлов в области проверки',
+    'unanalysed': 'не проанализировано',
+    'uncovered': 'нет в отчёте покрытия', 'untested': 'без тестов',
+    'unanalysed_beyond': 'не проанализировано сверх согласованных '
+                         'изъятий',
+    'uncovered_beyond': 'нет в отчёте покрытия сверх согласованных '
+                        'изъятий',
+    'untested_beyond': 'без тестов сверх согласованных изъятий',
+    'files': 'проанализировано файлов',
+    'findings_outside': 'находки вне области',
+    'criteria_set': 'критериев задано', 'criteria_met': 'выполнено',
+    'criteria_unmet': 'не выполнено', 'new': 'новых',
+    'accepted': 'принято', 'known_defects': 'известных дефектов',
+    'stale': 'устаревших'} -%}
+{%- set CASE_STATUS = {'passed': 'пройден', 'failed': 'не пройден',
+                       'error': 'ошибка', 'skipped': 'пропущен'} -%}
+{%- set STATE_RU = {'not_provided': 'не предоставлено',
+                    'missing': 'отсутствует',
+                    'not_measured': 'не измерено'} -%}
+{%- set COVERAGE_RU = {'lines': 'строки', 'branches': 'ветви',
+                       'functions': 'функции'} -%}
+{%- set EXC_RU = {'scope_tolerated': 'Согласованные изъятия из области проверки',
+                  'accepted_findings': 'Принятые находки'} -%}
+{%- set DECISION_RU = {'defect': 'известный дефект',
+                       'false-positive': 'ложное срабатывание',
+                       'deliberate': 'намеренное',
+                       'not-applicable': 'неприменимо'} -%}
+{%- set run = results[0] -%}
+{%- set src = sources[0] -%}
+{%- set BY_NAME = {} -%}
+{%- for rec in run['steps'] -%}
+{%-   set _ = BY_NAME.update({rec['step']: rec}) -%}
+{%- endfor -%}
+{%- set present_names = run['steps']|map(attribute='step')|list -%}
+{%- set extra_names = (present_names + run['missing_steps'])
+    |reject('in', STEPS)|list|unique|list -%}
+{%- set ALL_STEPS = STEPS + extra_names -%}
+{#- a replay claim is made only when the fuzz step completed and its
+    recorded targets are nonzero -#}
+{%- set fuzz_rec = BY_NAME.get('fuzz') -%}
+{%- set fuzz_metrics = (fuzz_rec.get('metrics') or {})
+    if fuzz_rec else {} -%}
+{%- set replayed = fuzz_rec is not none
+    and fuzz_rec['verdict'] != 'ERROR'
+    and (fuzz_metrics.get('targets') or 0) > 0 -%}
+{#- section 2 headline inputs, computed once at the top -#}
+{%- set failed_titles = [] -%}
+{%- set error_titles = [] -%}
+{%- for rec in run['steps'] -%}
+{%-   if rec['verdict'] == 'FAIL' -%}
+{%-     set _ = failed_titles.append(TITLES.get(rec['step'], rec['step'])) -%}
+{%-   elif rec['verdict'] == 'ERROR' -%}
+{%-     set _ = error_titles.append(TITLES.get(rec['step'], rec['step'])) -%}
+{%-   endif -%}
+{%- endfor -%}
+{%- set missed_titles = [] -%}
+{%- for name in run['missing_steps'] -%}
+{%-   set _ = missed_titles.append(TITLES.get(name, name)) -%}
+{%- endfor -%}
+{%- set acc_metrics = ((BY_NAME.get('accepted') or {}).get('metrics') or {}) -%}
+{%- set acc_new = acc_metrics.get('new') -%}
+{#- metrics of one step record as "label: value" pairs; the English
+    detail tail is appended only on ERROR or when no metrics exist -#}
+{%- macro metrics_of(rec) -%}
+{%-   set ms = rec.get('metrics') or {} -%}
+{%-   set order = METRIC_ORDER.get(rec['step']) -%}
+{%-   set parts = [] -%}
+{%-   if order is none -%}
+{%-     for k, v in ms|dictsort -%}
+{%-       set _ = parts.append(k ~ ': ' ~ v) -%}
+{%-     endfor -%}
+{%-   else -%}
+{%-     for k in order -%}
+{%-       if k in ms -%}
+{%-         set _ = parts.append(METRIC_RU.get(k, k) ~ ': ' ~ ms[k]) -%}
+{%-       endif -%}
+{%-     endfor -%}
+{%-   endif -%}
+{{- parts|join(', ') -}}
+{%- endmacro -%}
+{%- macro observation(rec) -%}
+{%-   set obs = metrics_of(rec) -%}
+{%-   set det = rec.get('detail') or '' -%}
+{%-   if rec['verdict'] == 'ERROR' -%}
+{{- (obs ~ ' — ' ~ det) if obs else det -}}
+{%- elif obs -%}
+{{- obs -}}
+{%- else -%}
+{{- det if det else '—' -}}
+{%- endif -%}
+{%- endmacro -%}
+{#- one row per comparative case: the same (suite path, class, name,
+    occurrence) seen in the three builds side by side; ordered by
+    first appearance in cases[] -#}
+{% macro case_table(cases) %}
+{% set groups = {} %}
+{% set order = [] %}
+{% for c in cases %}
+{% set key = c['suite']|join('\x1f') ~ '\x1f' ~ c['class'] ~ '\x1f' ~ c['name'] ~ '\x1f' ~ c['occurrence'] %}
+{% if key not in groups %}
+{% set _ = groups.update({key: {'suite': c['suite'], 'class': c['class'], 'name': c['name'], 'occurrence': c['occurrence'], 'steps': {}}}) %}
+{% set _ = order.append(key) %}
+{% endif %}
+{% set _ = groups[key]['steps'].update({c['step']: c['status']}) %}
+{% endfor %}
+| Тест | Сборка Release | Сборка для измерения покрытия | Сборка с санитайзерами |
+|---|---|---|---|
+{% for key in order %}
+{% set g = groups[key] %}
+{% set label_parts = [] %}
+{% for s in g['suite'] %}{% if s != '(empty)' %}{% set _ = label_parts.append(s) %}{% endif %}{% endfor %}
+{% if g['class'] and g['class'] != g['name'] %}{% set _ = label_parts.append(g['class']) %}{% endif %}
+{% set _ = label_parts.append(g['name']) %}
+{% set label = label_parts|join(' / ') %}
+{% if g['occurrence'] > 1 %}{% set label = label ~ ' (' ~ g['occurrence'] ~ ')' %}{% endif %}
+| {{ label|md }} | {{ CASE_STATUS.get(g['steps'].get('test'), 'нет записи')|md }} | {{ CASE_STATUS.get(g['steps'].get('cov'), 'нет записи')|md }} | {{ CASE_STATUS.get(g['steps'].get('san'), 'нет записи')|md }} |
+{% endfor %}
+{% endmacro %}
+# Отчёт о проверке ПО {{ (project or 'не указано')|md }}
+
+**Основная проверка · Проект отчёта, не утверждён**
+
+В отчёте представлены результаты одной проверки программного обеспечения средствами `sw-audit`. Команда `sw-audit all` объединяет сборку, анализ кода, запуск тестов и проверку критериев приёмки. Поиск новых входов фаззером (кампании фаззинга) выполняется отдельно от этой проверки, его результаты в отчёт не входят.
+
+## 1. Общие сведения
+
+| Сведение | Значение |
+|---|---|
+| Идентификатор прогона | {{ run['run_id']|md }} |
+| Время регистрации версий инструментов (UTC) | {{ (src['recorded_utc'] or 'не записано')|md }} |
+
+{% if replayed %}В основную проверку вошло повторное выполнение сохранённых входов фаззера.{% else %}Повторный запуск на сохранённых входах фаззера не подтверждён записями.{% endif %}
+
+
+## 2. Заключение
+
+Итог автоматизированной проверки `sw-audit` — **{{ run['verdict']|md }}**{% if run['verdict'] == 'OK' and run.get('exceptions') %} (с исключениями){% endif %}.
+
+Пройдено тестов: {% for step, label in [('test', 'Release'), ('cov', 'сборка для измерения покрытия кода тестами'), ('san', 'сборка с санитайзерами')] %}{% set rows = cases|selectattr('step', 'equalto', step)|list %}{{ label }} — {% if rows %}{{ rows|selectattr('status', 'equalto', 'passed')|list|length }} из {{ rows|length }}{% else %}нет данных{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}.
+
+{% if failed_titles %}
+Не пройдены проверки: {{ failed_titles|join(', ') }}.
+{% endif %}
+{% if error_titles %}
+Не выполнены из-за ошибок: {{ error_titles|join(', ') }}.
+{% endif %}
+{% if missed_titles %}
+Отсутствуют записи проверок: {{ missed_titles|join(', ') }}.
+{% endif %}
+{% if acc_new is not none %}
+Новых находок: {{ acc_new }}.
+{% endif %}
+{% if run.get('exceptions') %}
+{% for key, value in run['exceptions']|dictsort %}{{ EXC_RU.get(key, key)|md }}: {{ value }}{% if not loop.last %}; {% endif %}{% endfor %}.
+{% if 'scope_tolerated' in run['exceptions'] %}
+Изъятия перечислены в разделе 5 «Критерии приемки и методы».
+{% endif %}
+{% endif %}
+
+Полнота свидетельств для вывода о соответствии не установлена. Необходимые дополнения перечислены в разделе 10 «Ограничения и непроверенное».
+
+## 3. Объект верификации
+
+| Сведение | Значение |
+|---|---|
+| Проект | {{ (project or 'не указано')|md }} |
+{% if src['tree_git'] %}
+| Дерево исходного кода (git) | {{ src['tree_git']|md }} |
+{% endif %}
+{% if src['vav_git'] %}
+| Снимок описания и политики V&V (git) | {{ src['vav_git']|md }} |
+{% endif %}
+
+Объект проверки — исходный код программного обеспечения. Идентификаторы коммитов взяты из проверенного `provenance.txt`; контрольные суммы входов и результата — в разделе 9 «Воспроизводимость».
+
+## 4. Среда и инструменты
+
+{% if run.get('tools') %}
+| Инструмент | Путь | Версия |
+|---|---|---|
+{% for tool in run['tools'] %}
+| {{ tool['name']|md }} | {{ tool['path']|md }} | {{ tool['version']|md }} |
+{% endfor %}
+
+В таблице приведены названия, пути и версии. Паспорта инструментов (назначение, происхождение, способ проверки результатов, известные ограничения) генератору отчёта не переданы; см. раздел 10 «Ограничения и непроверенное».
+{% else %}
+Список инструментов не записан (шаг `versions` не выполнен или завершился ошибкой).
+{% endif %}
+
+{% if job %}
+Где выполнена проверка (по описанию запуска, переданному вместе с результатами):
+
+| Сведение | Значение |
+|---|---|
+{% if job['pipeline'] %}| Конвейер | {{ job['pipeline']|md }} |
+{% endif %}
+{% if job['runner'] %}| Машина, выполнившая задание | {{ job['runner']|md }} |
+{% endif %}
+{% if job['started_by'] %}| Учётная запись, от имени которой запущено задание | {{ job['started_by']|md }} |
+{% endif %}
+{% if job['source'] %}| Способ запуска | {{ job['source']|md }} |
+{% endif %}
+{% if job['image'] %}| Образ с инструментами | {{ job['image']|md }} |
+{% endif %}
+
+Оператор проверки и лицо, утверждающее результаты, в этих сведениях не названы; их указывают отдельно.
+{% else %}
+Описание запуска (конвейер, машина, учётная запись, образ с инструментами) генератору отчёта не передано. Оператора и лицо, утверждающее результаты, указывают отдельно.
+{% endif %}
+
+## 5. Критерии приемки и методы
+
+{% set crit = BY_NAME.get('criteria') %}
+{% set scope = BY_NAME.get('scope') %}
+{% set scope_metrics = (scope.get('metrics') or {}) if scope else {} %}
+{% set scope_listed = scope is not none and 'logs/scope-summary.txt' in (scope['evidence']|map(attribute='path')|list) %}
+Критерии покрытия кода тестами: {% if crit and crit.get('metrics') %}задано {{ crit['metrics'].get('criteria_set', '—') }}, выполнено {{ crit['metrics'].get('criteria_met', '—') }}, не выполнено {{ crit['metrics'].get('criteria_unmet', '—') }}{% else %}нет данных{% endif %}. Итог шага: {{ (crit['verdict'] if crit else 'нет записи')|md }}.
+
+{% if scope %}
+Файлов в области проверки: {{ scope_metrics.get('tree_files', '—') }}. Что из них не охвачено проверкой:
+
+| Что не охвачено | Файлов | Из них сверх согласованных изъятий | Согласованные изъятия: файлы, которые разрешено не охватывать |
+|---|---:|---:|---|
+| Не прочитано статическими анализаторами | {{ scope_metrics.get('unanalysed', '—') }} | {{ scope_metrics.get('unanalysed_beyond', '—') }} | {{ (scope_policy['unanalysed']|join(', ') or 'нет')|md }} |
+| Нет в отчёте о покрытии кода тестами | {{ scope_metrics.get('uncovered', '—') }} | {{ scope_metrics.get('uncovered_beyond', '—') }} | {{ (scope_policy['uncovered']|join(', ') or 'нет')|md }} |
+| Исполняемые файлы, которые не запускает ни один тест | {{ scope_metrics.get('untested', '—') }} | {{ scope_metrics.get('untested_beyond', '—') }} | {{ (scope_policy['untested']|join(', ') or 'нет')|md }} |
+
+Согласованные изъятия заданы в `policy.toml` до проверки; столбец показывает настройку, а не наблюдение.{% if scope_listed %} Какие файлы фактически не охвачены, записано в `logs/scope-summary.txt`.{% endif %}
+{% endif %}
+
+
+Файл, присутствующий в отчёте о покрытии, не обязательно исполнен полностью. Доли исполненных строк, ветвей и функций приведены в разделе 8 «Покрытие кода тестами».
+
+## 6. Результаты
+
+| Проверка | Итог | Наблюдение |
+|---|---|---|
+{% for name in ALL_STEPS %}
+{% set rec = BY_NAME.get(name) %}
+| {{ TITLES.get(name, name)|md }} | {{ (rec['verdict'] if rec else 'нет записи')|md }} | {% if rec %}{{ observation(rec)|md }}{% else %}—{% endif %} |
+{% endfor %}
+
+{% if BY_NAME.get('probe') %}
+Самопроверка `sw-audit` не относится к проверяемому проекту. Пакет запускает инструменты на собственных образцах с заведомыми дефектами и проверяет, что каждый дефект обнаружен.
+{% endif %}
+
+### Результаты тестов по сборкам
+
+{% if cases %}
+В одной строке сопоставлены тесты с одинаковым названием. Входные данные в разных сборках могли отличаться.
+
+{{ case_table(cases) }}
+{% else %}
+Нет данных об отдельных тестах (см. раздел 10 «Ограничения и непроверенное»).
+{% endif %}
+
+## 7. Находки и их разбор
+
+{% set acc = BY_NAME.get('accepted') %}
+{% if acc and acc.get('metrics') %}
+Итог сопоставления с решениями верификатора: новых {{ acc['metrics'].get('new', '—') }}, принятых {{ acc['metrics'].get('accepted', '—') }}, известных дефектов {{ acc['metrics'].get('known_defects', '—') }}, устаревших {{ acc['metrics'].get('stale', '—') }}.
+{% endif %}
+
+| Проверка | Записей |
+|---|---:|
+{% for step in ['build', 'cppcheck', 'tidy', 'fuzz'] %}
+{% set n = finding_counts.get(step) %}
+| {{ TITLES.get(step, step)|md }} | {{ 'нет данных' if n is none else n }} |
+{% endfor %}
+
+{% set decided = findings|selectattr('decision', 'defined')|list %}
+{% if decided %}
+Решения верификатора, сопоставленные по полному отпечатку (инструмент, правило и файл совпали):
+
+| Отпечаток | Инструмент | Правило | Файл | Решение | Причина |
+|---|---|---|---|---|---|
+{% for f in decided %}
+| {{ f['fingerprint'][:12]|md }}… | {{ f['tool']|md }} | {{ f['rule']|md }} | {{ f['file']|md }}:{{ f['line']|md }} | {{ DECISION_RU.get(f['decision'], f['decision'])|md }} | {{ f['reason']|md }} |
+{% endfor %}
+
+Отпечаток показан сокращённо; полные значения — в `report.json` (`findings[]`).
+{% elif acc and acc['verdict'] in ('OK', 'FINDINGS') %}
+Сопоставленных решений нет.
+{% else %}
+Сопоставление с решениями верификатора не выполнялось: шаг не завершился успешно (см. раздел 10 «Ограничения и непроверенное»).
+{% endif %}
+{% if not decided %}
+
+Полные списки находок — в `report.json` (`findings[]`).
+{% endif %}
+
+## 8. Покрытие кода тестами
+
+Покрытие кода тестами — доля строк, ветвей и функций, исполненных при запуске тестов. Это результат динамической проверки. Какие файлы прочитаны статическими анализаторами, показано в разделе 5 «Критерии приемки и методы».
+
+| Показатель | Исполнено / всего | Доля | Критерий |
+|---|---|---|---|
+{% for row in coverage %}
+| {{ COVERAGE_RU.get(row['name'], row['name'])|md }} | {% if not row['measured'] %}не измерено{% else %}{{ row['covered'] }}/{{ row['total'] }}{% endif %} | {% if not row['measured'] %}—{% elif row['total'] == 0 %}не определено{% else %}{{ row['pct'] // 100 }} %{% endif %} | {% if row['threshold'] is none %}измерение, критерия нет{% else %}не менее {{ row['threshold'] }} %{% endif %} |
+{% endfor %}
+
+Доли округлены вниз до целого процента; критерии проверяются по точным значениям. Покрытие кода входами фаззера измеряется отдельно и сюда не входит. Итоги проверки критериев приведены в разделе 5 «Критерии приемки и методы».
+
+## 9. Воспроизводимость
+
+| Сведение | Значение |
+|---|---|
+| Идентификатор прогона | {{ run['run_id']|md }} |
+| Версия `sw-audit` | {{ run['engine']|md }} |
+| Код выхода | {{ run['exit_code']|md }} |
+| Контрольная сумма `run.json` | {{ src['sha256']|md }} |
+| Контрольная сумма дерева | {{ run['inputs']['tree_sha256']|md }} |
+| Контрольная сумма снимка V&V | {{ run['inputs']['vav_sha256']|md }} |
+
+Для воспроизведения проверки нужны те же исходные файлы, настройки, версия `sw-audit` и инструментальная среда.
+
+## 10. Ограничения и непроверенное
+
+| Предмет | Состояние | Причина | Роль | Место |
+|---|---|---|---|---|
+{% for g in gaps %}
+| {{ TITLES.get(g['subject'], g['subject'])|md }} | {{ STATE_RU.get(g['state'], g['state'])|md }} | {{ g['reason']|md }} | {{ g['role']|md }} | {{ (g['locator'] or '—')|md }} |
+{% endfor %}
+
+## 11. Выводы и рекомендации
+
+{% for g in gaps %}
+{% if g['field'] == 'document.approved_plan' %}
+- Верификатору: предоставить утверждённый план верификации и спецификацию испытаний для включения в заключение.
+{% elif g['field'] == 'document.test_values' %}
+- Верификатору: указать для каждого теста входные данные, ожидаемый и фактический результат.
+{% elif g['field'] == 'document.bench_justification' %}
+- Верификатору: приложить обоснование выбора средств и стенда.
+{% elif g['field'] == 'document.tool_passports' %}
+- Верификатору: приложить паспорта инструментов: назначение, происхождение, способ проверки результатов и известные ограничения каждого.
+{% elif g['field'] == 'document.signed_conclusion' %}
+- Группе верификации: оформить и подписать заключение по результатам.
+{% elif g['field'] == 'run.missing_step' %}
+- Оператору: проверить отсутствие записи шага «{{ TITLES.get(g['subject'], g['subject'])|md }}» и при необходимости повторить прогон.
+{% elif g['field'] == 'run.step_error' %}
+- Оператору: проверить запись шага «{{ TITLES.get(g['subject'], g['subject'])|md }}», завершившегося ошибкой.
+{% elif g['field'] == 'run.missing_detail' %}
+- Оператору: проверить запись шага «{{ TITLES.get(g['subject'], g['subject'])|md }}» — файл протокола не найден в свидетельствах.
+{% endif %}
+{% endfor %}
+
+## Приложение А. Реестр артефактов
+
+Источник: прогон {{ run['run_id']|md }}, файл `run.json`.
+
+| Сведение | Значение |
+|---|---|
+| Файлов свидетельств (уникальных путей) | {{ evidence|length }} |
+| Суммарный объём свидетельств, байт | {{ evidence|map(attribute='bytes')|sum }} |
+| Полный указатель свидетельств | `report.json`, `evidence[]` |
+
+При подготовке отчёта размеры и контрольные суммы перечисленных файлов сверены с записями проверки.
+
+### Как проверить контрольные суммы
+
+В каталоге с распакованными результатами, где находится `run.json`, выполните `sha256sum run.json` (Linux) или `shasum -a 256 run.json` (macOS). Сравните первые 64 символа с контрольной суммой `run.json` в разделе 9 «Воспроизводимость» доверенной копии отчёта.
+
+Совпадение подтверждает, что содержимое `run.json` соответствует этой копии отчёта. Если значения различаются, проверьте, тот ли комплект результатов вы получили и не изменился ли файл. Эта сверка не охватывает остальные файлы и не устанавливает, кто подготовил архив. Для подтверждения авторства нужна, например, проверенная электронная подпись.
+
+Для проверки всех перечисленных файлов и снимка настроек запустите из каталога `sw-audit` команду `python3 tools/report_reader.py --from /path/to/results --vav /path/to/vav > /dev/null`, подставив свои пути. Код возврата 0 означает, что данные согласованы, 2 — что проверка не удалась. Контрольные суммы каталогов `sw-audit` вычисляет по списку путей, сумм файлов и целей символических ссылок, а не по архиву. Исходное дерево эта команда не проверяет.
+
+## Приложение Б. Указатель протоколов
+
+{% set proto_paths = (cases|map(attribute='path')|list + findings|map(attribute='path')|list)|unique|sort|list %}
+{% if proto_paths %}
+| Протокол | Записей | Как найти запись |
+|---|---:|---|
+{% for p in proto_paths %}
+{% set is_xml = p.endswith('.xml') %}
+| {{ p|md }} | {{ (cases|selectattr('path', 'equalto', p)|list|length) + (findings|selectattr('path', 'equalto', p)|list|length) }} | {{ (p ~ '#' ~ ('testcase' if is_xml else 'row') ~ '[k]')|md }} |
+{% endfor %}
+{% else %}
+Протоколы не разобраны: записей JUnit и списков находок нет (см. раздел 10 «Ограничения и непроверенное»).
+{% endif %}
+
+`k` — номер записи в файле, начиная с 1. Например, `#testcase[2]` означает второй тест в XML, а `#row[2]` — вторую строку списка находок. Ссылки на записи приведены в `report.json` (`cases[]`, `findings[]`).

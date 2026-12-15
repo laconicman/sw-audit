@@ -74,6 +74,8 @@ commands:
                 reference for later comparison (--out DIR --ref DIR)
   compare       diff a finished run against a recorded reference
                 (--out DIR --ref DIR)
+  report        render a finished sealed 'all' run as a report draft
+                (--from RESULTS --vav SNAPSHOT --out DIR [--job FILE])
 
 locations:
   --tree DIR    code under verification (must exist, never written)
@@ -82,7 +84,12 @@ locations:
   --work DIR    build products and caches (default: $PWD/sw-audit-work)
   --ref DIR     reference directory (record/compare only; for record it
                 may be absent or an empty directory)
-  --from DIR    foreign report folder (ingest only; must exist, never written)
+  --from DIR    ingest: foreign report folder; report: unpacked
+                results directory of a sealed 'all' run (must exist,
+                never written)
+  --job FILE    report: optional JSON description of the launch -
+                pipeline, runner, account, image (regular file,
+                never a symlink)
 EOF
     exit 2
 }
@@ -130,6 +137,13 @@ check_pair() { # <flag> <path> <other-desc> <other-path> - disjoint in
 
 CMD=${1:-}
 [ $# -gt 0 ] && shift
+
+# report renders a finished sealed 'all' run as a Markdown draft: it
+# takes --from, --vav and --out only, validates them itself in
+# tools/report.py and runs before any location binding here
+if [ "$CMD" = report ]; then
+    exec python3 "$ENGINE_DIR/tools/report.py" "$@"
+fi
 
 TREE='' VAV='' OUT='' WORK='' REF='' FROM='' WORK_DEFAULTED=0
 while [ $# -gt 0 ]; do

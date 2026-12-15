@@ -1,0 +1,1182 @@
+"""tools/report.py tests: fabricated sealed runs and V&V snapshots
+in temp dirs, rendered through the real CLI - no engine run, no
+private data."""
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from helpers import ROOT, STATUS_STEP_NAMES, snapshot, write_file
+
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import junit_summary  # noqa: E402
+import record  # noqa: E402
+import report  # noqa: E402
+
+REPORT = os.path.join(ROOT, "tools", "report.py")
+SW_AUDIT = os.path.join(ROOT, "sw-audit")
+ENGINE_ID = "git " + "c" * 40
+RUN_ID = "rid-report-1"
+TIMESTAMP = "2026-12-10T15:04:39Z"
+VERSIONS_TXT = (TIMESTAMP + "\n"
+                "gcc\t/usr/bin/gcc\tgcc (Ubuntu 15.2.0) 15.2.0\n"
+                "cmake\t/usr/bin/cmake\tcmake version 4.2.3\n")
+
+JUNIT_FILES = {"test": "tests/unit.xml", "cov": "coverage/tests.xml",
+               "san": "tests/san.xml"}
+FINDINGS_FILES = {"build": "findings/build.jsonl",
+                  "cppcheck": "findings/cppcheck.jsonl",
+                  "tidy": "findings/tidy.jsonl",
+                  "fuzz": "findings/fuzz.jsonl"}
+
+
+def deps_available():
+    for mod in ("jsonschema", "jinja2"):
+        try:
+            __import__(mod)
+        except ImportError:
+            return False
+    return True
+
+
+def dir_digest(path):
+    """The engine's dir_digest of path through the trusted lib - the
+    same algorithm the fixture's inputs binding must carry."""
+    script = '. "$1/lib/common.sh"\ndir_digest "$2"\n'
+    r = subprocess.run(["bash", "-c", script, "fixture-digest",
+                        ROOT, path],
+                       capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        raise AssertionError(f"dir_digest failed: {r.stderr}")
+    return r.stdout.strip()
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def junit_xml(cases):
+    """A ctest-shaped JUnit document; cases are (name, classname,
+    status, outcome) with outcome None/'failure'/'error'/'skipped'."""
+    rows = []
+    for name, cls, status, outcome in cases:
+        attrs = ('name="%s" classname="%s" status="%s" time="0.01"'
+                 % (name, cls, status))
+        if outcome == "failure":
+            rows.append("<testcase %s><failure message=\"boom\"/>"
+                        "</testcase>" % attrs)
+        elif outcome == "error":
+            rows.append("<testcase %s><error message=\"err\"/>"
+                        "</testcase>" % attrs)
+        elif outcome == "skipped":
+            rows.append("<testcase %s><skipped/></testcase>" % attrs)
+        else:
+            rows.append("<testcase %s/>" % attrs)
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<testsuites>\n<testsuite name="(empty)">\n'
+            + "\n".join(rows)
+            + "\n</testsuite>\n</testsuites>\n")
+
+
+TEST_CASES = [("test_a", "test_a", "run", None),
+              ("test_b", "test_b", "run", "failure"),
+              ("test_c", "test_c", "run", "error"),
+              ("test_d", "test_d", "disabled", None),
+              ("test_d", "test_d", "disabled", None)]
+COV_CASES = [("test_a", "test_a", "run", None),
+             ("test_b", "test_b", "run", None)]
+SAN_CASES = [("test_a", "test_a", "run", "failure")]
+CASE_SETS = {"test": TEST_CASES, "cov": COV_CASES, "san": SAN_CASES}
+
+
+def finding_row(fp, tool="cppcheck", rule="rule-one",
+                file="src/a.c", line=1, message="a finding"):
+    return {"fingerprint": fp, "tool": tool, "rule": rule,
+            "file": file, "line": line, "col": 2, "message": message}
+
+
+FINDING_ROWS = {
+    "build": [finding_row("1" * 32, tool="gcc",
+                          rule="compiler-warning", file="src/a.c",
+                          line=3, message="unused variable")],
+    "cppcheck": [finding_row("2" * 32, tool="cppcheck",
+                             rule="unusedFunction", file="src/b.c",
+                             line=7, message="function not used")],
+    "tidy": [finding_row("3" * 32, tool="tidy",
+                         rule="modernize-use-nullptr", file="src/c.c",
+                         line=11, message="use nullptr")],
+    "fuzz": [finding_row("4" * 32, tool="fuzz-replay",
+                         rule="asan:heap-buffer-overflow",
+                         file="src/d.c", line=13,
+                         message="heap overflow")],
+}
+
+
+def write_jsonl(path, rows):
+    write_file(path, "".join(json.dumps(r) + "\n" for r in rows))
+
+
+def make_vav(td, name="vav", project_name="fixture-project",
+             thresholds=True, accepted=None, scope=None):
+    """A V&V snapshot: project.toml with a name, policy.toml coverage
+    thresholds and optionally an accepted.toml list and [scope]
+    allowance paths."""
+    vav = os.path.join(td, name)
+    os.makedirs(vav)
+    write_file(os.path.join(vav, "project.toml"),
+               'name = "%s"\nanalyse = ["src"]\n' % project_name)
+    if thresholds or scope is not None:
+        policy = ""
+        if thresholds:
+            policy += ("[criteria.coverage]\nlines = 90\n"
+                       "branches = 80.5\nfunctions = 100\n")
+        if scope is not None:
+            policy += ("[scope]\n" + "".join(
+                '%s = ["%s"]\n' % (k, v) for k, v in scope.items()))
+        write_file(os.path.join(vav, "policy.toml"), policy)
+    if accepted is not None:
+        entries = "".join(
+            '[[accepted]]\nfingerprint = "%s"\ntool = "%s"\n'
+            'rule = "%s"\nfile = "%s"\ndecision = "%s"\n'
+            'reason = "%s"\n' % entry
+            for entry in accepted)
+        write_file(os.path.join(vav, "accepted.toml"), entries)
+    return vav
+
+
+def make_results(td, vav_hex, verdicts=None, missing=(),
+                 engine=ENGINE_ID, rich=False, bad_junit=False,
+                 wrong_totals=False, run_id=RUN_ID,
+                 accepted_metrics=None):
+    """A complete sealed 'all' results dir. Every detail step gets its
+    JUnit report or findings list, hashed into its evidence; rich=True
+    adds the coverage pairs and the scope/criteria/accepted/probe/
+    symbols metrics on top. bad_junit plants a malformed XML,
+    wrong_totals makes the test record's metrics disagree with the
+    XML totals."""
+    verdicts = verdicts or {}
+    missing = list(missing)
+    out = os.path.join(td, "results")
+    os.makedirs(os.path.join(out, "records"))
+    for d in ("logs", "tests", "coverage", "findings"):
+        os.makedirs(os.path.join(out, d), exist_ok=True)
+    write_file(os.path.join(out, "sealed"), "")
+    write_file(os.path.join(out, "run-id"), run_id + "\n")
+    write_file(os.path.join(out, "logs", "versions.txt"), VERSIONS_TXT)
+    write_file(os.path.join(out, "inputs"),
+               "tree sha256 %s\nvav sha256 %s\n"
+               % ("a" * 64, vav_hex))
+    prov_text = ("run id %s\nengine %s\ntree git %s\n"
+                 "tree sha256 %s\nvav git %s\nvav sha256 %s\n"
+                 % (run_id, engine, "d" * 40, "a" * 64,
+                    "e" * 40, vav_hex))
+    write_file(os.path.join(out, "provenance.txt"), prov_text)
+    prov_data = prov_text.encode()
+
+    def evidence_of(rel):
+        full = os.path.join(out, rel)
+        with open(full, "rb") as fh:
+            data = fh.read()
+        return [{"path": rel, "sha256": sha(data),
+                 "bytes": len(data)}]
+
+    for step, rel in JUNIT_FILES.items():
+        if step in missing:
+            continue
+        if bad_junit and step == "test":
+            write_file(os.path.join(out, rel), "<not-xml\n")
+        else:
+            write_file(os.path.join(out, rel),
+                       junit_xml(CASE_SETS[step]))
+    for step, rel in FINDINGS_FILES.items():
+        if step in missing:
+            continue
+        write_jsonl(os.path.join(out, rel), FINDING_ROWS[step])
+
+    recs = {}
+    for step in STATUS_STEP_NAMES:
+        if step in missing:
+            continue
+        rec = {"schema": "sw-audit.record/1", "step": step,
+               "verdict": verdicts.get(step, "OK"), "detail": "",
+               "evidence": []}
+        if step == "versions":
+            rec["evidence"] = evidence_of("logs/versions.txt")
+            rec["tools"] = [{"name": "gcc", "path": "/usr/bin/gcc",
+                             "version": "gcc 15"}]
+        elif step in JUNIT_FILES:
+            rec["evidence"] = evidence_of(JUNIT_FILES[step])
+            if bad_junit and step == "test":
+                totals = (5, 1, 1, 2)
+            else:
+                totals = junit_summary.summarize(
+                    os.path.join(out, JUNIT_FILES[step]))[:4]
+            metrics = dict(zip(("tests", "failures", "errors",
+                                "skipped"), totals))
+            if wrong_totals and step == "test":
+                metrics["tests"] = 999
+            if step == "cov" and rich:
+                metrics.update({
+                    "lines_covered": 90, "lines_total": 100,
+                    "branches_covered": 40, "branches_total": 80,
+                    "functions_covered": 8, "functions_total": 10})
+            if step == "san":
+                metrics["sanitizer_reports"] = 1
+            rec["metrics"] = metrics
+        elif step in FINDINGS_FILES:
+            rec["evidence"] = evidence_of(FINDINGS_FILES[step])
+            rec["metrics"] = {"findings": len(FINDING_ROWS[step])}
+            if rich:
+                if step == "tidy":
+                    rec["metrics"].update({"diagnostics": 1,
+                                           "units": 4})
+                elif step == "cppcheck":
+                    rec["metrics"]["files"] = 4
+                elif step == "build":
+                    rec["metrics"].update({"warnings": 1,
+                                           "warnings_outside": 0})
+                elif step == "fuzz":
+                    rec["metrics"].update({
+                        "targets": 1, "inputs": 9,
+                        "failing_inputs": 1,
+                        "sanitizer_reports": 1})
+        elif step == "scope" and rich:
+            rec["metrics"] = {
+                "tree_files": 12, "unanalysed": 1, "uncovered": 0,
+                "untested": 0, "unanalysed_beyond": 0,
+                "uncovered_beyond": 0, "untested_beyond": 0}
+        elif step == "criteria" and rich:
+            rec["metrics"] = {"criteria_set": 3, "criteria_met": 1,
+                              "criteria_unmet": 2}
+        elif step == "accepted" and rich:
+            rec["metrics"] = accepted_metrics or {
+                "findings": 4, "new": 4, "accepted": 0,
+                "known_defects": 0, "stale": 0}
+        elif step == "probe" and rich:
+            rec["metrics"] = {"detectors": 2, "fired": 2, "off": 0,
+                              "silent": 0}
+        elif step == "symbols" and rich:
+            rec["metrics"] = {"executables": 2, "unhardened": 0}
+        if step == "provenance":
+            rec["evidence"] = [{"path": "provenance.txt",
+                                "sha256": sha(prov_data),
+                                "bytes": len(prov_data)}]
+        recs[step] = rec
+        record.write_json(os.path.join(out, "records",
+                                       step + ".json"), rec)
+    steps = [recs[s] for s in STATUS_STEP_NAMES if s in recs]
+    inputs = {"tree_sha256": "a" * 64, "vav_sha256": vav_hex}
+    run = record.aggregate(run_id, engine, inputs,
+                           STATUS_STEP_NAMES, steps, missing)
+    record.write_json(os.path.join(out, "run.json"), run)
+    return out, run
+
+
+def set_step_metrics(out, step, metrics):
+    """Replace one step's metrics in its record file and in the
+    embedded copy of run.json, keeping the two identical."""
+    rec_path = os.path.join(out, "records", step + ".json")
+    with open(rec_path, encoding="utf-8") as fh:
+        rec = json.load(fh)
+    rec["metrics"] = metrics
+    record.write_json(rec_path, rec)
+    run_path = os.path.join(out, "run.json")
+    with open(run_path, encoding="utf-8") as fh:
+        run = json.load(fh)
+    for i, embedded in enumerate(run["steps"]):
+        if embedded["step"] == step:
+            run["steps"][i] = rec
+    record.write_json(run_path, run)
+
+
+def refresh_step(out, step):
+    """Re-hash the step record's evidence entries after an evidence
+    file changed, and mirror the record into run.json's steps."""
+    rec_path = os.path.join(out, "records", step + ".json")
+    with open(rec_path, encoding="utf-8") as fh:
+        rec = json.load(fh)
+    for entry in rec.get("evidence", []):
+        full = os.path.join(out, entry["path"])
+        with open(full, "rb") as fh:
+            data = fh.read()
+        entry["sha256"] = hashlib.sha256(data).hexdigest()
+        entry["bytes"] = len(data)
+    record.write_json(rec_path, rec)
+    run_path = os.path.join(out, "run.json")
+    with open(run_path, encoding="utf-8") as fh:
+        run = json.load(fh)
+    for i, embedded in enumerate(run["steps"]):
+        if embedded["step"] == step:
+            run["steps"][i] = rec
+    record.write_json(run_path, run)
+
+
+def set_junit(out, step, xml):
+    """Replace a JUnit step's report, re-hash its evidence and set
+    the record's metrics to the document's own totals."""
+    path = os.path.join(out, JUNIT_FILES[step])
+    write_file(path, xml)
+    refresh_step(out, step)
+    totals = junit_summary.summarize(path)[:4]
+    set_step_metrics(out, step, dict(
+        zip(("tests", "failures", "errors", "skipped"), totals)))
+
+
+JOB_FACTS = {"image": "registry.example.com/sw-audit-tools:1",
+             "pipeline": "https://ci.example.com/vav/p/1",
+             "source": "trigger", "started_by": "ci-bot",
+             "runner": "runner-01"}
+
+
+def job_doc():
+    """A launch description bound to the standard fixture run: the
+    fixture records engine 'git '+c*40, tree git d*40, vav git e*40."""
+    return {"engine": {"commit": "c" * 40},
+            "target": {"commit": "d" * 40},
+            "vav": {"commit": "e" * 40},
+            "job": dict(JOB_FACTS)}
+
+
+def run_report(out, vav, dest, job=None):
+    """The real CLI path: `sw-audit report` with the running
+    interpreter's directory first on PATH, so the engine's python3
+    resolves to the same environment (jinja2, jsonschema)."""
+    env = dict(os.environ)
+    env["PATH"] = (os.path.dirname(sys.executable)
+                   + os.pathsep + env.get("PATH", ""))
+    cmd = [SW_AUDIT, "report", "--from", out, "--vav", vav,
+           "--out", dest]
+    if job is not None:
+        cmd += ["--job", job]
+    return subprocess.run(cmd, capture_output=True, text=True,
+                          timeout=120, env=env)
+
+
+def read_json(path):
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+@unittest.skipUnless(deps_available(),
+                     "jsonschema and jinja2 not installed")
+class ReportTest(unittest.TestCase):
+
+    VAV_KEYS = ("project_name", "thresholds", "accepted", "scope")
+
+    def fixture(self, td, **kw):
+        vav = make_vav(td, **{k: v for k, v in kw.items()
+                              if k in self.VAV_KEYS})
+        out, run = make_results(td, dir_digest(vav), **{
+            k: v for k, v in kw.items()
+            if k not in self.VAV_KEYS})
+        return out, vav, run
+
+    def render(self, td, name="dest", **kw):
+        out, vav, run = self.fixture(td, **kw)
+        dest = os.path.join(td, name)
+        r = run_report(out, vav, dest)
+        return r, out, vav, run, dest
+
+    def markdown(self, dest):
+        with open(os.path.join(dest, "REPORT.md"),
+                  encoding="utf-8") as fh:
+            return fh.read()
+
+    def model(self, dest):
+        return read_json(os.path.join(dest, "report.json"))
+
+    def test_ok_run_renders_both_files(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, out, vav, run, dest = self.render(td)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(sorted(os.listdir(dest)),
+                             ["REPORT.md", "report.json"])
+            model = self.model(dest)
+            self.assertEqual(model["schema"], "sw-audit.report/1")
+            self.assertEqual(model["project"], "fixture-project")
+            self.assertEqual(model["sources"][0]["id"], RUN_ID)
+            self.assertEqual(model["sources"][0]["recorded_utc"],
+                             TIMESTAMP)
+            self.assertEqual(model["sources"][0]["tree_git"],
+                             "d" * 40)
+            self.assertEqual(model["sources"][0]["vav_git"],
+                             "e" * 40)
+            self.assertEqual(model["finding_counts"],
+                             {"build": 1, "cppcheck": 1, "tidy": 1,
+                              "fuzz": 1})
+            self.assertEqual(model["scope_policy"],
+                             {"unanalysed": [], "uncovered": [],
+                              "untested": []})
+            self.assertEqual(model["results"][0]["verdict"], "OK")
+            self.assertEqual(len(model["sources"]), 1)
+            self.assertEqual(model["coverage"][0]["threshold"], "90")
+            self.assertEqual(model["coverage"][1]["threshold"],
+                             "80.5")
+            text = self.markdown(dest)
+            for heading in ("## 1. Общие сведения", "## 2. Заключение",
+                            "## 3. Объект верификации",
+                            "## 4. Среда и инструменты",
+                            "## 5. Критерии приемки и методы",
+                            "## 6. Результаты",
+                            "## 7. Находки и их разбор",
+                            "## 8. Покрытие кода тестами",
+                            "## 9. Воспроизводимость",
+                            "## 10. Ограничения и непроверенное",
+                            "## 11. Выводы и рекомендации",
+                            "Приложение А", "Приложение Б"):
+                self.assertIn(heading, text)
+            self.assertIn("Основная проверка", text)
+            # the git ids of the verified provenance.txt show in
+            # section 3; the three SHA-256 digests live only in
+            # section 9 (run.json's also repeats in appendix A)
+            self.assertIn("Дерево исходного кода (git)", text)
+            self.assertIn("d" * 40, text)
+            self.assertIn("e" * 40, text)
+            self.assertEqual(text.count("a" * 64), 1)
+            vav_hex = run["inputs"]["vav_sha256"]
+            self.assertEqual(text.count(vav_hex), 1)
+
+    def test_deterministic_byte_identical(self):
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td, rich=True)
+            dest1 = os.path.join(td, "one")
+            dest2 = os.path.join(td, "two")
+            r1 = run_report(out, vav, dest1)
+            r2 = run_report(out, vav, dest2)
+            self.assertEqual(r1.returncode, 0, r1.stderr)
+            self.assertEqual(r2.returncode, 0, r2.stderr)
+            for name in ("REPORT.md", "report.json"):
+                with open(os.path.join(dest1, name), "rb") as fh:
+                    a = fh.read()
+                with open(os.path.join(dest2, name), "rb") as fh:
+                    b = fh.read()
+                self.assertEqual(a, b, name)
+
+    def test_sources_unchanged(self):
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td, rich=True)
+            before = (snapshot(out), snapshot(vav))
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(before, (snapshot(out), snapshot(vav)))
+
+    def test_fail_verdict_preserved_exit_0(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, out, vav, run, dest = self.render(
+                td, verdicts={"test": "FAIL", "san": "FAIL"})
+            self.assertEqual(run["verdict"], "FAIL")
+            self.assertEqual(run["exit_code"], 1)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            model = self.model(dest)
+            self.assertEqual(model["results"][0]["verdict"], "FAIL")
+            self.assertEqual(model["results"][0]["exit_code"], 1)
+            self.assertIn("**FAIL**", self.markdown(dest))
+
+    def test_error_verdict_preserved(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, out, vav, run, dest = self.render(
+                td, verdicts={"build": "ERROR"})
+            self.assertEqual(run["verdict"], "ERROR")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            model = self.model(dest)
+            self.assertEqual(model["results"][0]["verdict"], "ERROR")
+            fields = [g["field"] for g in model["gaps"]]
+            self.assertIn("run.step_error", fields)
+
+    def test_cases_outcomes_and_repeated_names(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, out, vav, run, dest = self.render(td, rich=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            model = self.model(dest)
+            cases = model["cases"]
+            self.assertEqual(len(cases), 8)
+            test = [c for c in cases if c["step"] == "test"]
+            self.assertEqual({c["status"] for c in test},
+                             {"passed", "failed", "error", "skipped"})
+            d = [c for c in test if c["name"] == "test_d"]
+            self.assertEqual(sorted(c["occurrence"] for c in d),
+                             [1, 2])
+            self.assertTrue(all(c["occurrence"] == 1
+                                for c in test
+                                if c["name"] != "test_d"))
+            self.assertTrue(all(c["source"] == RUN_ID for c in cases))
+            self.assertTrue(all("#testcase[" in c["locator"]
+                                for c in cases))
+            self.assertEqual(test[0]["suite"], ["(empty)"])
+            text = self.markdown(dest)
+            self.assertIn("не пройден", text)
+            # the side-by-side table names the three builds
+            self.assertIn("Сборка Release", text)
+            self.assertIn("Сборка для измерения покрытия", text)
+            self.assertIn("Сборка с санитайзерами", text)
+            self.assertIn("нет записи", text)
+            # rich fixture: fuzz targets=1, verdict OK -> the replay
+            # claim uses the new positive wording
+            self.assertIn("В основную проверку вошло повторное "
+                          "выполнение сохранённых входов фаззера",
+                          text)
+            # presentation: the intro names the command, the
+            # conclusion counts passed tests per build, the run.json
+            # digest appears exactly once (section 9 only)
+            self.assertIn("sw-audit all", text)
+            self.assertIn("Release — 1 из 5", text)
+            self.assertIn("сборка для измерения покрытия кода "
+                          "тестами — 2 из 2", text)
+            self.assertIn("сборка с санитайзерами — 0 из 1", text)
+            self.assertIn("Самопроверка sw-audit", text)
+            self.assertIn("## 8. Покрытие кода тестами", text)
+            # coverage share is a whole percent, floored
+            self.assertIn("90/100 | 90 %", text)
+            self.assertNotIn(",00 %", text)
+            self.assertIn("без защитных опций сборки "
+                          "(PIE, RELRO, NX)", text)
+            self.assertIn("sha256sum run.json", text)
+            self.assertEqual(
+                text.count(model["sources"][0]["sha256"]), 1)
+            self.assertNotIn("Движок", text)
+            self.assertNotIn("не повторялись", text)
+            # no --job supplied: section 4 says so, model job is null
+            self.assertIsNone(model["job"])
+            self.assertIn("Описание запуска (конвейер, машина, "
+                          "учётная запись, образ с инструментами) "
+                          "генератору отчёта не передано", text)
+
+    def test_findings_rows_and_decision(self):
+        fp = "3" * 32
+        accepted = [(fp, "tidy", "modernize-use-nullptr",
+                     "src/c.c", "defect", "known seeded defect")]
+        with tempfile.TemporaryDirectory() as td:
+            vav = make_vav(td, accepted=accepted)
+            out, run = make_results(
+                td, dir_digest(vav), rich=True,
+                accepted_metrics={"findings": 4, "new": 3,
+                                  "accepted": 0, "known_defects": 1,
+                                  "stale": 0})
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            findings = self.model(dest)["findings"]
+            self.assertEqual(len(findings), 4)
+            self.assertEqual({f["step"] for f in findings},
+                             {"build", "cppcheck", "tidy", "fuzz"})
+            tidy = [f for f in findings if f["step"] == "tidy"][0]
+            self.assertEqual(tidy["fingerprint"], fp)
+            self.assertEqual(tidy["decision"], "defect")
+            self.assertEqual(tidy["reason"], "known seeded defect")
+            self.assertEqual(tidy["path"], "findings/tidy.jsonl")
+            self.assertIn("#row[", tidy["locator"])
+            others = [f for f in findings if f["step"] != "tidy"]
+            self.assertTrue(all("decision" not in f for f in others))
+            self.assertEqual(tidy["message"], "use nullptr")
+            self.assertEqual(tidy["line"], 11)
+            # the decisions table shows a 12-hex prefix with an
+            # ellipsis; the full fingerprint stays in report.json
+            text = self.markdown(dest)
+            self.assertIn("| Отпечаток |", text)
+            self.assertNotIn("Начало отпечатка", text)
+            self.assertIn(fp[:12] + "…", text)
+            self.assertNotIn(fp, text)
+            self.assertIn("Отпечаток показан сокращённо", text)
+
+    def test_coverage_percentage_truncated(self):
+        """66.666... % must print 66 % (floored to a whole percent),
+        never rounded and never two decimals."""
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td, rich=True)
+            junit_four = {"tests": 2, "failures": 0, "errors": 0,
+                          "skipped": 0}
+            set_step_metrics(out, "cov", dict(
+                junit_four, lines_covered=2, lines_total=3,
+                branches_covered=1, branches_total=3,
+                functions_covered=0, functions_total=0))
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            cov = {c["name"]: c for c in
+                   self.model(dest)["coverage"]}
+            self.assertEqual(cov["lines"]["pct"], 6666)
+            self.assertEqual(cov["branches"]["pct"], 3333)
+            self.assertIsNone(cov["functions"]["pct"])
+            text = self.markdown(dest)
+            self.assertIn("| 66 % |", text)
+            self.assertIn("| 33 % |", text)
+            self.assertNotIn("66,66", text)
+            self.assertNotIn("33,33", text)
+            self.assertIn("не определено", text)
+
+    def test_coverage_unmeasured(self):
+        """No coverage pairs in the cov record: every row is
+        'not measured', and absent thresholds read 'no criterion'."""
+        with tempfile.TemporaryDirectory() as td:
+            r, out, vav, run, dest = self.render(td)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            model = self.model(dest)
+            self.assertTrue(all(not c["measured"]
+                                for c in model["coverage"]))
+            self.assertTrue(all(c["pct"] is None
+                                for c in model["coverage"]))
+            self.assertEqual(model["coverage"][0]["threshold"], "90")
+            text = self.markdown(dest)
+            self.assertIn("не измерено", text)
+
+    def test_missing_threshold_shown(self):
+        with tempfile.TemporaryDirectory() as td:
+            vav = make_vav(td, thresholds=False)
+            out, run = make_results(td, dir_digest(vav), rich=True)
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            model = self.model(dest)
+            self.assertTrue(all(c["threshold"] is None
+                                for c in model["coverage"]))
+            self.assertIn("измерение, критерия нет",
+                          self.markdown(dest))
+
+    def test_declared_missing_step_is_gap(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, out, vav, run, dest = self.render(
+                td, missing=["cov"], rich=True)
+            self.assertEqual(run["verdict"], "ERROR")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            model = self.model(dest)
+            gaps = {(g["field"], g["subject"]) for g in model["gaps"]}
+            self.assertIn(("run.missing_step", "cov"), gaps)
+            self.assertIn(("document.approved_plan",
+                           "утверждённый план верификации "
+                           "и спецификация испытаний"), gaps)
+            text = self.markdown(dest)
+            self.assertIn("нет записи", text)
+            self.assertIn("отсутствует", text)
+            # internal field ids stay in report.json only
+            self.assertNotIn("run.missing_step", text)
+
+    def test_standing_gaps_always_present(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, out, vav, run, dest = self.render(td)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            model = self.model(dest)
+            fields = {g["field"] for g in model["gaps"]}
+            self.assertEqual(fields, {
+                "document.approved_plan", "document.test_values",
+                "document.bench_justification",
+                "document.tool_passports",
+                "document.signed_conclusion"})
+            self.assertTrue(all(g["state"] == "not_provided"
+                                for g in model["gaps"]))
+
+    def test_exceptions_and_decision(self):
+        with tempfile.TemporaryDirectory() as td:
+            vav = make_vav(td, accepted=[
+                ("3" * 32, "tidy", "modernize-use-nullptr",
+                 "src/c.c", "false-positive", "not a defect")])
+            out, run = make_results(
+                td, dir_digest(vav), rich=True,
+                verdicts={"build": "FINDINGS"},
+                accepted_metrics={"findings": 4, "new": 3,
+                                  "accepted": 1, "known_defects": 0,
+                                  "stale": 0})
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            model = self.model(dest)
+            self.assertEqual(model["results"][0].get("exceptions"),
+                             {"accepted_findings": 1,
+                              "scope_tolerated": 1})
+            tidy = [f for f in model["findings"]
+                    if f["step"] == "tidy"][0]
+            self.assertEqual(tidy["decision"], "false-positive")
+            # exceptions render translated, never as raw keys; an OK
+            # run carrying exceptions says so next to the verdict
+            text = self.markdown(dest)
+            self.assertIn("**OK** (с исключениями)", text)
+            self.assertIn("Принятые находки: 1", text)
+            self.assertIn("Согласованные изъятия из области "
+                          "проверки: 1", text)
+            self.assertIn("Изъятия перечислены в разделе 5", text)
+            self.assertNotIn("accepted_findings", text)
+            self.assertNotIn("scope_tolerated", text)
+
+    def test_hostile_markdown_escaped(self):
+        # hostile text in fields the Markdown actually renders: the
+        # project name (title and section 3) and an accepted reason
+        # (the decisions table); the findings message itself stays
+        # raw in report.json only
+        hostile_name = "proj|*`#<x>&"
+        hostile_reason = "why | * ` <b> [l](u) ~ = end"
+        with tempfile.TemporaryDirectory() as td:
+            vav = make_vav(
+                td, project_name=hostile_name,
+                accepted=[("3" * 32, "tidy",
+                           "modernize-use-nullptr", "src/c.c",
+                           "false-positive", hostile_reason)])
+            out, run = make_results(
+                td, dir_digest(vav), rich=True,
+                accepted_metrics={"findings": 4, "new": 3,
+                                  "accepted": 1, "known_defects": 0,
+                                  "stale": 0})
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            text = self.markdown(dest)
+            self.assertNotIn(hostile_name, text)
+            self.assertNotIn(hostile_reason, text)
+            for frag in ("\\|", "\\*", "\\`", "&lt;x&gt;", "&amp;",
+                         "&lt;b&gt;", "\\[", "\\]"):
+                self.assertIn(frag, text)
+            model = self.model(dest)
+            self.assertEqual(model["project"], hostile_name)
+            tidy = [f for f in model["findings"]
+                    if f["step"] == "tidy"][0]
+            self.assertEqual(tidy["reason"], hostile_reason)
+
+    def test_bad_junit_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, out, vav, run, dest = self.render(
+                td, rich=True, bad_junit=True)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("malformed JUnit", r.stderr)
+            self.assertFalse(os.path.exists(dest))
+
+    def test_junit_metric_mismatch_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, out, vav, run, dest = self.render(
+                td, rich=True, wrong_totals=True)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("disagree", r.stderr)
+            self.assertFalse(os.path.exists(dest))
+
+    def test_source_mismatch_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td, rich=True)
+            other = make_vav(td, name="vav2",
+                             project_name="other-project")
+            dest = os.path.join(td, "dest")
+            r = run_report(out, other, dest)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("vav", r.stderr)
+            self.assertFalse(os.path.exists(dest))
+
+    def test_findings_row_count_mismatch_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td, rich=True)
+            set_step_metrics(out, "tidy", {
+                "findings": 99, "diagnostics": 1, "units": 4})
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("row count", r.stderr)
+            self.assertFalse(os.path.exists(dest))
+
+    def test_out_must_not_exist(self):
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td)
+            dest = os.path.join(td, "dest")
+            os.makedirs(dest)
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("already exists", r.stderr)
+            self.assertEqual(os.listdir(dest), [])
+
+    def test_out_inside_results_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td)
+            dest = os.path.join(out, "report-out")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("disjoint", r.stderr)
+            self.assertFalse(os.path.exists(dest))
+
+    def test_out_is_results_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td)
+            r = run_report(out, vav, out)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("disjoint", r.stderr)
+
+    def test_out_inside_vav_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td)
+            dest = os.path.join(vav, "report-out")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("disjoint", r.stderr)
+            self.assertFalse(os.path.exists(dest))
+
+    def test_out_missing_parent_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td)
+            dest = os.path.join(td, "no-such-dir", "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("parent", r.stderr)
+
+    def test_out_symlink_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td)
+            dest = os.path.join(td, "dest")
+            os.symlink(os.path.join(td, "nowhere"), dest)
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("already exists", r.stderr)
+
+    def test_out_ancestor_symlink_into_results(self):
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td)
+            link = os.path.join(td, "link")
+            os.symlink(out, link)
+            dest = os.path.join(link, "report-out")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("disjoint", r.stderr)
+            self.assertFalse(os.path.exists(
+                os.path.join(out, "report-out")))
+
+    def test_project_name_absent_is_none(self):
+        with tempfile.TemporaryDirectory() as td:
+            vav = os.path.join(td, "vav")
+            os.makedirs(vav)
+            write_file(os.path.join(vav, "project.toml"),
+                       'analyse = ["src"]\n')
+            out, run = make_results(td, dir_digest(vav))
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIsNone(self.model(dest)["project"])
+
+    def test_timestamp_only_when_valid(self):
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td)
+            write_file(os.path.join(out, "logs", "versions.txt"),
+                       "gcc\t/usr/bin/gcc\tgcc 15\n")
+            refresh_step(out, "versions")
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIsNone(
+                self.model(dest)["sources"][0]["recorded_utc"])
+
+    def test_evidence_index_complete(self):
+        with tempfile.TemporaryDirectory() as td:
+            r, out, vav, run, dest = self.render(td, rich=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            evidence = self.model(dest)["evidence"]
+            paths = {e["path"] for e in evidence}
+            for rel in ("logs/versions.txt", "tests/unit.xml",
+                        "coverage/tests.xml", "tests/san.xml",
+                        "findings/build.jsonl",
+                        "findings/cppcheck.jsonl",
+                        "findings/tidy.jsonl",
+                        "findings/fuzz.jsonl", "provenance.txt"):
+                self.assertIn(rel, paths)
+            unit = [e for e in evidence
+                    if e["path"] == "tests/unit.xml"][0]
+            self.assertEqual(unit["steps"], ["test"])
+            self.assertEqual(unit["source"], RUN_ID)
+            self.assertEqual(len(unit["sha256"]), 64)
+
+    def test_findings_unavailable_is_none_not_zero(self):
+        """An ERROR findings step leaves its count unknown, not 0;
+        the aggregate check is skipped rather than invented."""
+        with tempfile.TemporaryDirectory() as td:
+            r, out, vav, run, dest = self.render(
+                td, rich=True, verdicts={"tidy": "ERROR"})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            model = self.model(dest)
+            self.assertEqual(model["finding_counts"],
+                             {"build": 1, "cppcheck": 1, "tidy": None,
+                              "fuzz": 1})
+            text = self.markdown(dest)
+            self.assertIn("| Clang-tidy | нет данных |", text)
+
+    def test_findings_empty_list_is_zero(self):
+        """A parsed-but-empty JSONL is a real 0, distinct from the
+        unavailable case; the accepted totals must agree."""
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(
+                td, rich=True,
+                accepted_metrics={"findings": 3, "new": 3,
+                                  "accepted": 0, "known_defects": 0,
+                                  "stale": 0})
+            write_jsonl(os.path.join(out, FINDINGS_FILES["tidy"]),
+                        [])
+            refresh_step(out, "tidy")
+            set_step_metrics(out, "tidy",
+                             {"findings": 0, "diagnostics": 1,
+                              "units": 4})
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            model = self.model(dest)
+            self.assertEqual(model["finding_counts"]["tidy"], 0)
+            self.assertEqual(len(model["findings"]), 3)
+            self.assertIn("| Clang-tidy | 0 |",
+                          self.markdown(dest))
+
+    def test_bogus_decision_key_rejected(self):
+        """A row carrying a 'decision' field is not the seven finding
+        keys - it must never become a verifier decision."""
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td, rich=True)
+            row = dict(FINDING_ROWS["tidy"][0])
+            row["decision"] = "defect"
+            write_jsonl(os.path.join(out, FINDINGS_FILES["tidy"]),
+                        [row])
+            refresh_step(out, "tidy")
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("finding keys", r.stderr)
+            self.assertFalse(os.path.exists(dest))
+
+    def test_accepted_metrics_conflict_rejected(self):
+        """Recorded accepted totals that the lists cannot reproduce
+        are a conflict, not a report."""
+        with tempfile.TemporaryDirectory() as td:
+            r, out, vav, run, dest = self.render(
+                td, rich=True,
+                accepted_metrics={"findings": 4, "new": 5,
+                                  "accepted": 0, "known_defects": 0,
+                                  "stale": 0})
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("disagrees", r.stderr)
+            self.assertFalse(os.path.exists(dest))
+
+    def test_nested_suite_collisions(self):
+        """Same testcase name under different suite paths stays
+        distinct in the side-by-side table."""
+        xml = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+               '<testsuites>\n<testsuite name="outer">\n'
+               '<testcase name="dup" classname="dup" status="run"/>'
+               '<testsuite name="inner">\n'
+               '<testcase name="dup" classname="dup" status="run">'
+               '<failure message="boom"/></testcase>\n'
+               '</testsuite>\n</testsuite>\n</testsuites>\n')
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td, rich=True)
+            set_junit(out, "test", xml)
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            cases = [c for c in self.model(dest)["cases"]
+                     if c["name"] == "dup"]
+            self.assertEqual(len(cases), 2)
+            self.assertEqual({tuple(c["suite"]) for c in cases},
+                             {("outer",), ("outer", "inner")})
+            text = self.markdown(dest)
+            self.assertIn("outer / dup", text)
+            self.assertIn("outer / inner / dup", text)
+
+    def test_no_replay_claim_when_fuzz_error(self):
+        """An ERROR fuzz step means no replay ran - the report must
+        not claim it did."""
+        with tempfile.TemporaryDirectory() as td:
+            r, out, vav, run, dest = self.render(
+                td, rich=True, verdicts={"fuzz": "ERROR"})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            text = self.markdown(dest)
+            self.assertIn("Повторный запуск на сохранённых входах "
+                          "фаззера не подтверждён записями", text)
+            self.assertNotIn("В основную проверку вошло", text)
+
+    def test_no_replay_claim_when_zero_targets(self):
+        """A completed fuzz step with targets=0 replayed nothing."""
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td, rich=True)
+            set_step_metrics(out, "fuzz", {
+                "findings": 1, "targets": 0, "inputs": 0,
+                "failing_inputs": 0, "sanitizer_reports": 0})
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            text = self.markdown(dest)
+            self.assertIn("Повторный запуск на сохранённых входах "
+                          "фаззера не подтверждён записями", text)
+            self.assertNotIn("В основную проверку вошло", text)
+
+    def test_scope_policy_table(self):
+        """The [scope] allowance lists render as configured
+        allowances, marked as policy not observation."""
+        with tempfile.TemporaryDirectory() as td:
+            r, out, vav, run, dest = self.render(
+                td, rich=True,
+                scope={"unanalysed": "src/legacy",
+                       "uncovered": "src/gen",
+                       "untested": "tools"})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            model = self.model(dest)
+            self.assertEqual(model["scope_policy"], {
+                "unanalysed": ["src/legacy"],
+                "uncovered": ["src/gen"],
+                "untested": ["tools"]})
+            text = self.markdown(dest)
+            self.assertIn("Согласованные изъятия: файлы, которые "
+                          "разрешено не охватывать", text)
+            self.assertIn("src/legacy", text)
+            # the fixture's scope step lists no evidence, so the
+            # scope-summary pointer must not appear
+            self.assertNotIn("logs/scope-summary.txt", text)
+            self.assertIn(
+                "Файл, присутствующий в отчёте о покрытии, не "
+                "обязательно исполнен полностью", text)
+
+    def test_job_description_renders(self):
+        """A --job file bound to the run's recorded commits adds
+        the launch facts to section 4 and the model."""
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td, rich=True)
+            job = os.path.join(td, "job.json")
+            write_file(job, json.dumps(job_doc()))
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest, job=job)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            model = self.model(dest)
+            self.assertEqual(model["job"]["runner"], "runner-01")
+            self.assertEqual(model["job"]["pipeline"],
+                             JOB_FACTS["pipeline"])
+            self.assertEqual(model["job"]["image"],
+                             JOB_FACTS["image"])
+            self.assertEqual(model["job"]["source"], "trigger")
+            self.assertEqual(model["job"]["started_by"], "ci-bot")
+            with open(job, "rb") as fh:
+                self.assertEqual(
+                    model["job"]["sha256"],
+                    hashlib.sha256(fh.read()).hexdigest())
+            text = self.markdown(dest)
+            self.assertIn("runner-01", text)
+            self.assertIn(JOB_FACTS["pipeline"], text)
+            self.assertIn("Машина, выполнившая задание", text)
+            self.assertIn("Где выполнена проверка", text)
+
+    def test_job_description_rejected(self):
+        """Every malformed or unbound --job document fails with one
+        stderr line and leaves no --out directory."""
+        texts = []
+        doc = job_doc()
+        doc["target"]["commit"] = "0" * 40
+        texts.append(json.dumps(doc))                    # wrong target
+        doc = job_doc()
+        doc["engine"]["commit"] = "0" * 40
+        texts.append(json.dumps(doc))                    # wrong engine
+        doc = job_doc()
+        for key in ("engine", "target", "vav"):
+            del doc[key]
+        texts.append(json.dumps(doc))         # no commit fields
+        doc = job_doc()
+        doc["job"] = "runner-01"
+        texts.append(json.dumps(doc))              # job not an object
+        doc = job_doc()
+        doc["job"] = {}
+        texts.append(json.dumps(doc))           # no launch facts
+        doc = job_doc()
+        doc["job"]["runner"] = ""
+        texts.append(json.dumps(doc))          # empty runner value
+        doc = job_doc()
+        doc["job"]["runner"] = 7
+        texts.append(json.dumps(doc))          # non-string runner
+        texts.append("[1, 2]")                 # top level not object
+        texts.append('{"job": {"runner": "a"},'
+                     ' "job": {"runner": "b"},'
+                     ' "target": {"commit": "' + "d" * 40 + '"}}')
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td)
+            dest = os.path.join(td, "dest")
+            for i, text in enumerate(texts):
+                job = os.path.join(td, "job%d.json" % i)
+                write_file(job, text)
+                r = run_report(out, vav, dest, job=job)
+                self.assertEqual(r.returncode, 2, text[:60])
+                self.assertTrue(r.stderr.startswith("report:"),
+                                r.stderr)
+                self.assertEqual(
+                    len(r.stderr.strip().splitlines()), 1)
+                self.assertFalse(os.path.exists(dest), text[:60])
+
+    def test_job_unrecorded_commit_rejected(self):
+        """A commit the run does not record (provenance step ERROR,
+        no git ids) cannot be bound by --job."""
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(
+                td, verdicts={"provenance": "ERROR"})
+            job = os.path.join(td, "job.json")
+            write_file(job, json.dumps(job_doc()))
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest, job=job)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("does not record", r.stderr)
+            self.assertFalse(os.path.exists(dest))
+
+    def test_job_file_must_be_regular(self):
+        """--job refuses a symlink, a missing path and a directory
+        before any rendering."""
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td)
+            real = os.path.join(td, "job.json")
+            write_file(real, json.dumps(job_doc()))
+            link = os.path.join(td, "job-link.json")
+            os.symlink(real, link)
+            dest = os.path.join(td, "dest")
+            for bad in (link, os.path.join(td, "absent.json"), td):
+                r = run_report(out, vav, dest, job=bad)
+                self.assertEqual(r.returncode, 2, bad)
+                self.assertTrue(r.stderr.startswith("report:"),
+                                r.stderr)
+                self.assertFalse(os.path.exists(dest), bad)
+
+    def test_job_fields_markdown_escaped(self):
+        """Hostile text in launch facts is escaped like every other
+        dynamic string; report.json keeps it raw."""
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td)
+            doc = job_doc()
+            doc["job"]["runner"] = "run|`ner` *x*"
+            job = os.path.join(td, "job.json")
+            write_file(job, json.dumps(doc))
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest, job=job)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            text = self.markdown(dest)
+            self.assertNotIn("run|`ner`", text)
+            self.assertIn("\\|", text)
+            self.assertIn("\\`", text)
+            self.assertEqual(self.model(dest)["job"]["runner"],
+                             "run|`ner` *x*")
+
+
+class MdEscapeTest(unittest.TestCase):
+    """The single Markdown-escaping filter, unit-level (no deps)."""
+
+    def test_escapes_punctuation_and_html(self):
+        out = report.md_escape("a|b *c* _d_ [x](y) `z` <b> ~~/ #h")
+        for frag in ("\\|", "\\*", "\\_", "\\[", "\\]", "\\`",
+                     "&lt;b&gt;", "\\~"):
+            self.assertIn(frag, out)
+        self.assertNotIn("[x](y)", out)
+
+    def test_control_chars_and_newlines_collapse(self):
+        out = report.md_escape("a\nb\tc\x01d")
+        self.assertNotIn("\n", out)
+        self.assertNotIn("\t", out)
+        self.assertIn("a b c d", out)
+
+    def test_leading_list_and_heading_escaped(self):
+        self.assertTrue(report.md_escape("- item").startswith("\\-"))
+        self.assertTrue(report.md_escape("# head").startswith("\\#"))
+        self.assertIn("1\\.", report.md_escape("1. item"))
+        self.assertIn("2\\)", report.md_escape("2) item"))
+
+    def test_backslash_first(self):
+        out = report.md_escape("\\`x`")
+        self.assertTrue(out.startswith("\\\\"))
+
+    def test_none_and_numbers(self):
+        self.assertEqual(report.md_escape(None), "")
+        self.assertEqual(report.md_escape(7), "7")
+
+
+if __name__ == "__main__":
+    unittest.main()
