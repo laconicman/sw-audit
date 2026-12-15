@@ -4,6 +4,7 @@ V&V snapshots in temp dirs - no engine run, no private data."""
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -126,6 +127,30 @@ class ReportReaderTest(unittest.TestCase):
         vav = make_vav(td)
         out, run = make_results(td, dir_digest(vav), **kw)
         return out, vav, run
+
+    def test_standalone_reader_leaves_engine_unchanged(self):
+        """Run directly, as the report's appendix tells a reader to,
+        the tool writes no bytecode cache into a writable engine."""
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td)
+            engine = os.path.join(td, "engine")
+            for d in ("tools", "lib", "schema"):
+                shutil.copytree(
+                    os.path.join(ROOT, d), os.path.join(engine, d),
+                    ignore=shutil.ignore_patterns("__pycache__"))
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("PYTHONDONTWRITEBYTECODE",
+                                "PYTHONPYCACHEPREFIX")}
+            r = subprocess.run(
+                [sys.executable,
+                 os.path.join(engine, "tools", "report_reader.py"),
+                 "--from", out, "--vav", vav],
+                capture_output=True, text=True, timeout=60, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(json.loads(r.stdout), run)
+            caches = [p for p, dirs, _ in os.walk(engine)
+                      if "__pycache__" in dirs]
+            self.assertEqual(caches, [])
 
     def test_ok_run_prints_run_json(self):
         with tempfile.TemporaryDirectory() as td:

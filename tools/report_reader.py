@@ -16,6 +16,12 @@ import re
 import subprocess
 import sys
 
+# run as a script, the tool must leave the engine directory unchanged:
+# no bytecode cache beside the modules it imports (the sw-audit
+# launcher sets PYTHONDONTWRITEBYTECODE for the same reason)
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import record  # noqa: E402
