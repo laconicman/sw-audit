@@ -1078,6 +1078,9 @@ class ReportTest(unittest.TestCase):
         doc = job_doc()
         doc["job"]["runner"] = 7
         texts.append(json.dumps(doc))          # non-string runner
+        doc = job_doc()
+        doc["job"]["runner"] = None
+        texts.append(json.dumps(doc))          # explicit null runner
         texts.append("[1, 2]")                 # top level not object
         texts.append('{"job": {"runner": "a"},'
                      ' "job": {"runner": "b"},'

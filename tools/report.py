@@ -30,6 +30,9 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
+if __name__ == "__main__":  # leave the engine directory unchanged
+    sys.dont_write_bytecode = True
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import accepted_config  # noqa: E402
@@ -656,10 +659,11 @@ def load_job(path, run, source):
             "job description 'job' is not an object")
     facts = {}
     for key in JOB_FACTS:
-        value = job.get(key)
-        if value is None:
+        if key not in job:
             facts[key] = None
-        elif isinstance(value, str) and value:
+            continue
+        value = job[key]
+        if isinstance(value, str) and value:
             facts[key] = value
         else:
             raise record.RecordError(
