@@ -16,6 +16,32 @@ def _local(tag):
     return tag.rsplit("}", 1)[-1]
 
 
+def case_verdict(case):
+    """-> the verdict of one <testcase> element: error > failure >
+    skipped > passed, and exactly one verdict per case however many
+    outcome children it carries. ctest marks DISABLED tests
+    status="disabled" and no outcome child; GoogleTest marks
+    disabled tests status="notrun" (result="suppressed") - none of
+    them ran, so they count as skipped."""
+    has_failure = has_error = has_skipped = False
+    for child in case:
+        kind = _local(child.tag)
+        if kind == "failure":
+            has_failure = True
+        elif kind == "error":
+            has_error = True
+        elif kind == "skipped":
+            has_skipped = True
+    if has_error:
+        return "error"
+    if has_failure:
+        return "failed"
+    if (has_skipped or case.get("status") in ("disabled", "notrun")
+            or case.get("result") == "suppressed"):
+        return "skipped"
+    return "passed"
+
+
 def summarize(path):
     """-> (tests, failures, errors, skipped, rows) of a JUnit report;
     rows are (name, verdict) sorted by name. Raises OSError or
@@ -27,31 +53,7 @@ def summarize(path):
         if _local(case.tag) != "testcase":
             continue
         name = case.get("name") or "?"
-        has_failure = has_error = has_skipped = False
-        for child in case:
-            kind = _local(child.tag)
-            if kind == "failure":
-                has_failure = True
-            elif kind == "error":
-                has_error = True
-            elif kind == "skipped":
-                has_skipped = True
-        # one verdict per case, error > failure > skipped > passed,
-        # and exactly one counter per case however many outcome
-        # children it carries. ctest marks DISABLED tests
-        # status="disabled" and no outcome child; GoogleTest marks
-        # disabled tests status="notrun" (result="suppressed") -
-        # none of them ran, so they count as skipped
-        if has_error:
-            verdict = "error"
-        elif has_failure:
-            verdict = "failed"
-        elif (has_skipped or case.get("status") in ("disabled",
-                                                    "notrun")
-              or case.get("result") == "suppressed"):
-            verdict = "skipped"
-        else:
-            verdict = "passed"
+        verdict = case_verdict(case)
         tests += 1
         if verdict == "error":
             errors += 1

@@ -242,6 +242,74 @@ def read_record(out, step):
     return rec
 
 
+def aggregate(run_id, engine, inputs, step_names, steps, missing):
+    """-> the run.json object of a complete run, built only from the
+    step records already read: the worst verdict (a missing record
+    is ERROR), exit_code, the versions record's tools and the
+    exceptions figure. Pure - cmd_run writes the result."""
+    if missing:
+        verdict = "ERROR"
+    else:
+        # a FINDINGS of a findings-producing step is judged by the
+        # accepted step: in a run that has it, their verdicts do
+        # not count (verdict_rc in lib/common.sh mirrors this)
+        excused = "accepted" in step_names
+        verdict = max(
+            (("OK" if excused and r["verdict"] == "FINDINGS"
+              and r.get("step") in FINDINGS_STEPS
+              else r["verdict"]) for r in steps),
+            key=lambda v: VERDICT_RANK[v], default="OK")
+    if verdict == "ERROR":
+        exit_code = 2
+    elif verdict in ("FAIL", "FINDINGS"):
+        exit_code = 1
+    else:
+        exit_code = 0
+    tools = []
+    for rec in steps:
+        if rec.get("step") == "versions":
+            tools = rec.get("tools", [])
+            break
+    # the run's exceptions, the same figures write_status puts in
+    # status.txt's bracket: accepted findings matched by the
+    # accepted step, tolerated files of the scope step
+    exceptions = {}
+    for rec in steps:
+        metrics = rec.get("metrics")
+        if not isinstance(metrics, dict):
+            continue
+        if rec.get("step") == "accepted":
+            n = metrics.get("accepted")
+            if type(n) is int and n > 0:
+                exceptions["accepted_findings"] = n
+        elif rec.get("step") == "scope":
+            try:
+                t = (metrics["unanalysed"]
+                     - metrics["unanalysed_beyond"]
+                     + metrics["uncovered"]
+                     - metrics["uncovered_beyond"]
+                     + metrics["untested"]
+                     - metrics["untested_beyond"])
+            except KeyError:
+                continue
+            if t > 0:
+                exceptions["scope_tolerated"] = t
+    obj = {
+        "schema": SCHEMA_RUN,
+        "run_id": run_id,
+        "engine": engine,
+        "inputs": inputs,
+        "verdict": verdict,
+        "exit_code": exit_code,
+        "steps": steps,
+        "missing_steps": missing,
+        "tools": tools,
+    }
+    if exceptions:
+        obj["exceptions"] = exceptions
+    return obj
+
+
 def cmd_run(args):
     out = args.out
     for s in args.steps:
@@ -259,70 +327,12 @@ def cmd_run(args):
                 missing.append(s)
             else:
                 steps.append(rec)
-        if missing:
-            verdict = "ERROR"
-        else:
-            # a FINDINGS of a findings-producing step is judged by the
-            # accepted step: in a run that has it, their verdicts do
-            # not count (verdict_rc in lib/common.sh mirrors this)
-            excused = "accepted" in args.steps
-            verdict = max(
-                (("OK" if excused and r["verdict"] == "FINDINGS"
-                  and r.get("step") in FINDINGS_STEPS
-                  else r["verdict"]) for r in steps),
-                key=lambda v: VERDICT_RANK[v], default="OK")
-        if verdict == "ERROR":
-            exit_code = 2
-        elif verdict in ("FAIL", "FINDINGS"):
-            exit_code = 1
-        else:
-            exit_code = 0
-        tools = []
-        for rec in steps:
-            if rec.get("step") == "versions":
-                tools = rec.get("tools", [])
-                break
-        # the run's exceptions, the same figures write_status puts in
-        # status.txt's bracket: accepted findings matched by the
-        # accepted step, tolerated files of the scope step
-        exceptions = {}
-        for rec in steps:
-            metrics = rec.get("metrics")
-            if not isinstance(metrics, dict):
-                continue
-            if rec.get("step") == "accepted":
-                n = metrics.get("accepted")
-                if type(n) is int and n > 0:
-                    exceptions["accepted_findings"] = n
-            elif rec.get("step") == "scope":
-                try:
-                    t = (metrics["unanalysed"]
-                         - metrics["unanalysed_beyond"]
-                         + metrics["uncovered"]
-                         - metrics["uncovered_beyond"]
-                         + metrics["untested"]
-                         - metrics["untested_beyond"])
-                except KeyError:
-                    continue
-                if t > 0:
-                    exceptions["scope_tolerated"] = t
-        obj = {
-            "schema": SCHEMA_RUN,
-            "run_id": run_id,
-            "engine": args.engine,
-            "inputs": inputs,
-            "verdict": verdict,
-            "exit_code": exit_code,
-            "steps": steps,
-            "missing_steps": missing,
-            "tools": tools,
-        }
-        if exceptions:
-            obj["exceptions"] = exceptions
+        obj = aggregate(run_id, args.engine, inputs, args.steps,
+                        steps, missing)
         write_json(os.path.join(out, "run.json"), obj)
         # the engine cross-checks this against the status verdict
         # before sealing --out; stdout carries digits only
-        print(exit_code)
+        print(obj["exit_code"])
     except (RecordError, OSError) as exc:
         return fail(str(exc))
     return 0
