@@ -160,6 +160,21 @@ def _grounds_lines(grounds):
     return out
 
 
+def documents_toml(*entries):
+    """-> documents.toml text for entry dicts: kind, title,
+    revision, date (bare ISO date) and the optional file and ref."""
+    out = ""
+    for e in entries:
+        out += "[[document]]\n"
+        for k in ("kind", "title", "revision"):
+            out += "%s = %s\n" % (k, toml_str(e[k]))
+        out += "date = %s\n" % e["date"]
+        for k in ("file", "ref"):
+            if e.get(k) is not None:
+                out += "%s = %s\n" % (k, toml_str(e[k]))
+    return out
+
+
 def make_vav(td, name="vav", project_name="fixture-project",
              thresholds=True, accepted=None, scope=None,
              legacy=False):
@@ -1268,6 +1283,166 @@ class ReportTest(unittest.TestCase):
             self.assertEqual(
                 gaps["document.tool_passports"]["reason"],
                 "не переданы генератору отчёта")
+
+    def test_documents_render_and_gaps(self):
+        """documents.toml lists the governing documents in file
+        order, hashes a named file, suppresses the approved-plan
+        and bench-justification gaps, and renders the section 3
+        table; output stays byte-identical across renders."""
+        with tempfile.TemporaryDirectory() as td:
+            vav = make_vav(td)
+            os.makedirs(os.path.join(vav, "documents"))
+            write_file(os.path.join(vav, "documents", "plan.txt"),
+                       "plan bytes")
+            write_file(
+                os.path.join(vav, "documents.toml"),
+                documents_toml(
+                    {"kind": "test-specification",
+                     "title": "Spec *v2*", "revision": "ред. 1",
+                     "date": "2026-11-20"},
+                    {"kind": "plan",
+                     "title": "План | верификации",
+                     "revision": "ред. 2", "date": "2026-11-30",
+                     "file": "documents/plan.txt",
+                     "ref": "реестр № 5"},
+                    {"kind": "bench-justification",
+                     "title": "Стенд", "revision": "ред. 1",
+                     "date": "2026-11-25"},
+                    {"kind": "other", "title": "Note",
+                     "revision": "draft", "date": "2026-12-01"}))
+            out, run = make_results(td, dir_digest(vav))
+            dest1 = os.path.join(td, "dest1")
+            dest2 = os.path.join(td, "dest2")
+            r1 = run_report(out, vav, dest1)
+            r2 = run_report(out, vav, dest2)
+            self.assertEqual(r1.returncode, 0, r1.stderr)
+            self.assertEqual(r2.returncode, 0, r2.stderr)
+            for name in ("REPORT.md", "report.json"):
+                with open(os.path.join(dest1, name), "rb") as fh:
+                    a = fh.read()
+                with open(os.path.join(dest2, name), "rb") as fh:
+                    b = fh.read()
+                self.assertEqual(a, b, name)
+            model = self.model(dest1)
+            docs = model["documents"]
+            self.assertEqual([d["kind"] for d in docs],
+                             ["test-specification", "plan",
+                              "bench-justification", "other"])
+            self.assertEqual(docs[0]["title"], "Spec *v2*")
+            self.assertEqual(docs[1]["revision"], "ред. 2")
+            self.assertEqual(docs[1]["date"], "2026-11-30")
+            self.assertEqual(docs[1]["file"], "documents/plan.txt")
+            self.assertEqual(docs[1]["sha256"], sha(b"plan bytes"))
+            self.assertEqual(docs[1]["bytes"], len(b"plan bytes"))
+            self.assertEqual(docs[1]["ref"], "реестр № 5")
+            self.assertIsNone(docs[0]["file"])
+            self.assertIsNone(docs[0]["sha256"])
+            self.assertIsNone(docs[0]["bytes"])
+            fields = {g["field"] for g in model["gaps"]}
+            self.assertNotIn("document.approved_plan", fields)
+            self.assertNotIn("document.bench_justification", fields)
+            text = self.markdown(dest1)
+            self.assertIn("### Документы, по которым проводилась "
+                          "проверка", text)
+            self.assertIn("| Спецификация испытаний | Spec \\*v2\\* | "
+                          "ред. 1 | 2026-11-20 | — | — |", text)
+            self.assertIn("| План верификации | План \\| "
+                          "верификации | ред. 2 | 2026-11-30 | "
+                          "documents/plan.txt<br>sha256: "
+                          + sha(b"plan bytes") + " | реестр № 5 |",
+                          text)
+            self.assertIn("| Обоснование выбора средств и стенда | "
+                          "Стенд | ред. 1 | 2026-11-25 | — | — |",
+                          text)
+            self.assertIn("| Иной документ | Note | draft | "
+                          "2026-12-01 | — | — |", text)
+            self.assertIn("Перечень составлен верификатором и приведён "
+                          "как заявлен", text)
+
+    def test_documents_absent_renders_empty_sentence(self):
+        """No documents.toml: an empty list, the empty-list sentence
+        and both document gaps stay."""
+        with tempfile.TemporaryDirectory() as td:
+            r, out, vav, run, dest = self.render(td)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            model = self.model(dest)
+            self.assertEqual(model["documents"], [])
+            fields = {g["field"] for g in model["gaps"]}
+            self.assertIn("document.approved_plan", fields)
+            self.assertIn("document.bench_justification", fields)
+            text = self.markdown(dest)
+            self.assertIn("Перечень документов, по которым проводилась "
+                          "проверка (план верификации, спецификация "
+                          "испытаний), в снимке настроек не записан.",
+                          text)
+
+    def test_documents_gap_suppression(self):
+        """approved_plan needs BOTH a plan and a test-specification;
+        bench_justification needs a bench-justification."""
+        cases = [
+            # plan alone: both gaps stay
+            ([{"kind": "plan", "title": "t", "revision": "r",
+               "date": "2026-11-30"}],
+             {"document.approved_plan", "document.bench_justification"}),
+            # plan + test-specification: approved_plan goes, bench stays
+            ([{"kind": "plan", "title": "t", "revision": "r",
+               "date": "2026-11-30"},
+              {"kind": "test-specification", "title": "s",
+               "revision": "r", "date": "2026-11-30"}],
+             {"document.bench_justification"}),
+            # test-specification alone: approved_plan stays
+            ([{"kind": "test-specification", "title": "s",
+               "revision": "r", "date": "2026-11-30"}],
+             {"document.approved_plan", "document.bench_justification"}),
+            # bench-justification alone: bench gap goes
+            ([{"kind": "bench-justification", "title": "b",
+               "revision": "r", "date": "2026-11-30"}],
+             {"document.approved_plan"}),
+        ]
+        for entries, expected in cases:
+            with self.subTest(kinds=[e["kind"] for e in entries]), \
+                    tempfile.TemporaryDirectory() as td:
+                vav = make_vav(td)
+                write_file(os.path.join(vav, "documents.toml"),
+                           documents_toml(*entries))
+                out, run = make_results(td, dir_digest(vav))
+                dest = os.path.join(td, "dest")
+                r = run_report(out, vav, dest)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                fields = {g["field"]
+                          for g in self.model(dest)["gaps"]}
+                present = fields & {"document.approved_plan",
+                                    "document.bench_justification"}
+                self.assertEqual(present, expected)
+
+    def test_documents_bad_config_rejected(self):
+        """An invalid documents.toml refuses the report before
+        publish, like the other configs."""
+        with tempfile.TemporaryDirectory() as td:
+            vav = make_vav(td)
+            write_file(os.path.join(vav, "documents.toml"),
+                       '[[document]]\nkind = "plan"\n'
+                       'title = "t"\nrevision = "r"\n'
+                       'date = 2026-11-30\nextra = 1\n')
+            out, run = make_results(td, dir_digest(vav))
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn("documents", r.stderr)
+            self.assertFalse(os.path.exists(dest))
+
+    def test_document_file_under_git_rejected(self):
+        """collect_documents refuses a .git file path even if it
+        reached the collector - the snapshot digest skips .git, so
+        the hash would not be bound to the run."""
+        with tempfile.TemporaryDirectory() as td:
+            vav = make_vav(td)
+            entry = {"kind": "plan", "title": "t", "revision": "r",
+                     "date": "2026-11-30", "file": ".git/plan.pdf",
+                     "ref": None}
+            with self.assertRaises(record.RecordError):
+                report.collect_documents(os.path.realpath(vav),
+                                         [entry])
 
     def test_legacy_configs_render_ne_pisano(self):
         """A pre-grounds snapshot: string scope lists and an

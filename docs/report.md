@@ -19,15 +19,18 @@ the optional `--job`.
 - `SNAPSHOT` is the V&V snapshot the run was bound to. The reader
   hashes every file under it for the directory digest, which must
   equal the recorded `vav` input; `project.toml` (project name
-  only), `policy.toml` and `accepted.toml` are the only files whose
-  *contents* are read, through the producers' own loaders after
+  only), `policy.toml`, `accepted.toml` and `documents.toml` are the
+  only files whose *contents* are read, through the producers' own
+  loaders after
   refusing symlinks and non-regular files. The loaders run in their
   legacy mode: snapshots verified before grounds were required -
   string scope lists, missing decision dates and reasons - still
   read, with the absent grounds as `null`. A `statement` file named
   by a grounds entry is read as text: a regular file inside the
   snapshot with no symlinked component, valid UTF-8, at most 16384
-  bytes, or the render is refused.
+  bytes, or the render is refused. A `documents.toml` `file` entry
+  is hashed instead: its SHA-256 and byte size are recorded, its
+  content is never decoded.
 
 Only verified sources are used: the run's records, the evidence files
 they list (JUnit XML for `test`/`cov`/`san`, `findings/*.jsonl` for
@@ -104,15 +107,23 @@ report-only dependencies the producers never import - and Python
   `{"tool", "file"}` where `file` is `passports/<basename of the
   tool's recorded path>.md` when that file is a regular non-symlink
   file in the snapshot, `null` when absent.
+- `documents` - the `documents.toml` `[[document]]` entries in file
+  order: `kind` (`plan`, `test-specification`,
+  `bench-justification`, `other`), `title`, `revision`, `date`
+  (ISO), `ref`, and `file`/`sha256`/`bytes` (`null` when the entry
+  names no file) - the governing documents as declared by the
+  verifier, listed as given.
 - `evidence[]` - one entry per distinct evidence path: bytes, sha256,
   the steps referring to it and source, sorted by path.
 - `gaps[]` - field, level, subject, state, reason, role, locator.
-  Always present: the approved plan/specification, test values, the
-  bench justification and the signed conclusion are stated as *not
-  provided to the generator* - not as claims of
+  Always present: the test values and the signed conclusion are
+  stated as *not provided to the generator* - not as claims of
   absence - plus every
   recorded missing step, ERROR step and missing detail file. The
-  tool-passports gap is emitted only when a recorded tool has no
+  approved-plan gap is emitted unless `documents.toml` lists both a
+  `plan` and a `test-specification` document, the bench
+  justification gap unless it lists a `bench-justification`, and
+  the tool-passports gap only when a recorded tool has no
   passport (or the run recorded no tools), its reason naming the
   passport-less basenames.
 - `coverage[]` - the `cov` record's lines/branches/functions pairs
