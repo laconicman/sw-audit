@@ -15,7 +15,7 @@
 - Every file in `steps/` starts with a header naming what the step checks, the norm it serves and the evidence files it writes. The norm line follows the grammar checked by `tests/test_norm_citations.py`, and the section heading must equal the one in `norms/gost-r-iec-60880-2010.tsv`. Flag a new step without it, and an English "paraphrase" that claims more than the clause says.
 - A run never uses the network and never installs or builds tools; only `setup/install-tools.sh` may. Flag `curl`, `wget`, `git clone`, `git fetch`, `pip` or `apt` reached from `sw-audit`, `lib/` or `steps/`.
 - No tool version is pinned in the engine; versions are recorded in the run's versions log. Flag version comparisons that silently change behaviour instead of recording or failing.
-- The repository is in English; Russian appears only inside norm citations, `norms/`, the report template `report/`, the report texts in `tools/report.py` and the tests that assert them. Flag names of organisations, products, people, hosts or private repositories anywhere, including fixtures and test data.
+- The repository is in English; Russian appears only inside norm citations, `norms/`, the report template `report/`, the report texts in `tools/report.py` and the tests that assert them. Flag names of organisations, products, people, hosts or private repositories anywhere, including fixtures and test data; the report template may name GitLab Runner, the source of the `--job` launch facts.
 - Require that a limitation discovered or introduced by a change is added to `docs/limitations.md` in the same pull request.
 
 ## Anti-patterns to Flag

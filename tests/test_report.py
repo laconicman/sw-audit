@@ -1363,7 +1363,7 @@ class ReportTest(unittest.TestCase):
             text = self.markdown(dest)
             self.assertIn("runner-01", text)
             self.assertIn(JOB_FACTS["pipeline"], text)
-            self.assertIn("Машина, выполнившая задание", text)
+            self.assertIn("GitLab Runner, выполнивший задание", text)
             self.assertIn("Где выполнена проверка", text)
 
     def test_job_description_rejected(self):

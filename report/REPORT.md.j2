@@ -256,7 +256,7 @@
 |---|---|
 {% if job['pipeline'] %}| Конвейер | {{ job['pipeline']|md }} |
 {% endif %}
-{% if job['runner'] %}| Машина, выполнившая задание | {{ job['runner']|md }} |
+{% if job['runner'] %}| GitLab Runner, выполнивший задание | {{ job['runner']|md }} |
 {% endif %}
 {% if job['started_by'] %}| Учётная запись, от имени которой запущено задание | {{ job['started_by']|md }} |
 {% endif %}
