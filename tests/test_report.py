@@ -1317,13 +1317,21 @@ class ReportTest(unittest.TestCase):
         scope = {"unanalysed": [dict(
             path="src/generated.h", date="2026-12-10",
             reason="grounds", statement="statements/gen.md")]}
-        for kind in ("oversize", "utf8", "symlink"):
+        for kind in ("oversize", "utf8", "symlink", "git"):
             with self.subTest(kind=kind), \
                     tempfile.TemporaryDirectory() as td:
+                if kind == "git":
+                    # .git is outside the snapshot digest
+                    scope["unanalysed"][0]["statement"] = \
+                        ".git/gen.md"
                 vav = make_vav(td, scope=scope)
                 os.makedirs(os.path.join(vav, "statements"))
                 stmt = os.path.join(vav, "statements", "gen.md")
-                if kind == "oversize":
+                if kind == "git":
+                    os.makedirs(os.path.join(vav, ".git"))
+                    write_file(os.path.join(vav, ".git", "gen.md"),
+                               "unbound\n")
+                elif kind == "oversize":
                     write_file(stmt, "x" * (report.STATEMENT_MAX + 1))
                 elif kind == "utf8":
                     with open(stmt, "wb") as fh:
@@ -1489,6 +1497,15 @@ class MdEscapeTest(unittest.TestCase):
     def test_backslash_first(self):
         out = report.md_escape("\\`x`")
         self.assertTrue(out.startswith("\\\\"))
+
+    def test_md_code_span(self):
+        # a code span shows backslashes literally, so nothing is
+        # escaped; the fence outgrows any backtick run inside
+        self.assertEqual(report.md_code("statements/safety_review.md"),
+                         "`statements/safety_review.md`")
+        self.assertEqual(report.md_code("a`b"), "``a`b``")
+        self.assertEqual(report.md_code("`a``"), "``` `a`` ```")
+        self.assertEqual(report.md_code("a\nb"), "`a b`")
 
     def test_none_and_numbers(self):
         self.assertEqual(report.md_escape(None), "")

@@ -115,8 +115,13 @@ def _statement(path, label, value):
     """One grounds statement: a plain relative path like every policy
     path, resolved against the directory of the config file; it must
     exist there as a regular file and neither it nor any path
-    component may be a symlink."""
+    component may be a symlink. A component named .git is refused:
+    the directory digest skips such entries, so the file would be
+    quoted without being bound to the run."""
     rel = _path(path, f"{label}.statement", value)
+    if ".git" in rel.split("/"):
+        _err(path, f"{label}.statement: '{rel}' lies under .git, "
+                   "which the directory digest does not cover")
     base = os.path.dirname(os.path.abspath(path))
     probe = base
     for part in rel.split("/"):
@@ -138,8 +143,9 @@ def grounds(path, label, table, legacy):
     optional non-empty string without control characters;
     statement an optional plain relative path of a regular file
     beside the config with no symlinked component. legacy=True
-    tolerates absent date and reason as None - snapshots verified
-    before grounds were required."""
+    tolerates absent date and reason as None and a reason of spaces
+    only - snapshots verified before grounds were required, when a
+    fuzz exclusion needed just a non-empty reason."""
     out = {"date": None, "reason": None, "ref": None,
            "statement": None}
     if "date" in table:
@@ -151,7 +157,8 @@ def grounds(path, label, table, legacy):
         _err(path, f"{label}.date: required")
     if "reason" in table:
         value = table["reason"]
-        if not isinstance(value, str) or not value.strip():
+        if not isinstance(value, str) or not value \
+                or not (legacy or value.strip()):
             _err(path, f"{label}.reason: must be a non-empty string")
         if any(ord(c) < 32 or ord(c) == 127 for c in value):
             _err(path, f"{label}.reason: contains a control "
@@ -531,6 +538,9 @@ def show(cfg, path):
                 % (i, json.dumps(e["target"]), json.dumps(e["file"]),
                    e["line"], json.dumps(e["reason"] or "")))
     cfg_dir = os.path.dirname(os.path.abspath(path))
+    for i, e in enumerate(excluded):
+        out += (f"criteria.fuzz.excluded[{i}].grounds = "
+                + _grounds_text(e, cfg_dir) + "\n")
     for k in SCOPE_KEYS:
         for e in cfg["scope_entries"][k]:
             out += (f"scope.{k}.{e['path']} = "

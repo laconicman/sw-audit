@@ -319,6 +319,20 @@ class PolicyConfigTest(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("symlink", r.stderr)
 
+    def test_scope_statement_under_git_rejected(self):
+        # the directory digest skips .git, so a statement there
+        # would be quoted without being bound to the run
+        for rel in (".git/why.md", "docs/.git/why.md"):
+            with self.subTest(rel=rel):
+                self.write_file(rel)
+                text = scope_entry(
+                    "unanalysed", "app",
+                    raw='date = 2026-12-15\nreason = "r"\n'
+                        'statement = "%s"\n' % rel)
+                r = self.run_cfg(self.write_toml(text))
+                self.assertEqual(r.returncode, 2)
+                self.assertIn(".git", r.stderr)
+
     def test_scope_statement_path_rejected(self):
         for stmt in ('"../x.md"', '"/abs/x.md"', '"a//b.md"',
                      '"./x.md"', '""'):
@@ -675,6 +689,14 @@ class PolicyConfigTest(unittest.TestCase):
             'criteria.fuzz.excluded[1] = {target = "other", '
             'file = "src/x.c", line = 40, reason = "defensive '
             'branch"}\n', r.stdout)
+        self.assertRegex(
+            r.stdout,
+            r'criteria\.fuzz\.excluded\[0\]\.grounds = 2026-12-14 '
+            r'reason-sha256:[0-9a-f]{12}\n')
+        self.assertRegex(
+            r.stdout,
+            r'criteria\.fuzz\.excluded\[1\]\.grounds = 2026-12-15 '
+            r'reason-sha256:[0-9a-f]{12} ref plan-2\n')
 
     def test_criteria_fuzz_excluded_rejected(self):
         entry = ('[[criteria.fuzz.excluded]]\ntarget = "demo"\n'
@@ -755,6 +777,23 @@ class PolicyConfigTest(unittest.TestCase):
              "statement": None})
         with self.assertRaises(policy_config.ConfigError):
             policy_config.load(path)
+
+    def test_legacy_excluded_blank_reason(self):
+        # before grounds were required an exclusion needed only a
+        # non-empty reason: spaces alone sealed a run, so legacy
+        # reads it; strict mode and an empty reason still refuse
+        text = ('[[criteria.fuzz.excluded]]\ntarget = "a"\n'
+                'file = "src/lib.c"\nline = 12\nreason = "%s"\n')
+        path = self.write_toml(text % " ")
+        cfg = policy_config.load(path, legacy=True)
+        self.assertEqual(
+            cfg["criteria"]["fuzz"]["excluded"][0]["reason"], " ")
+        with self.assertRaises(policy_config.ConfigError):
+            policy_config.load(self.write_toml(
+                text % " " + 'date = 2026-12-15\n'))
+        with self.assertRaises(policy_config.ConfigError):
+            policy_config.load(self.write_toml(text % ""),
+                               legacy=True)
 
     def test_legacy_excluded_missing_date(self):
         # excluded entries keep reason required in legacy; a missing

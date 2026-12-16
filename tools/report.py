@@ -100,6 +100,19 @@ def md_escape(value):
     return s
 
 
+def md_code(value):
+    """A Markdown code span for a dynamic string: nothing is
+    backslash-escaped, because a code span shows backslashes
+    literally; control characters collapse to a space and the
+    delimiter is one backtick longer than any run inside."""
+    s = "" if value is None else str(value)
+    s = re.sub(r"[\x00-\x1f\x7f\u2028\u2029]+", " ", s)
+    fence = "`" * (max((len(m) for m in re.findall(r"`+", s)),
+                       default=0) + 1)
+    pad = " " if s[:1] == "`" or s[-1:] == "`" else ""
+    return f"{fence}{pad}{s}{pad}{fence}"
+
+
 def _local(tag):
     return tag.rsplit("}", 1)[-1]
 
@@ -636,6 +649,7 @@ def render(model):
         autoescape=False, trim_blocks=True, lstrip_blocks=True,
         keep_trailing_newline=True)
     env.filters["md"] = md_escape
+    env.filters["code"] = md_code
     return env.get_template(TEMPLATE_NAME).render(model)
 
 
@@ -723,7 +737,12 @@ def statement_text(vav_real, rel):
     verified snapshot: a regular file with no symlinked component,
     resolving inside the snapshot, valid UTF-8, at most 16384 bytes.
     Anything else is a RecordError - the report refuses rather than
-    guesses."""
+    guesses. A component named .git is refused: the snapshot digest
+    skips such entries."""
+    if ".git" in rel.split("/"):
+        raise record.RecordError(
+            f"statement {rel} lies under .git, which the snapshot "
+            "digest does not cover")
     base = os.path.realpath(vav_real)
     probe = base
     for part in rel.split("/"):
