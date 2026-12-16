@@ -69,6 +69,15 @@ FINDING_KEYS = ("fingerprint", "tool", "rule", "file", "line", "col",
                 "message")
 FINDING_FP = re.compile(r"[0-9a-f]{32}")
 COVERAGE_KEYS = ("lines", "branches", "functions")
+# the criteria step's evidence carries the per-metric verdicts its
+# record metrics only count: 'coverage <key>: C/T (P.PP %),
+# criterion >= T %: not met'; the threshold prints through
+# policy_config._num, whose repr can be exponent form (1e-05)
+CRITERIA_SUMMARY = "logs/criteria-summary.txt"
+CRITERIA_UNMET_RE = re.compile(
+    r"^coverage (lines|branches|functions): (\d+)/(\d+) "
+    r"\([^()]*\), criterion >= "
+    r"([0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?) %: not met$")
 # the launch facts a --job description may carry, and the commit
 # bindings that tie it to the run
 JOB_FACTS = ("image", "pipeline", "source", "started_by", "runner")
@@ -523,6 +532,133 @@ def collect_findings(results, run, accepted_entries,
     return findings, gaps, counts
 
 
+def criteria_unmet(results, run):
+    """-> the criteria step's per-metric unmet outcomes in summary
+    order: the record metrics are aggregate counts only, so the
+    per-metric outcome lives in the step's own
+    criteria-summary.txt, parsed for its 'not met' lines. [] when
+    the step did not FAIL or the evidence carries no such line."""
+    rec = step_records(run).get("criteria")
+    if rec is None or rec.get("verdict") != "FAIL":
+        return []
+    if CRITERIA_SUMMARY not in step_evidence(rec):
+        return []
+    path = os.path.join(results, CRITERIA_SUMMARY)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except OSError as exc:
+        raise record.RecordError(
+            f"cannot read criteria summary: {exc}")
+    out = []
+    for line in lines:
+        m = CRITERIA_UNMET_RE.match(line)
+        if m:
+            out.append({"metric": m.group(1),
+                        "covered": int(m.group(2)),
+                        "total": int(m.group(3)),
+                        "threshold": m.group(4)})
+    return out
+
+
+def collect_open_items(results, run, cases, findings):
+    """-> open_items[]: what section 2 must name - JUnit cases that
+    neither passed nor were skipped, known defects matched this
+    run, unmet coverage criteria, scope files beyond the
+    allowances and findings still without a verifier decision,
+    then one generic item per recorded step whose verdict is not
+    OK and per declared missing step that no specific kind already
+    names. Kinds come in the fixed order test_failed, known_defect,
+    criterion_unmet, scope_excess, new_findings, step_not_ok,
+    step_missing; ids З-1, З-2, ... are assigned in that order.
+    Every field is text-independent."""
+    items = []
+    for step in ("test", "cov", "san"):
+        for c in cases:
+            if c["step"] == step \
+                    and c["status"] not in ("passed", "skipped"):
+                items.append({"kind": "test_failed", "step": step,
+                              "name": c["name"],
+                              "status": c["status"],
+                              "locator": c["locator"]})
+    for f in findings:
+        if f.get("decision") == "defect":
+            items.append({"kind": "known_defect",
+                          "tool": f["tool"], "rule": f["rule"],
+                          "file": f["file"],
+                          "fingerprint": f["fingerprint"],
+                          "reason": f["reason"],
+                          "date": f.get("date")})
+    for u in criteria_unmet(results, run):
+        items.append({"kind": "criterion_unmet", **u})
+    recs = step_records(run)
+    scope_metrics = (recs.get("scope") or {}).get("metrics")
+    if isinstance(scope_metrics, dict):
+        counts = {}
+        for k in ("unanalysed", "uncovered", "untested"):
+            v = scope_metrics.get(k + "_beyond")
+            counts[k] = v if type(v) is int and v > 0 else 0
+        if any(counts.values()):
+            items.append({"kind": "scope_excess", **counts})
+    acc_rec = recs.get("accepted")
+    evaluated = acc_rec is not None \
+        and acc_rec.get("verdict") in ("OK", "FINDINGS")
+    new = None
+    if evaluated:
+        metrics = acc_rec.get("metrics") or {}
+        if type(metrics.get("new")) is int:
+            new = metrics["new"]
+    if new is None:
+        new = sum(1 for f in findings if "decision" not in f)
+    if new > 0:
+        items.append({"kind": "new_findings", "count": new})
+    # the invariant pass: a step is covered when a specific kind
+    # already names it - a failed case of test/cov/san, an unmet
+    # criterion of criteria, a scope_excess of scope, or its
+    # findings accounted for: a FINDINGS findings step is covered
+    # when the accepted step evaluated (each finding is then
+    # accepted, new or a known defect) or, without that evaluation,
+    # when a new_findings item exists; an accepted FINDINGS is
+    # covered by new/defect items unless stale entries remain.
+    # Every other non-OK step and every missing step gets its
+    # generic item.
+    covered = set()
+    for it in items:
+        if it["kind"] == "test_failed":
+            covered.add(it["step"])
+        elif it["kind"] == "criterion_unmet":
+            covered.add("criteria")
+        elif it["kind"] == "scope_excess":
+            covered.add("scope")
+    findings_named = any(i["kind"] in ("new_findings", "known_defect")
+                         for i in items)
+    findings_covered = evaluated or any(
+        i["kind"] == "new_findings" for i in items)
+    acc_metrics = (acc_rec or {}).get("metrics")
+    stale = acc_metrics.get("stale") \
+        if isinstance(acc_metrics, dict) else None
+    stale_positive = type(stale) is int and stale > 0
+    for rec in run["steps"]:
+        step = rec.get("step")
+        verdict = rec.get("verdict")
+        if verdict == "OK" or step in covered:
+            continue
+        if step in record.FINDINGS_STEPS and verdict == "FINDINGS" \
+                and findings_covered:
+            continue
+        if step == "accepted" and verdict == "FINDINGS" \
+                and findings_named and not stale_positive:
+            continue
+        items.append({"kind": "step_not_ok", "step": step,
+                      "verdict": verdict,
+                      "detail": rec.get("detail") or None})
+    for step in run["missing_steps"]:
+        items.append({"kind": "step_missing", "step": step})
+    for i, item in enumerate(items, 1):
+        item["id"] = "З-%d" % i
+    return items
+
+
 def collect_evidence(run):
     """-> evidence[] of the model: one entry per distinct relative
     path with bytes, sha256 and the steps referring to it in
@@ -937,6 +1073,8 @@ def build_model(results_real, vav_real, run, job_path=None):
         "criteria_grounds": criteria_grounds,
         "passports": passports,
         "documents": collect_documents(vav_real, documents),
+        "open_items": collect_open_items(results_real, run,
+                                         cases, findings),
         "finding_counts": finding_counts,
         "project": project,
         "job": (load_job(job_path, run, source)

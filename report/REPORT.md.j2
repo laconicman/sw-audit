@@ -85,6 +85,10 @@
                        'bench-justification': 'Обоснование выбора '
                                                'средств и стенда',
                        'other': 'Иной документ'} -%}
+{%- set TEST_BUILD_RU = {'test': 'Release',
+                         'cov': 'сборка для измерения покрытия '
+                                'кода тестами',
+                         'san': 'сборка с санитайзерами'} -%}
 {%- set run = results[0] -%}
 {%- set src = sources[0] -%}
 {%- set BY_NAME = {} -%}
@@ -176,6 +180,43 @@
 | {{ label|md }} | {{ CASE_STATUS.get(g['steps'].get('test'), 'нет записи')|md }} | {{ CASE_STATUS.get(g['steps'].get('cov'), 'нет записи')|md }} | {{ CASE_STATUS.get(g['steps'].get('san'), 'нет записи')|md }} |
 {% endfor %}
 {% endmacro %}
+{#- the "beyond the allowances" counts of a scope_excess item as
+    "kind: count" pairs, zero counts skipped -#}
+{%- macro scope_excess_text(item) -%}
+{%- set parts = [] -%}
+{%- for k in ['unanalysed', 'uncovered', 'untested'] -%}
+{%-   if item[k] -%}{%- set _ = parts.append(SCOPE_KIND_RU[k] ~ ': ' ~ item[k]) -%}{%- endif -%}
+{%- endfor -%}
+{{- parts|join('; ') -}}
+{%- endmacro -%}
+{#- open_items[] of section 2: the remark text per kind; names and
+    paths render as code spans through the code filter -#}
+{%- macro open_text(item) -%}
+{%- if item['kind'] == 'test_failed' -%}
+Тест {{ item['name']|code }} {{ 'не пройден' if item['status'] == 'failed' else 'завершился ошибкой' }} ({{ TEST_BUILD_RU.get(item['step'], item['step'])|md }})
+{%- elif item['kind'] == 'known_defect' -%}
+Известный дефект: {{ item['rule']|code }}, {{ item['file']|code }}, отпечаток {{ (item['fingerprint'][:12] ~ '…')|code }} — {{ item['reason']|md }}
+{%- elif item['kind'] == 'criterion_unmet' -%}
+Критерий покрытия не выполнен: {{ COVERAGE_RU.get(item['metric'], item['metric'])|md }} {{ item['covered'] }} из {{ item['total'] }} при требуемых не менее {{ item['threshold'] }} %
+{%- elif item['kind'] == 'scope_excess' -%}
+Не охвачено сверх согласованных изъятий: {{ scope_excess_text(item) }}
+{%- elif item['kind'] == 'new_findings' -%}
+Новых находок без решения верификатора: {{ item['count'] }}
+{%- elif item['kind'] == 'step_not_ok' -%}
+Проверка «{{ TITLES.get(item['step'], item['step'])|md }}» завершилась с итогом {{ item['verdict']|md }}{% if item.get('detail') %}: {{ item['detail']|code }}{% endif %}
+{%- elif item['kind'] == 'step_missing' -%}
+Запись проверки «{{ TITLES.get(item['step'], item['step'])|md }}» отсутствует
+{%- endif -%}
+{%- endmacro -%}
+{%- macro open_where(item) -%}
+{%- if item['kind'] == 'test_failed' -%}раздел 6 «Результаты»
+{%- elif item['kind'] in ('known_defect', 'new_findings') -%}раздел 7 «Находки и их разбор»
+{%- elif item['kind'] == 'criterion_unmet' -%}раздел 8 «Покрытие кода тестами»
+{%- elif item['kind'] == 'scope_excess' -%}раздел 5 «Критерии приемки и методы»
+{%- elif item['kind'] == 'step_not_ok' -%}раздел 6 «Результаты»
+{%- elif item['kind'] == 'step_missing' -%}раздел 10 «Ограничения и непроверенное»
+{%- endif -%}
+{%- endmacro -%}
 # Отчёт о проверке ПО {{ (project or 'не указано')|md }}
 
 **Основная проверка · Проект отчёта, не утверждён**
@@ -196,7 +237,7 @@
 
 Итог автоматизированной проверки `sw-audit` — **{{ run['verdict']|md }}**{% if run['verdict'] == 'OK' and run.get('exceptions') %} (с исключениями){% endif %}.
 
-Пройдено тестов: {% for step, label in [('test', 'Release'), ('cov', 'сборка для измерения покрытия кода тестами'), ('san', 'сборка с санитайзерами')] %}{% set rows = cases|selectattr('step', 'equalto', step)|list %}{{ label }} — {% if rows %}{{ rows|selectattr('status', 'equalto', 'passed')|list|length }} из {{ rows|length }}{% else %}нет данных{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}.
+Пройдено тестов: {% for step, label in TEST_BUILD_RU.items() %}{% set rows = cases|selectattr('step', 'equalto', step)|list %}{{ label }} — {% if rows %}{{ rows|selectattr('status', 'equalto', 'passed')|list|length }} из {{ rows|length }}{% else %}нет данных{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}.
 
 {% if failed_titles %}
 Не пройдены проверки: {{ failed_titles|join(', ') }}.
@@ -215,6 +256,18 @@
 {% if 'scope_tolerated' in run['exceptions'] %}
 Изъятия перечислены в разделе 5 «Критерии приемки и методы».
 {% endif %}
+{% endif %}
+
+### Открытые замечания
+
+{% if open_items %}
+| № | Замечание | Где смотреть |
+|---|---|---|
+{% for item in open_items %}
+| {{ item['id']|md }} | {{ open_text(item) }} | {{ open_where(item) }} |
+{% endfor %}
+{% else %}
+Открытых замечаний по результатам автоматизированной проверки нет.
 {% endif %}
 
 Полнота свидетельств для вывода о соответствии не установлена. Необходимые дополнения перечислены в разделе 10 «Ограничения и непроверенное».
@@ -491,6 +544,9 @@
 - Оператору: проверить запись шага «{{ TITLES.get(g['subject'], g['subject'])|md }}» — файл протокола не найден в свидетельствах.
 {% endif %}
 {% endfor %}
+{% if open_items %}
+- Группе верификации: принять и записать решение по каждому открытому замечанию из раздела 2 «Заключение».
+{% endif %}
 
 ## Приложение А. Реестр артефактов
 
