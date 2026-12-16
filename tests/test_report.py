@@ -396,6 +396,50 @@ def refresh_step(out, step):
     record.write_json(run_path, run)
 
 
+def set_evidence(out, step, rel):
+    """Give a step record an evidence entry for rel - the file must
+    already exist under out - mirroring the record into run.json's
+    embedded steps."""
+    full = os.path.join(out, rel)
+    with open(full, "rb") as fh:
+        data = fh.read()
+    entry = {"path": rel,
+             "sha256": hashlib.sha256(data).hexdigest(),
+             "bytes": len(data)}
+    rec_path = os.path.join(out, "records", step + ".json")
+    with open(rec_path, encoding="utf-8") as fh:
+        rec = json.load(fh)
+    rec["evidence"] = [e for e in rec.get("evidence", [])
+                       if e["path"] != rel] + [entry]
+    record.write_json(rec_path, rec)
+    run_path = os.path.join(out, "run.json")
+    with open(run_path, encoding="utf-8") as fh:
+        run = json.load(fh)
+    for i, embedded in enumerate(run["steps"]):
+        if embedded["step"] == step:
+            run["steps"][i] = rec
+    record.write_json(run_path, run)
+
+
+def reaggregate(out):
+    """Rebuild run.json's aggregate from the step records after a
+    test mutated metrics or evidence - the reader recomputes it and
+    refuses a stale copy."""
+    recs = {}
+    for step in STATUS_STEP_NAMES:
+        path = os.path.join(out, "records", step + ".json")
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as fh:
+                recs[step] = json.load(fh)
+    run_path = os.path.join(out, "run.json")
+    with open(run_path, encoding="utf-8") as fh:
+        run = json.load(fh)
+    steps = [recs[s] for s in STATUS_STEP_NAMES if s in recs]
+    record.write_json(run_path, record.aggregate(
+        run["run_id"], run["engine"], run["inputs"],
+        STATUS_STEP_NAMES, steps, run["missing_steps"]))
+
+
 def set_junit(out, step, xml):
     """Replace a JUnit step's report, re-hash its evidence and set
     the record's metrics to the document's own totals."""
@@ -1456,6 +1500,370 @@ class ReportTest(unittest.TestCase):
                           "Сведения о предыдущих запусках и о том, "
                           "что проверялось повторно и почему, "
                           "генератору отчёта не переданы.", text)
+
+    def test_open_items_render(self):
+        """Section 2 names every open item in the fixed kind order
+        with З-N ids: failed and errored cases, a known defect,
+        per-metric unmet criteria, scope excess and new findings."""
+        defect_fp = "3" * 32  # the tidy finding row
+        summary = ("criteria summary\n"
+                   "coverage lines: 90/100 (90.00 %), criterion >= "
+                   "95 %: not met\n"
+                   "coverage branches: 40/80 (50.00 %), criterion >= "
+                   "60 %: not met\n"
+                   "coverage functions: 8/10 (80.00 %), criterion >= "
+                   "80 %: met\n"
+                   "criteria set: 3, met: 1, not met: 2\n")
+        with tempfile.TemporaryDirectory() as td:
+            vav = make_vav(td, accepted=[
+                (defect_fp, "tidy", "modernize-use-nullptr",
+                 "src/c.c", "defect", "known crash on reset")])
+            out, run = make_results(
+                td, dir_digest(vav), rich=True,
+                verdicts={"criteria": "FAIL", "scope": "ERROR"},
+                accepted_metrics={"findings": 4, "new": 3,
+                                  "accepted": 0, "known_defects": 1,
+                                  "stale": 0})
+            write_file(os.path.join(out, "logs",
+                                    "criteria-summary.txt"), summary)
+            set_evidence(out, "criteria", "logs/criteria-summary.txt")
+            set_step_metrics(out, "scope", {
+                "tree_files": 12, "unanalysed": 3, "uncovered": 1,
+                "untested": 0, "unanalysed_beyond": 2,
+                "uncovered_beyond": 1, "untested_beyond": 0})
+            reaggregate(out)
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            model = self.model(dest)
+            items = model["open_items"]
+            self.assertEqual([i["kind"] for i in items], [
+                "test_failed", "test_failed", "test_failed",
+                "known_defect",
+                "criterion_unmet", "criterion_unmet",
+                "scope_excess", "new_findings"])
+            self.assertEqual([i["id"] for i in items],
+                             ["З-%d" % n for n in range(1, 9)])
+            self.assertEqual(items[0], {
+                "id": "З-1", "kind": "test_failed", "step": "test",
+                "name": "test_b", "status": "failed",
+                "locator": "tests/unit.xml#testcase[2]"})
+            self.assertEqual(items[1]["name"], "test_c")
+            self.assertEqual(items[1]["status"], "error")
+            self.assertEqual(items[2], {
+                "id": "З-3", "kind": "test_failed", "step": "san",
+                "name": "test_a", "status": "failed",
+                "locator": "tests/san.xml#testcase[1]"})
+            self.assertEqual(items[3], {
+                "id": "З-4", "kind": "known_defect", "tool": "tidy",
+                "rule": "modernize-use-nullptr", "file": "src/c.c",
+                "fingerprint": defect_fp,
+                "reason": "known crash on reset",
+                "date": "2026-12-15"})
+            self.assertEqual(items[4], {
+                "id": "З-5", "kind": "criterion_unmet",
+                "metric": "lines", "covered": 90, "total": 100,
+                "threshold": "95"})
+            self.assertEqual(items[5]["metric"], "branches")
+            self.assertEqual(items[6], {
+                "id": "З-7", "kind": "scope_excess",
+                "unanalysed": 2, "uncovered": 1, "untested": 0})
+            self.assertEqual(items[7], {
+                "id": "З-8", "kind": "new_findings", "count": 3})
+            text = self.markdown(dest)
+            self.assertIn("### Открытые замечания", text)
+            for row in (
+                    "| З-1 | Тест `test_b` не пройден (Release) | "
+                    "раздел 6 «Результаты» |",
+                    "| З-2 | Тест `test_c` завершился ошибкой "
+                    "(Release) | раздел 6 «Результаты» |",
+                    "| З-3 | Тест `test_a` не пройден (сборка с "
+                    "санитайзерами) | раздел 6 «Результаты» |",
+                    "| З-4 | Известный дефект: `modernize-"
+                    "use-nullptr`, `src/c.c`, отпечаток "
+                    "`333333333333…` — known crash on reset | "
+                    "раздел 7 «Находки и их разбор» |",
+                    "| З-5 | Критерий покрытия не выполнен: строки "
+                    "90 из 100 при требуемых не менее 95 % | "
+                    "раздел 8 «Покрытие кода тестами» |",
+                    "| З-6 | Критерий покрытия не выполнен: ветви "
+                    "40 из 80 при требуемых не менее 60 % | "
+                    "раздел 8 «Покрытие кода тестами» |",
+                    "| З-7 | Не охвачено сверх согласованных "
+                    "изъятий: статический анализ: 2; покрытие кода "
+                    "тестами: 1 | раздел 5 «Критерии приемки и "
+                    "методы» |",
+                    "| З-8 | Новых находок без решения верификатора: "
+                    "3 | раздел 7 «Находки и их разбор» |"):
+                self.assertIn(row, text)
+            self.assertIn("- Группе верификации: принять и записать "
+                          "решение по каждому открытому замечанию из "
+                          "раздела 2 «Заключение».", text)
+
+    def clean_run(self, td, verdicts=None, missing=(),
+                  accepted_metrics=None):
+        """-> (out, vav, run) of a fixture with no open items of
+        the specific kinds: all-pass JUnit, every finding decided
+        false-positive, criteria OK, scope clean."""
+        pass_cases = {"test": [("test_a", "test_a", "run", None)],
+                      "cov": [("test_a", "test_a", "run", None)],
+                      "san": [("test_a", "test_a", "run", None)]}
+        specs = [("1" * 32, "gcc", "compiler-warning", "src/a.c"),
+                 ("2" * 32, "cppcheck", "unusedFunction", "src/b.c"),
+                 ("3" * 32, "tidy", "modernize-use-nullptr",
+                  "src/c.c"),
+                 ("4" * 32, "fuzz-replay",
+                  "asan:heap-buffer-overflow", "src/d.c")]
+        accepted = [(fp, tool, rule, file, "false-positive",
+                     "not a defect")
+                    for fp, tool, rule, file in specs]
+        vav = make_vav(td, accepted=accepted)
+        out, run = make_results(
+            td, dir_digest(vav), rich=True,
+            verdicts=verdicts or {}, missing=list(missing),
+            accepted_metrics=accepted_metrics or {
+                "findings": 4, "new": 0, "accepted": 4,
+                "known_defects": 0, "stale": 0})
+        for step, cases in pass_cases.items():
+            if step not in missing:
+                set_junit(out, step, junit_xml(cases))
+        return out, vav, run
+
+    def test_open_items_empty(self):
+        """A clean run: no failed cases, no defect decisions, no
+        unmet criteria, no scope excess, no new findings - the
+        empty sentence renders and section 11 stays silent."""
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.clean_run(td)
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(self.model(dest)["open_items"], [])
+            text = self.markdown(dest)
+            self.assertIn("Открытых замечаний по результатам "
+                          "автоматизированной проверки нет.", text)
+            self.assertNotIn("принять и записать решение по каждому "
+                             "открытому замечанию", text)
+
+    def test_open_items_criterion_fallback(self):
+        """A FAIL criteria verdict whose evidence carries no
+        per-metric outcome falls through to the generic step item -
+        no bare criterion_unmet kind exists anymore."""
+        with tempfile.TemporaryDirectory() as td:
+            r, out, vav, run, dest = self.render(
+                td, rich=True, verdicts={"criteria": "FAIL"})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            items = [i for i in self.model(dest)["open_items"]
+                     if i.get("step") == "criteria"]
+            self.assertEqual(len(items), 1)
+            self.assertEqual(items[0]["kind"], "step_not_ok")
+            self.assertEqual(items[0]["verdict"], "FAIL")
+            self.assertIsNone(items[0]["detail"])
+            self.assertNotIn("metric", items[0])
+            text = self.markdown(dest)
+            self.assertIn("Проверка «Критерии приемки» завершилась "
+                          "с итогом FAIL", text)
+            self.assertIn("раздел 6 «Результаты»", text)
+            self.assertNotIn("Критерии покрытия не выполнены", text)
+
+    def test_open_items_step_not_ok_cases(self):
+        """Every non-OK step no specific kind covers gets one
+        generic step_not_ok item and the empty sentence is gone."""
+        for verdicts, step, verdict in [
+                ({"symbols": "FINDINGS"}, "symbols", "FINDINGS"),
+                ({"criteria": "ERROR"}, "criteria", "ERROR"),
+                ({"scope": "ERROR"}, "scope", "ERROR"),
+                ({"build": "FAIL"}, "build", "FAIL")]:
+            with self.subTest(step=step, verdict=verdict), \
+                    tempfile.TemporaryDirectory() as td:
+                out, vav, run = self.clean_run(td, verdicts=verdicts)
+                if step == "scope":
+                    # an ERROR scope record may carry no metrics
+                    rec_path = os.path.join(out, "records",
+                                            "scope.json")
+                    with open(rec_path, encoding="utf-8") as fh:
+                        rec = json.load(fh)
+                    rec.pop("metrics", None)
+                    record.write_json(rec_path, rec)
+                    reaggregate(out)
+                dest = os.path.join(td, "dest")
+                r = run_report(out, vav, dest)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                items = [i for i in self.model(dest)["open_items"]
+                         if i.get("step") == step]
+                self.assertEqual(len(items), 1, items)
+                self.assertEqual(items[0]["kind"], "step_not_ok")
+                self.assertEqual(items[0]["verdict"], verdict)
+                text = self.markdown(dest)
+                self.assertNotIn(
+                    "Открытых замечаний по результатам "
+                    "автоматизированной проверки нет.", text)
+
+    def test_open_items_accepted_stale_only(self):
+        """accepted FINDINGS driven by stale entries alone - no new
+        findings, no known defects - still names the step."""
+        specs = [("1" * 32, "gcc", "compiler-warning", "src/a.c"),
+                 ("2" * 32, "cppcheck", "unusedFunction", "src/b.c"),
+                 ("3" * 32, "tidy", "modernize-use-nullptr",
+                  "src/c.c"),
+                 ("4" * 32, "fuzz-replay",
+                  "asan:heap-buffer-overflow", "src/d.c"),
+                 ("9" * 32, "tidy", "stale-rule", "src/none.c")]
+        accepted = [(fp, tool, rule, file, "false-positive",
+                     "not a defect")
+                    for fp, tool, rule, file in specs]
+        pass_cases = {"test": [("test_a", "test_a", "run", None)],
+                      "cov": [("test_a", "test_a", "run", None)],
+                      "san": [("test_a", "test_a", "run", None)]}
+        with tempfile.TemporaryDirectory() as td:
+            vav = make_vav(td, accepted=accepted)
+            out, run = make_results(
+                td, dir_digest(vav), rich=True,
+                verdicts={"accepted": "FINDINGS"},
+                accepted_metrics={"findings": 4, "new": 0,
+                                  "accepted": 4, "known_defects": 0,
+                                  "stale": 1})
+            for step, cases in pass_cases.items():
+                set_junit(out, step, junit_xml(cases))
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            items = self.model(dest)["open_items"]
+            self.assertEqual([i["kind"] for i in items],
+                             ["step_not_ok"])
+            self.assertEqual(items[0]["step"], "accepted")
+            self.assertEqual(items[0]["verdict"], "FINDINGS")
+            text = self.markdown(dest)
+            self.assertIn("Проверка «Сопоставление с решениями "
+                          "верификатора» завершилась с итогом "
+                          "FINDINGS", text)
+            self.assertIn("раздел 6 «Результаты»", text)
+
+    def test_open_items_findings_steps_all_accepted(self):
+        """FINDINGS of every findings-producing step whose findings
+        the accepted step decided (all false-positive here) is an
+        OK-with-exceptions run: no open items, empty sentence."""
+        verdicts = {s: "FINDINGS" for s in record.FINDINGS_STEPS}
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.clean_run(td, verdicts=verdicts)
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(self.model(dest)["open_items"], [])
+            text = self.markdown(dest)
+            self.assertIn("Открытых замечаний по результатам "
+                          "автоматизированной проверки нет.", text)
+            self.assertNotIn("принять и записать решение по каждому "
+                             "открытому замечанию", text)
+
+    def test_open_items_findings_step_accepted_unevaluated(self):
+        """A FINDINGS findings step is still covered without an
+        accepted evaluation when a new_findings item names the
+        undecided findings; the unevaluated accepted step itself
+        gets step_not_ok."""
+        am = {"findings": 4, "new": 4, "accepted": 0,
+              "known_defects": 0, "stale": 0}
+        verdicts = {"cppcheck": "FINDINGS", "accepted": "ERROR"}
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.clean_run(
+                td, verdicts=verdicts, accepted_metrics=am)
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            items = self.model(dest)["open_items"]
+            self.assertEqual([i["kind"] for i in items],
+                             ["new_findings", "step_not_ok"])
+            self.assertEqual(items[0]["count"], 4)
+            self.assertEqual(items[1]["step"], "accepted")
+            self.assertEqual(items[1]["verdict"], "ERROR")
+            self.assertFalse(any(i.get("step") == "cppcheck"
+                                 for i in items), items)
+
+    def test_open_items_step_missing(self):
+        """A declared missing step gets a step_missing item pointing
+        to section 10."""
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.clean_run(td, missing=["cov"])
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            items = self.model(dest)["open_items"]
+            self.assertEqual(items, [
+                {"id": "З-1", "kind": "step_missing", "step": "cov"}])
+            text = self.markdown(dest)
+            self.assertIn("Запись проверки «Покрытие кода тестами» "
+                          "отсутствует", text)
+            self.assertIn("раздел 10 «Ограничения и непроверенное»",
+                          text)
+            self.assertNotIn(
+                "Открытых замечаний по результатам "
+                "автоматизированной проверки нет.", text)
+
+    def test_open_items_names_every_non_ok_step(self):
+        """Invariant: a recorded non-OK verdict or a missing step is
+        always named by at least one open item."""
+        for step in STATUS_STEP_NAMES:
+            with self.subTest(step=step), \
+                    tempfile.TemporaryDirectory() as td:
+                # an unevaluated accepted step attaches no
+                # decisions: every finding stays new
+                am = {"findings": 4, "new": 4, "accepted": 0,
+                      "known_defects": 0, "stale": 0} \
+                    if step == "accepted" else None
+                out, vav, run = self.clean_run(
+                    td, verdicts={step: "ERROR"},
+                    accepted_metrics=am)
+                dest = os.path.join(td, "dest")
+                r = run_report(out, vav, dest)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                model = self.model(dest)
+                items = model["open_items"]
+                self.assertTrue(items, step)
+                self.assertTrue(
+                    any(i.get("step") == step for i in items),
+                    f"{step}: {items}")
+                text = self.markdown(dest)
+                self.assertNotIn(
+                    "Открытых замечаний по результатам "
+                    "автоматизированной проверки нет.", text)
+        for step in ("cov", "san"):
+            with self.subTest(missing=step), \
+                    tempfile.TemporaryDirectory() as td:
+                out, vav, run = self.clean_run(td, missing=[step])
+                dest = os.path.join(td, "dest")
+                r = run_report(out, vav, dest)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                items = self.model(dest)["open_items"]
+                self.assertTrue(
+                    any(i.get("step") == step for i in items),
+                    f"missing {step}: {items}")
+
+    def test_open_items_criterion_exponent_threshold(self):
+        """policy_config._num prints a tiny threshold in exponent
+        form (1e-05); the summary line still parses into an item."""
+        summary = ("criteria summary\n"
+                   "coverage lines: 0/100 (0.00 %), criterion >= "
+                   "1e-05 %: not met\n"
+                   "criteria set: 1, met: 0, not met: 1\n")
+        with tempfile.TemporaryDirectory() as td:
+            r, out, vav, run, dest = self.render(
+                td, rich=True, verdicts={"criteria": "FAIL"})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            write_file(os.path.join(out, "logs",
+                                    "criteria-summary.txt"), summary)
+            set_evidence(out, "criteria", "logs/criteria-summary.txt")
+            dest2 = os.path.join(td, "dest2")
+            r = run_report(out, vav, dest2)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            items = [i for i in self.model(dest2)["open_items"]
+                     if i["kind"] == "criterion_unmet"]
+            self.assertEqual(items, [{
+                "id": items[0]["id"], "kind": "criterion_unmet",
+                "metric": "lines", "covered": 0, "total": 100,
+                "threshold": "1e-05"}])
+            text = self.markdown(dest2)
+            self.assertIn("строки 0 из 100 при требуемых не менее "
+                          "1e-05 %", text)
 
     def test_legacy_configs_render_ne_pisano(self):
         """A pre-grounds snapshot: string scope lists and an

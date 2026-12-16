@@ -113,6 +113,32 @@ report-only dependencies the producers never import - and Python
   (ISO), `ref`, and `file`/`sha256`/`bytes` (`null` when the entry
   names no file) - the governing documents as declared by the
   verifier, listed as given.
+- `open_items[]` - what section 2 names as still open, ids `З-1`,
+  `З-2`, ... in the fixed kind order: `test_failed` (one per JUnit
+  case of the test/cov/san steps whose status is neither passed
+  nor skipped - `step`, `name`, `status`, `locator`),
+  `known_defect` (one per finding the accepted list decided
+  `defect` this run - `tool`, `rule`, `file`, `fingerprint`,
+  `reason`, `date`), `criterion_unmet` (one per `not met` line of
+  the criteria step's `logs/criteria-summary.txt` evidence -
+  `metric`, `covered`, `total`, `threshold`), `scope_excess` (one
+  when the scope record's `*_beyond` metrics are positive - the
+  three counts), `new_findings` (one when the accepted step's
+  `new` count, or the undecided findings without an accepted
+  step, is positive - `count`), then the generic kinds that keep
+  the list complete: `step_not_ok` (one per recorded step whose
+  verdict is not OK and that no specific kind above already names
+  - `step`, `verdict`, `detail`) and `step_missing` (one per
+  declared missing step - `step`). A step counts as named by a
+  specific kind when a `test_failed` item is of that step, a
+  `criterion_unmet` item exists for `criteria`, a `scope_excess`
+  item exists for `scope`, a FINDINGS verdict of a
+  findings-producing step (`build`, `cppcheck`, `tidy`, `fuzz`)
+  coincides with an evaluated `accepted` step (every finding is
+  then accepted, new or a known defect) or, without that
+  evaluation, with a `new_findings` item, or a FINDINGS `accepted`
+  verdict coincides with a `new_findings`/`known_defect` item and
+  no positive `stale` metric.
 - `evidence[]` - one entry per distinct evidence path: bytes, sha256,
   the steps referring to it and source, sorted by path.
 - `gaps[]` - field, level, subject, state, reason, role, locator.
