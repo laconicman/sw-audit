@@ -1444,6 +1444,19 @@ class ReportTest(unittest.TestCase):
                 report.collect_documents(os.path.realpath(vav),
                                          [entry])
 
+    def test_repeated_checks_subsection(self):
+        """Section 6 ends with the fixed repeated-checks note: one
+        run in the report, nothing about previous runs."""
+        with tempfile.TemporaryDirectory() as td:
+            r, out, vav, run, dest = self.render(td, rich=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            text = self.markdown(dest)
+            self.assertIn("### Повторные проверки", text)
+            self.assertIn("В отчёт включён один запуск проверки. "
+                          "Сведения о предыдущих запусках и о том, "
+                          "что проверялось повторно и почему, "
+                          "генератору отчёта не переданы.", text)
+
     def test_legacy_configs_render_ne_pisano(self):
         """A pre-grounds snapshot: string scope lists and an
         accepted entry without date read through legacy=True and
