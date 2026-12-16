@@ -193,9 +193,9 @@
     paths render as code spans through the code filter -#}
 {%- macro open_text(item) -%}
 {%- if item['kind'] == 'test_failed' -%}
-Тест {{ item['name']|code }} {{ 'не пройден' if item['status'] == 'failed' else 'завершился ошибкой' }} ({{ TEST_BUILD_RU.get(item['step'], item['step'])|md }})
+Тест {{ item['name']|tcode }} {{ 'не пройден' if item['status'] == 'failed' else 'завершился ошибкой' }} ({{ TEST_BUILD_RU.get(item['step'], item['step'])|md }})
 {%- elif item['kind'] == 'known_defect' -%}
-Известный дефект: {{ item['rule']|code }}, {{ item['file']|code }}, отпечаток {{ (item['fingerprint'][:12] ~ '…')|code }} — {{ item['reason']|md }}
+Известный дефект: {{ item['rule']|tcode }}, {{ item['file']|tcode }}, отпечаток {{ (item['fingerprint'][:12] ~ '…')|tcode }} — {{ item['reason']|md }}
 {%- elif item['kind'] == 'criterion_unmet' -%}
 Критерий покрытия не выполнен: {{ COVERAGE_RU.get(item['metric'], item['metric'])|md }} {{ item['covered'] }} из {{ item['total'] }} при требуемых не менее {{ item['threshold'] }} %
 {%- elif item['kind'] == 'scope_excess' -%}
@@ -203,7 +203,7 @@
 {%- elif item['kind'] == 'new_findings' -%}
 Новых находок без решения верификатора: {{ item['count'] }}
 {%- elif item['kind'] == 'step_not_ok' -%}
-Проверка «{{ TITLES.get(item['step'], item['step'])|md }}» завершилась с итогом {{ item['verdict']|md }}{% if item.get('detail') %}: {{ item['detail']|code }}{% endif %}
+Проверка «{{ TITLES.get(item['step'], item['step'])|md }}» завершилась с итогом {{ item['verdict']|md }}{% if item.get('detail') %}: {{ item['detail']|tcode }}{% endif %}
 {%- elif item['kind'] == 'step_missing' -%}
 Запись проверки «{{ TITLES.get(item['step'], item['step'])|md }}» отсутствует
 {%- endif -%}

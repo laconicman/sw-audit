@@ -131,7 +131,8 @@ report-only dependencies the producers never import - and Python
   - `step`, `verdict`, `detail`) and `step_missing` (one per
   declared missing step - `step`). A step counts as named by a
   specific kind when a `test_failed` item is of that step, a
-  `criterion_unmet` item exists for `criteria`, a `scope_excess`
+  `criterion_unmet` item exists for a `criteria` step that FAILed
+  (on ERROR the unmet items are listed beside its generic item), a `scope_excess`
   item exists for `scope`, a FINDINGS verdict of a
   findings-producing step (`build`, `cppcheck`, `tidy`, `fuzz`)
   coincides with an evaluated `accepted` step (every finding is

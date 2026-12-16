@@ -1865,6 +1865,40 @@ class ReportTest(unittest.TestCase):
             self.assertIn("строки 0 из 100 при требуемых не менее "
                           "1e-05 %", text)
 
+    def test_open_items_criteria_error_keeps_unmet(self):
+        """A criterion that cannot be evaluated makes the step
+        ERROR; the measured unmet ones are still named, beside the
+        generic item for the ERROR itself."""
+        summary = ("criteria summary\n"
+                   "coverage lines: 8/10 (80.00 %), criterion >= "
+                   "90 %: not met\n"
+                   "coverage branches: no measurement, criterion >= "
+                   "80 %: cannot evaluate\n")
+        with tempfile.TemporaryDirectory() as td:
+            r, out, vav, run, dest = self.render(
+                td, rich=True, verdicts={"criteria": "ERROR"})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            write_file(os.path.join(out, "logs",
+                                    "criteria-summary.txt"), summary)
+            set_evidence(out, "criteria", "logs/criteria-summary.txt")
+            dest2 = os.path.join(td, "dest2")
+            r = run_report(out, vav, dest2)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            items = self.model(dest2)["open_items"]
+            self.assertEqual(
+                [(i["kind"], i.get("metric"), i.get("step"))
+                 for i in items
+                 if i["kind"] == "criterion_unmet"
+                 or i.get("step") == "criteria"],
+                [("criterion_unmet", "lines", None),
+                 ("step_not_ok", None, "criteria")])
+
+    def test_md_table_code_escapes_pipe(self):
+        # a pipe splits a table row even inside a code span
+        self.assertEqual(report.md_table_code("operator|"),
+                         "`operator\\|`")
+        self.assertEqual(report.md_code("operator|"), "`operator|`")
+
     def test_legacy_configs_render_ne_pisano(self):
         """A pre-grounds snapshot: string scope lists and an
         accepted entry without date read through legacy=True and
