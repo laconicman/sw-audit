@@ -36,6 +36,7 @@ if __name__ == "__main__":  # leave the engine directory unchanged
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import accepted_config  # noqa: E402
+import documents_config  # noqa: E402
 import junit_summary  # noqa: E402
 import policy_config  # noqa: E402
 import record  # noqa: E402
@@ -177,10 +178,11 @@ def _config_file(vav, name):
 
 
 def load_configs(vav):
-    """-> (project name or None, policy, accepted entries) of the
-    verified snapshot. project.toml gives only the optional name via
-    tomllib; policy.toml and accepted.toml go through the producers'
-    own loaders, absent file meaning empty."""
+    """-> (project name or None, policy, accepted entries,
+    documents) of the verified snapshot. project.toml gives only the
+    optional name via tomllib; policy.toml, accepted.toml and
+    documents.toml go through the producers' own loaders, absent
+    file meaning empty."""
     if tomllib is None:
         raise record.RecordError(
             "Python 3.11 or newer is required - tomllib")
@@ -197,20 +199,25 @@ def load_configs(vav):
         if isinstance(name, str) and name:
             project = name
     # the optional configs may be absent - the loaders give the empty
-    # policy / no accepted list - but a symlinked or non-regular one
-    # is refused before any read; legacy=True because snapshots
-    # verified before grounds were required carry the old forms
+    # policy / no accepted list / no documents - but a symlinked or
+    # non-regular one is refused before any read; legacy=True
+    # because snapshots verified before grounds were required carry
+    # the old forms
     _config_file(vav, "policy.toml")
     _config_file(vav, "accepted.toml")
+    _config_file(vav, "documents.toml")
     try:
         policy = policy_config.load(os.path.join(vav, "policy.toml"),
                                     legacy=True)
         accepted = accepted_config.load(
             os.path.join(vav, "accepted.toml"), legacy=True)
+        documents = documents_config.load(
+            os.path.join(vav, "documents.toml"))
     except (policy_config.ConfigError,
-            accepted_config.ConfigError) as exc:
+            accepted_config.ConfigError,
+            documents_config.ConfigError) as exc:
         raise record.RecordError(str(exc))
-    return project, policy, accepted
+    return project, policy, accepted, documents
 
 
 def step_records(run):
@@ -229,32 +236,39 @@ def _gap(field, level, subject, state, reason, role, locator):
             "locator": locator}
 
 
-def standing_gaps(passport_reason=None):
+def standing_gaps(passport_reason=None, documents=()):
     """The gaps every draft carries: inputs the generator was never
     given, stated as not provided - never as claims of absence. The
-    tool-passports gap is emitted only when a recorded tool has no
-    passport (or the run recorded no tools); passport_reason is its
-    reason then, None when every tool has one."""
-    gaps = [
-        _gap("document.approved_plan", "document",
-             "утверждённый план верификации и спецификация испытаний",
-             "not_provided",
-             "не предоставлены средствам генерации отчёта",
-             "группа верификации", None),
-        _gap("document.test_values", "document",
-             "входные данные, ожидаемые и фактические результаты "
-             "тестов",
-             "not_provided",
-             "генератору отчёта не переданы данные о входных "
-             "значениях, ожидаемых и фактических результатах каждого "
-             "теста",
-             "верификатор", None),
-        _gap("document.bench_justification", "document",
-             "обоснование выбора средств и стенда",
-             "not_provided",
-             "не предоставлено генератору отчёта",
-             "верификатор", None),
-    ]
+    approved-plan gap is emitted unless documents.toml lists both a
+    plan and a test specification, the bench-justification gap
+    unless it lists a bench-justification, and the tool-passports gap
+    only when a recorded tool has no passport (or the run recorded
+    no tools); passport_reason is its reason then, None when every
+    tool has one."""
+    kinds = {d["kind"] for d in documents}
+    gaps = []
+    if not {"plan", "test-specification"} <= kinds:
+        gaps.append(_gap("document.approved_plan", "document",
+                         "утверждённый план верификации и спецификация "
+                         "испытаний",
+                         "not_provided",
+                         "не предоставлены средствам генерации "
+                         "отчёта",
+                         "группа верификации", None))
+    gaps.append(_gap("document.test_values", "document",
+                     "входные данные, ожидаемые и фактические результаты "
+                     "тестов",
+                     "not_provided",
+                     "генератору отчёта не переданы данные о входных "
+                     "значениях, ожидаемых и фактических результатах каждого "
+                     "теста",
+                     "верификатор", None))
+    if "bench-justification" not in kinds:
+        gaps.append(_gap("document.bench_justification", "document",
+                         "обоснование выбора средств и стенда",
+                         "not_provided",
+                         "не предоставлено генератору отчёта",
+                         "верификатор", None))
     if passport_reason is not None:
         gaps.append(_gap("document.tool_passports", "document",
                          "паспорта инструментов",
@@ -809,6 +823,33 @@ def collect_passports(vav_real, run):
     return out
 
 
+def collect_documents(vav_real, entries):
+    """-> documents[]: the declared governing documents in file
+    order. A named file contributes its sha256 and byte size read
+    from the verified snapshot; the loader already proved it a
+    regular file with no symlinked component and no .git part, and
+    both are checked again here before hashing."""
+    out = []
+    for e in entries:
+        ent = dict(e)
+        if e["file"] is None:
+            ent["sha256"] = None
+            ent["bytes"] = None
+        else:
+            if ".git" in e["file"].split("/"):
+                raise record.RecordError(
+                    f"document file {e['file']} lies under .git, "
+                    "which the snapshot digest does not cover")
+            if not _snapshot_file(vav_real, e["file"]):
+                raise record.RecordError(
+                    f"document file {e['file']} is not a regular "
+                    "file in the snapshot")
+            ent["sha256"], ent["bytes"] = record.hash_file(
+                os.path.join(vav_real, e["file"]))
+        out.append(ent)
+    return out
+
+
 def passport_gap_reason(run, passports):
     """-> the tool-passports gap reason, or None when every recorded
     tool has a passport: 'не переданы для: <basenames>' naming the
@@ -838,7 +879,7 @@ def build_model(results_real, vav_real, run, job_path=None):
     # present steps in recorded (canonical) order, then the declared
     # missing ones - the reader already proved both sets
     names = [s["step"] for s in run["steps"]] + run["missing_steps"]
-    project, policy, accepted = load_configs(vav_real)
+    project, policy, accepted, documents = load_configs(vav_real)
     run_id = run["run_id"]
     source = {
         "id": run_id,
@@ -879,7 +920,8 @@ def build_model(results_real, vav_real, run, job_path=None):
                 if g["statement"] else None)
         criteria_grounds[name] = g
     passports = collect_passports(vav_real, run)
-    gaps = (standing_gaps(passport_gap_reason(run, passports))
+    gaps = (standing_gaps(passport_gap_reason(run, passports),
+                          documents)
             + run_gaps(run, names)
             + case_gaps + finding_gaps)
     model = {
@@ -894,6 +936,7 @@ def build_model(results_real, vav_real, run, job_path=None):
         "scope_policy": scope_policy,
         "criteria_grounds": criteria_grounds,
         "passports": passports,
+        "documents": collect_documents(vav_real, documents),
         "finding_counts": finding_counts,
         "project": project,
         "job": (load_job(job_path, run, source)

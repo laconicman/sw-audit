@@ -119,6 +119,7 @@ tools/corpus_cov.py       gcovr JSON -> corpus coverage metrics, growth verdict
 tools/project_config.py  project.toml loader (Python >= 3.11, stdlib only)
 tools/policy_config.py   policy.toml loader (Python >= 3.11, stdlib only)
 tools/accepted_config.py accepted.toml loader (Python >= 3.11, stdlib only)
+tools/documents_config.py documents.toml loader (Python >= 3.11, stdlib only)
 tools/accepted.py        findings split: new, accepted, known defects, stale
 tools/scope.py           tree files vs what the tools saw, set arithmetic
 tools/criteria.py        coverage criteria vs the cov totals

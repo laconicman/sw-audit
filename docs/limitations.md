@@ -73,3 +73,4 @@
 68. The draft states that the approved plan, test values, bench justification and signed conclusion were not given to the generator; it cannot tell whether such documents exist.
 69. Grounds are recorded, not verified: the engine checks that a decision carries a date and a reason, not that the reason is sound, the date true or the `ref` reachable; a `statement` file is quoted as given. `report` reads snapshots in the tolerant mode, so a decision without grounds is shown as not recorded rather than refused - only a run refuses it.
 70. A tool passport is detected by its file name `passports/<tool>.md` in the V&V folder: its content is neither validated nor matched to the recorded tool version.
+71. `documents.toml` lists the governing documents as declared by the verifier: the engine checks that a named `file` is a regular file in the snapshot and records its hash and size, but does not check that a document is approved or that the run followed it.
