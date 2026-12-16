@@ -310,7 +310,7 @@
 {% for e in scope_policy[key] %}
 {% if e['statement_text'] %}
 
-Заявление, на которое отвечает решение по {{ e['path']|md }} (`{{ e['statement']|md }}`):
+Заявление, на которое отвечает решение по {{ e['path']|md }} ({{ e['statement']|code }}):
 {% for line in e['statement_text'].splitlines() %}
 {% if line %}> {{ line|md }}
 {% else %}>
@@ -379,7 +379,7 @@
 {% for f in decided %}
 {% if f['statement_text'] %}
 
-Заявление, на которое отвечает решение по находке {{ f['fingerprint'][:12]|md }}… (`{{ f['statement']|md }}`):
+Заявление, на которое отвечает решение по находке {{ f['fingerprint'][:12]|md }}… ({{ f['statement']|code }}):
 {% for line in f['statement_text'].splitlines() %}
 {% if line %}> {{ line|md }}
 {% else %}>
@@ -415,7 +415,7 @@
 {% endif %}
 {% if criteria_grounds['coverage']['statement_text'] %}
 
-Заявление, на которое отвечает решение по критериям покрытия (`{{ criteria_grounds['coverage']['statement']|md }}`):
+Заявление, на которое отвечает решение по критериям покрытия ({{ criteria_grounds['coverage']['statement']|code }}):
 {% for line in criteria_grounds['coverage']['statement_text'].splitlines() %}
 {% if line %}> {{ line|md }}
 {% else %}>
