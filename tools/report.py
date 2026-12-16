@@ -123,6 +123,12 @@ def md_code(value):
     return f"{fence}{pad}{s}{pad}{fence}"
 
 
+def md_table_code(value):
+    """md_code for a table cell: a pipe splits the row even inside
+    a code span, and a table shows the escaped form as a pipe."""
+    return md_code(value).replace("|", "\\|")
+
+
 def _local(tag):
     return tag.rsplit("}", 1)[-1]
 
@@ -539,7 +545,7 @@ def criteria_unmet(results, run):
     criteria-summary.txt, parsed for its 'not met' lines. [] when
     the step did not FAIL or the evidence carries no such line."""
     rec = step_records(run).get("criteria")
-    if rec is None or rec.get("verdict") != "FAIL":
+    if rec is None or rec.get("verdict") not in ("FAIL", "ERROR"):
         return []
     if CRITERIA_SUMMARY not in step_evidence(rec):
         return []
@@ -623,11 +629,15 @@ def collect_open_items(results, run, cases, findings):
     # Every other non-OK step and every missing step gets its
     # generic item.
     covered = set()
+    crit_verdict = (recs.get("criteria") or {}).get("verdict")
     for it in items:
         if it["kind"] == "test_failed":
             covered.add(it["step"])
         elif it["kind"] == "criterion_unmet":
-            covered.add("criteria")
+            # an ERROR verdict means some criterion could not be
+            # evaluated: the unmet ones do not account for it
+            if crit_verdict == "FAIL":
+                covered.add("criteria")
         elif it["kind"] == "scope_excess":
             covered.add("scope")
     findings_named = any(i["kind"] in ("new_findings", "known_defect")
@@ -800,6 +810,7 @@ def render(model):
         keep_trailing_newline=True)
     env.filters["md"] = md_escape
     env.filters["code"] = md_code
+    env.filters["tcode"] = md_table_code
     return env.get_template(TEMPLATE_NAME).render(model)
 
 
