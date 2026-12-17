@@ -54,8 +54,10 @@ a write failure removes only the files this call created.
 `REPORT.md` ends with appendices: А - the evidence registry; Б -
 every finding of the `build`/`cppcheck`/`tidy`/`fuzz` steps as
 `file:line:col: message` lines grouped by check and rule, with the
-verifier's decisions where they exist; В - for each failed or errored
-JUnit case, its message and bounded output.
+verifier's decisions listed as bullets under their rule; В - for each
+failed or errored JUnit case, its message and bounded output, and a
+note when a test build's protocol was not parsed or no cases were
+read at all.
 
 Exit codes: `0` - the draft was delivered, whatever the recorded
 verdict (a FAIL, FINDINGS or ERROR run is a valid input and its

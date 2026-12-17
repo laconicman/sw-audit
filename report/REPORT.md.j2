@@ -601,7 +601,11 @@
 {% set decided_rows = rows|selectattr('decision', 'defined')|list %}
 {% if decided_rows %}
 
-С решением верификатора: {% for f in decided_rows %}{{ (f['file'] ~ ':' ~ f['line'])|code }} — {{ DECISION_RU.get(f['decision'], f['decision'])|md }}, {{ (f['date'] or 'не записано')|md }}{% if not loop.last %}; {% endif %}{% endfor %}.
+С решением верификатора:
+
+{% for f in decided_rows %}
+- {{ f|finding_line|code }} — {{ DECISION_RU.get(f['decision'], f['decision'])|md }}, {{ (f['date'] or 'не записано')|md }}
+{% endfor %}
 {% endif %}
 {% endfor %}
 {% endfor %}
@@ -609,6 +613,18 @@
 ## Приложение В. Вывод непройденных тестов
 
 Для каждого непройденного теста приведены сообщение и вывод теста из протокола.
+{% set case_steps = cases|map(attribute='step')|list %}
+{% set missing_builds = [] %}
+{% for step, label in TEST_BUILD_RU.items() %}
+{% if step not in case_steps %}
+{% set _ = missing_builds.append(label) %}
+{% endif %}
+{% endfor %}
+{% if cases and missing_builds %}
+
+Протоколы тестов не разобраны: {{ missing_builds|join(', ') }}; см. раздел 10 «Ограничения и непроверенное».
+{% endif %}
+{% if cases %}
 {% if bad_cases %}
 {% for c in bad_cases %}
 
@@ -630,5 +646,9 @@
 {% endfor %}
 {% else %}
 
-Непройденных тестов нет.
+В разобранных протоколах непройденных тестов нет.
+{% endif %}
+{% else %}
+
+Нет данных об отдельных тестах (см. раздел 10 «Ограничения и непроверенное»).
 {% endif %}

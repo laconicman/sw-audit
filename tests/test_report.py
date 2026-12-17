@@ -2164,8 +2164,11 @@ class ReportTest(unittest.TestCase):
             self.assertIn("src/z.c:5: zero col", text)
             self.assertNotIn("src/z.c:5:0:", text)
             self.assertIn(
-                "С решением верификатора: `src/a.c:2` — "
-                "известный дефект, 2026-12-15.", text)
+                "С решением верификатора:\n\n"
+                "- `src/a.c:2:1: aye-bis` — "
+                "известный дефект, 2026-12-15\n", text)
+            self.assertIn("Все находки перечислены в приложении Б "
+                          "«Находки инструментов».", text)
             self.assertNotIn(fp_decided, text)
             self.assertEqual(
                 text.count(model["sources"][0]["sha256"]), 1)
@@ -2197,6 +2200,53 @@ class ReportTest(unittest.TestCase):
             self.assertIn(line, text)
             self.assertIn("````\n" + line + "\n````", text)
             self.assertIn("\n### Б.3 Clang-tidy\n", text)
+            self.assertIn("Все находки перечислены в приложении Б "
+                          "«Находки инструментов».", text)
+
+    def test_appendix_b_decided_bullets(self):
+        """A rule's decisions are one bullet per decided finding
+        carrying the full finding line, so two findings sharing
+        file/line/col stay distinguishable; the undecided twin's
+        message appears only inside the fenced block."""
+        fp_first = "5" * 32
+        fp_second = "6" * 32
+        rows = [finding_row(fp_first, rule="same-rule",
+                            file="src/s.c", line=7,
+                            message="first message"),
+                finding_row(fp_second, rule="same-rule",
+                            file="src/s.c", line=7,
+                            message="second message")]
+        accepted = [(fp_second, "cppcheck", "same-rule", "src/s.c",
+                     "defect", "real defect")]
+        with tempfile.TemporaryDirectory() as td:
+            vav = make_vav(td, accepted=accepted)
+            out, run = make_results(
+                td, dir_digest(vav), rich=True,
+                accepted_metrics={"findings": 5, "new": 4,
+                                  "accepted": 0, "known_defects": 1,
+                                  "stale": 0})
+            write_jsonl(os.path.join(out, FINDINGS_FILES["cppcheck"]),
+                        rows)
+            refresh_step(out, "cppcheck")
+            set_step_metrics(out, "cppcheck", {"findings": 2})
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            text = self.markdown(dest)
+            self.assertIn("**`same-rule`** — 2", text)
+            self.assertIn("src/s.c:7:2: first message\n"
+                          "src/s.c:7:2: second message", text)
+            self.assertIn(
+                "С решением верификатора:\n\n"
+                "- `src/s.c:7:2: second message` — "
+                "известный дефект, 2026-12-15\n", text)
+            self.assertEqual(text.count("С решением верификатора:"),
+                             1)
+            self.assertNotIn("- `src/s.c:7:2: first message`",
+                             text)
+            self.assertEqual(text.count("first message"), 1)
+            self.assertIn("Все находки перечислены в приложении Б "
+                          "«Находки инструментов».", text)
 
     def test_appendix_v_message_and_output(self):
         """Appendix В renders each failed/errored case's message and
@@ -2342,6 +2392,69 @@ class ReportTest(unittest.TestCase):
                              "a b c\nd\ne\tf\n\n\ng\nh")
             self.assertIs(case["output_truncated"], False)
 
+    def test_appendix_v_unparsed_builds(self):
+        """When cases were read but a test build's step produced
+        none (an ERROR step's JUnit is not read), appendix В names
+        the missing builds right after the intro; with no failed
+        cases left it still says so in the parsed-protocols
+        sentence."""
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(
+                td, verdicts={"san": "ERROR"})
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            text = self.markdown(dest)
+            self.assertIn(
+                "Для каждого непройденного теста приведены "
+                "сообщение и вывод теста из протокола.\n\n"
+                "Протоколы тестов не разобраны: сборка с "
+                "санитайзерами; см. раздел 10 "
+                "«Ограничения и непроверенное».", text)
+            self.assertLess(
+                text.index("Протоколы тестов не разобраны"),
+                text.index("### В.1"))
+            self.assertIn("### В.1 `test_b` — Release, не пройден",
+                          text)
+            self.assertIn("### В.2 `test_c` — Release, ошибка",
+                          text)
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(
+                td, verdicts={"test": "ERROR", "san": "ERROR"})
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            text = self.markdown(dest)
+            self.assertIn(
+                "Протоколы тестов не разобраны: Release, сборка с "
+                "санитайзерами; см. раздел 10 "
+                "«Ограничения и непроверенное».", text)
+            self.assertIn("В разобранных протоколах непройденных "
+                          "тестов нет.", text)
+            self.assertNotIn("### В.", text)
+
+    def test_appendix_v_no_cases(self):
+        """When no test/cov/san protocol was parsed at all,
+        appendix В says there is no case data and claims neither
+        'no failed tests' nor a list of missing builds."""
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(
+                td, verdicts={"test": "ERROR", "cov": "ERROR",
+                              "san": "ERROR"})
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            appendix = self.markdown(dest).split(
+                "## Приложение В", 1)[1]
+            self.assertIn(
+                "Нет данных об отдельных тестах (см. раздел 10 "
+                "«Ограничения и непроверенное»).", appendix)
+            self.assertNotIn("Непройденных тестов нет.", appendix)
+            self.assertNotIn("В разобранных протоколах", appendix)
+            self.assertNotIn("Протоколы тестов не разобраны",
+                             appendix)
+            self.assertNotIn("### В.", appendix)
+
     def test_appendices_empty_states(self):
         """Empty findings lists render 'Находок нет.', an unread
         step's count reads 'нет данных' like section 7, and an
@@ -2371,7 +2484,11 @@ class ReportTest(unittest.TestCase):
             self.assertEqual(text.count("Находок нет."), 3)
             self.assertIn("Записей: нет данных.", text)
             self.assertIn("### Б.3 Clang-tidy", text)
-            self.assertIn("Непройденных тестов нет.", text)
+            self.assertIn("В разобранных протоколах непройденных "
+                          "тестов нет.", text)
+            self.assertNotIn("Непройденных тестов нет.", text)
+            self.assertNotIn("Протоколы тестов не разобраны", text)
+            self.assertNotIn("Нет данных об отдельных тестах", text)
             self.assertNotIn("Указатель протоколов", text)
 
 
