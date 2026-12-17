@@ -129,6 +129,95 @@ def md_table_code(value):
     return md_code(value).replace("|", "\\|")
 
 
+# the bound on a failed or errored case's output in report.json and
+# appendix В: the first OUTPUT_MAX_LINES lines, then at most
+# OUTPUT_MAX_CHARS characters
+OUTPUT_MAX_LINES = 40
+OUTPUT_MAX_CHARS = 4000
+
+_ANSI_CSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+
+
+def native_text(value):
+    """Tool-reported text normalised for report.json: CRLF/CR and
+    U+2028/U+2029 become LF, ANSI CSI sequences are stripped, every
+    remaining control character other than LF and tab becomes a
+    space, each line loses its trailing whitespace and blank edges
+    are dropped."""
+    s = "" if value is None else str(value)
+    s = s.replace("\r\n", "\n").replace("\r", "\n")
+    s = s.replace("\u2028", "\n").replace("\u2029", "\n")
+    s = _ANSI_CSI.sub("", s)
+    s = _CONTROL.sub(" ", s)
+    lines = [line.rstrip() for line in s.split("\n")]
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+    return "\n".join(lines)
+
+
+def native_message(value):
+    """-> native_text collapsed to one line, for a case's message."""
+    return re.sub(r"\s+", " ", native_text(value)).strip()
+
+
+def _bounded_output(text):
+    """-> (text, truncated): the first OUTPUT_MAX_LINES lines, then
+    at most OUTPUT_MAX_CHARS characters; truncated is set when
+    either cut applied."""
+    lines = text.split("\n")
+    truncated = len(lines) > OUTPUT_MAX_LINES
+    text = "\n".join(lines[:OUTPUT_MAX_LINES])
+    if len(text) > OUTPUT_MAX_CHARS:
+        text = text[:OUTPUT_MAX_CHARS]
+        truncated = True
+    return text, truncated
+
+
+def _element_text(elem):
+    """-> the joined text of an element's content, '' when absent."""
+    return "".join(elem.itertext()) if elem is not None else ""
+
+
+def md_fence(value):
+    """A complete fenced code block for multi-line text: the fence is
+    backticks one longer than the longest run inside (at least 3),
+    no info string, the text ends with exactly one newline before
+    the closing fence."""
+    s = "" if value is None else str(value)
+    longest = max((len(m) for m in re.findall(r"`+", s)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return fence + "\n" + s.rstrip("\n") + "\n" + fence
+
+
+def finding_line(finding):
+    """-> one physical line 'file:line[:col]: message' of a finding
+    for appendix Б; the column is omitted when 0 and every control
+    character or line separator collapses to a single space."""
+    col = ":%d" % finding["col"] if finding["col"] else ""
+    s = "%s:%s%s: %s" % (finding["file"], finding["line"], col,
+                         finding["message"])
+    return re.sub(r"[\x00-\x1f\x7f\u2028\u2029]+", " ", s)
+
+
+def finding_groups(findings, step):
+    """-> [(rule, rows)] of one findings step for appendix Б: the
+    rules sorted by name, each rule's rows sorted by (file, line,
+    col, fingerprint)."""
+    groups = {}
+    for f in findings:
+        if f["step"] == step:
+            groups.setdefault(f["rule"], []).append(f)
+    return [(rule, sorted(rows, key=_finding_order))
+            for rule, rows in sorted(groups.items())]
+
+
+def _finding_order(f):
+    return (f["file"], f["line"], f["col"], f["fingerprint"])
+
+
 def _local(tag):
     return tag.rsplit("}", 1)[-1]
 
@@ -164,20 +253,52 @@ def _junit_cases(root, path, step, source):
                 totals[2] += 1
             elif verdict == "skipped":
                 totals[3] += 1
-            cases.append({
+            case = {
                 "source": source, "step": step,
                 "suite": list(path_suites),
                 "class": cls, "name": case_name,
                 "occurrence": occ[key],
                 "status": verdict,
                 "path": path,
-                "locator": f"{path}#testcase[{doc_index}]"})
+                "locator": f"{path}#testcase[{doc_index}]"}
+            if verdict in ("failed", "error"):
+                _case_outcome(elem, case)
+            cases.append(case)
             return
         for child in elem:
             walk(child, path_suites)
 
     walk(root, [])
     return cases, tuple(totals)
+
+
+def _case_outcome(elem, case):
+    """Add the message/output keys of a failed or errored testcase:
+    the message attribute of the first <failure>/<error> child in
+    document order collapsed to one line, and the testcase's own
+    <system-out> text - or that child's body when the case carries
+    no system-out of its own - sanitised and bounded. A testsuite's
+    system-out is not read."""
+    outcome = None
+    system_out = None
+    for child in elem:
+        kind = _local(child.tag)
+        if outcome is None and kind in ("failure", "error"):
+            outcome = child
+        if system_out is None and kind == "system-out":
+            system_out = child
+    if outcome is not None:
+        message = native_message(outcome.get("message"))
+        if message:
+            case["message"] = message
+    out, truncated = _bounded_output(native_text(
+        _element_text(system_out)))
+    if not out:
+        out, truncated = _bounded_output(native_text(
+            _element_text(outcome)))
+    if out:
+        case["output"] = out
+        case["output_truncated"] = truncated
 
 
 def _config_file(vav, name):
@@ -811,6 +932,11 @@ def render(model):
     env.filters["md"] = md_escape
     env.filters["code"] = md_code
     env.filters["tcode"] = md_table_code
+    env.filters["fence"] = md_fence
+    env.filters["finding_line"] = finding_line
+    env.globals["finding_groups"] = finding_groups
+    env.globals["OUTPUT_MAX_LINES"] = OUTPUT_MAX_LINES
+    env.globals["OUTPUT_MAX_CHARS"] = OUTPUT_MAX_CHARS
     return env.get_template(TEMPLATE_NAME).render(model)
 
 

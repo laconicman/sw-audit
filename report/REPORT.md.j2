@@ -123,6 +123,13 @@
 {%- endfor -%}
 {%- set acc_metrics = ((BY_NAME.get('accepted') or {}).get('metrics') or {}) -%}
 {%- set acc_new = acc_metrics.get('new') -%}
+{#- the failed/errored cases appendix В lists, in cases[] order -#}
+{%- set bad_cases = [] -%}
+{%- for c in cases -%}
+{%-   if c['status'] in ('failed', 'error') -%}
+{%-     set _ = bad_cases.append(c) -%}
+{%-   endif -%}
+{%- endfor -%}
 {#- metrics of one step record as "label: value" pairs; the English
     detail tail is appended only on ERROR or when no metrics exist -#}
 {%- macro metrics_of(rec) -%}
@@ -209,8 +216,9 @@
 {%- endif -%}
 {%- endmacro -%}
 {%- macro open_where(item) -%}
-{%- if item['kind'] == 'test_failed' -%}раздел 6 «Результаты»
-{%- elif item['kind'] in ('known_defect', 'new_findings') -%}раздел 7 «Находки и их разбор»
+{%- if item['kind'] == 'test_failed' -%}раздел 6 «Результаты», приложение В
+{%- elif item['kind'] == 'known_defect' -%}раздел 7 «Находки и их разбор»
+{%- elif item['kind'] == 'new_findings' -%}раздел 7 «Находки и их разбор», приложение Б
 {%- elif item['kind'] == 'criterion_unmet' -%}раздел 8 «Покрытие кода тестами»
 {%- elif item['kind'] == 'scope_excess' -%}раздел 5 «Критерии приемки и методы»
 {%- elif item['kind'] == 'step_not_ok' -%}раздел 6 «Результаты»
@@ -419,10 +427,14 @@
 В одной строке сопоставлены тесты с одинаковым названием. Входные данные в разных сборках могли отличаться.
 
 {{ case_table(cases) }}
+{% if bad_cases %}
+Вывод непройденных тестов — в приложении В.
+
+{% endif %}
 {% else %}
 Нет данных об отдельных тестах (см. раздел 10 «Ограничения и непроверенное»).
-{% endif %}
 
+{% endif %}
 ### Повторные проверки
 
 В отчёт включён один запуск проверки. Сведения о предыдущих запусках и о том, что проверялось повторно и почему, генератору отчёта не переданы.
@@ -468,10 +480,8 @@
 {% else %}
 Сопоставление с решениями верификатора не выполнялось: шаг не завершился успешно (см. раздел 10 «Ограничения и непроверенное»).
 {% endif %}
-{% if not decided %}
 
-Полные списки находок — в `report.json` (`findings[]`).
-{% endif %}
+Все находки перечислены в приложении Б «Находки инструментов».
 
 ## 8. Покрытие кода тестами
 
@@ -568,18 +578,77 @@
 
 Для проверки всех перечисленных файлов и снимка настроек запустите из каталога `sw-audit` команду `python3 tools/report_reader.py --from /path/to/results --vav /path/to/vav > /dev/null`, подставив свои пути. Код возврата 0 означает, что данные согласованы, 2 — что проверка не удалась. Контрольные суммы каталогов `sw-audit` вычисляет по списку путей, сумм файлов и целей символических ссылок, а не по архиву. Исходное дерево эта команда не проверяет.
 
-## Приложение Б. Указатель протоколов
+## Приложение Б. Находки инструментов
 
-{% set proto_paths = (cases|map(attribute='path')|list + findings|map(attribute='path')|list)|unique|sort|list %}
-{% if proto_paths %}
-| Протокол | Записей | Как найти запись |
-|---|---:|---|
-{% for p in proto_paths %}
-{% set is_xml = p.endswith('.xml') %}
-| {{ p|md }} | {{ (cases|selectattr('path', 'equalto', p)|list|length) + (findings|selectattr('path', 'equalto', p)|list|length) }} | {{ (p ~ '#' ~ ('testcase' if is_xml else 'row') ~ '[k]')|md }} |
+Находки приведены в том виде, в каком их записали инструменты: `файл:строка:столбец: сообщение`. Они сгруппированы по проверкам и правилам. Решения верификатора по находкам — в разделе 7 «Находки и их разбор».
+{% for step in ['build', 'cppcheck', 'tidy', 'fuzz'] %}
+
+### Б.{{ loop.index }} {{ TITLES.get(step, step) }}
+
+{% set n = finding_counts.get(step) %}
+{% if n is none %}
+Записей: нет данных.
+{% elif n == 0 %}
+Находок нет.
+{% else %}
+Записей: {{ n }}.
+{% endif %}
+{% for rule, rows in finding_groups(findings, step) %}
+
+**{{ rule|code }}** — {{ rows|length }}
+
+{{ rows|map('finding_line')|join('\n')|fence }}
+{% set decided_rows = rows|selectattr('decision', 'defined')|list %}
+{% if decided_rows %}
+
+С решением верификатора:
+
+{% for f in decided_rows %}
+- {{ f|finding_line|code }} — {{ DECISION_RU.get(f['decision'], f['decision'])|md }}, {{ (f['date'] or 'не записано')|md }}
+{% endfor %}
+{% endif %}
+{% endfor %}
+{% endfor %}
+
+## Приложение В. Вывод непройденных тестов
+
+Для каждого непройденного теста приведены сообщение и вывод теста из протокола.
+{% set case_steps = cases|map(attribute='step')|list %}
+{% set missing_builds = [] %}
+{% for step, label in TEST_BUILD_RU.items() %}
+{% if step not in case_steps %}
+{% set _ = missing_builds.append(label) %}
+{% endif %}
+{% endfor %}
+{% if cases and missing_builds %}
+
+Протоколы тестов не разобраны: {{ missing_builds|join(', ') }}; см. раздел 10 «Ограничения и непроверенное».
+{% endif %}
+{% if cases %}
+{% if bad_cases %}
+{% for c in bad_cases %}
+
+### В.{{ loop.index }} {{ c['name']|code }} — {{ TEST_BUILD_RU.get(c['step'], c['step'])|md }}, {{ CASE_STATUS.get(c['status'], c['status'])|md }}
+
+{% if c.get('message') %}
+Сообщение: {{ c['message']|md }}
+
+{% endif %}
+{% if c.get('output') %}
+{{ c['output']|fence }}
+{% else %}
+Вывод в протоколе отсутствует.
+{% endif %}
+{% if c.get('output_truncated') %}
+
+Вывод сокращён до первых {{ OUTPUT_MAX_LINES }} строк и {{ OUTPUT_MAX_CHARS }} знаков; полностью — в файле {{ c['path']|code }}.
+{% endif %}
 {% endfor %}
 {% else %}
-Протоколы не разобраны: записей JUnit и списков находок нет (см. раздел 10 «Ограничения и непроверенное»).
-{% endif %}
 
-`k` — номер записи в файле, начиная с 1. Например, `#testcase[2]` означает второй тест в XML, а `#row[2]` — вторую строку списка находок. Ссылки на записи приведены в `report.json` (`cases[]`, `findings[]`).
+В разобранных протоколах непройденных тестов нет.
+{% endif %}
+{% else %}
+
+Нет данных об отдельных тестах (см. раздел 10 «Ограничения и непроверенное»).
+{% endif %}

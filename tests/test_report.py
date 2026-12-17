@@ -1574,11 +1574,12 @@ class ReportTest(unittest.TestCase):
             self.assertIn("### Открытые замечания", text)
             for row in (
                     "| З-1 | Тест `test_b` не пройден (Release) | "
-                    "раздел 6 «Результаты» |",
+                    "раздел 6 «Результаты», приложение В |",
                     "| З-2 | Тест `test_c` завершился ошибкой "
-                    "(Release) | раздел 6 «Результаты» |",
+                    "(Release) | раздел 6 «Результаты», приложение В |",
                     "| З-3 | Тест `test_a` не пройден (сборка с "
-                    "санитайзерами) | раздел 6 «Результаты» |",
+                    "санитайзерами) | раздел 6 «Результаты», "
+                    "приложение В |",
                     "| З-4 | Известный дефект: `modernize-"
                     "use-nullptr`, `src/c.c`, отпечаток "
                     "`333333333333…` — known crash on reset | "
@@ -1594,7 +1595,8 @@ class ReportTest(unittest.TestCase):
                     "тестами: 1 | раздел 5 «Критерии приемки и "
                     "методы» |",
                     "| З-8 | Новых находок без решения верификатора: "
-                    "3 | раздел 7 «Находки и их разбор» |"):
+                    "3 | раздел 7 «Находки и их разбор», "
+                    "приложение Б |"):
                 self.assertIn(row, text)
             self.assertIn("- Группе верификации: принять и записать "
                           "решение по каждому открытому замечанию из "
@@ -2101,6 +2103,394 @@ class ReportTest(unittest.TestCase):
             self.assertEqual(self.model(dest)["job"]["runner"],
                              "run|`ner` *x*")
 
+    def test_appendix_b_finding_lines(self):
+        """Appendix Б lists every finding as file:line[:col]: message
+        grouped by check and rule, the rules by name and the rows by
+        (file, line, col, fingerprint); a decided finding names its
+        decision and date; the full fingerprint never reaches the
+        Markdown."""
+        fp_decided = "2" * 32
+        rows = [
+            finding_row("1" * 32, rule="a-rule", file="src/a.c",
+                        line=2, message="aye"),
+            finding_row(fp_decided, rule="a-rule", file="src/a.c",
+                        line=2, message="aye-bis"),
+            finding_row("3" * 32, rule="a-rule", file="src/b.c",
+                        line=9, message="bee"),
+            finding_row("4" * 32, rule="z-rule", file="src/z.c",
+                        line=5, message="zero col"),
+        ]
+        rows[0]["col"] = 1
+        rows[1]["col"] = 1
+        rows[2]["col"] = 3
+        rows[3]["col"] = 0
+        accepted = [(fp_decided, "cppcheck", "a-rule", "src/a.c",
+                     "defect", "known crash on reset")]
+        with tempfile.TemporaryDirectory() as td:
+            vav = make_vav(td, accepted=accepted)
+            out, run = make_results(
+                td, dir_digest(vav), rich=True,
+                accepted_metrics={"findings": 7, "new": 6,
+                                  "accepted": 0, "known_defects": 1,
+                                  "stale": 0})
+            write_jsonl(os.path.join(out, FINDINGS_FILES["cppcheck"]),
+                        rows)
+            refresh_step(out, "cppcheck")
+            set_step_metrics(out, "cppcheck",
+                             {"findings": 4, "files": 4})
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            model = self.model(dest)
+            decided = [f for f in model["findings"]
+                       if f.get("fingerprint") == fp_decided]
+            self.assertEqual(decided[0]["decision"], "defect")
+            self.assertEqual(decided[0]["date"], "2026-12-15")
+            text = self.markdown(dest)
+            for head in ("### Б.1 Сборка", "### Б.2 Cppcheck",
+                         "### Б.3 Clang-tidy",
+                         "### Б.4 Повторное выполнение сохранённых "
+                         "входов"):
+                self.assertIn(head, text)
+            self.assertLess(text.index("### Б.1 Сборка"),
+                            text.index("### Б.2 Cppcheck"))
+            self.assertIn("**`a-rule`** — 3", text)
+            self.assertIn("**`z-rule`** — 1", text)
+            self.assertLess(text.index("**`a-rule`**"),
+                            text.index("**`z-rule`**"))
+            self.assertIn("src/a.c:2:1: aye\n"
+                          "src/a.c:2:1: aye-bis\n"
+                          "src/b.c:9:3: bee", text)
+            self.assertIn("src/z.c:5: zero col", text)
+            self.assertNotIn("src/z.c:5:0:", text)
+            self.assertIn(
+                "С решением верификатора:\n\n"
+                "- `src/a.c:2:1: aye-bis` — "
+                "известный дефект, 2026-12-15\n", text)
+            self.assertIn("Все находки перечислены в приложении Б "
+                          "«Находки инструментов».", text)
+            self.assertNotIn(fp_decided, text)
+            self.assertEqual(
+                text.count(model["sources"][0]["sha256"]), 1)
+            self.assertEqual(
+                text.count(model["results"][0]["inputs"]
+                           ["vav_sha256"]), 1)
+            self.assertNotIn("Указатель протоколов", text)
+
+    def test_appendix_b_hostile_message(self):
+        """A hostile finding message stays one physical line inside
+        a fence longer than its backtick run, and the Markdown after
+        the block renders as before."""
+        hostile = ("bad ```x``` | pipe \x1b[31m red \u2028next\nline")
+        rows = [finding_row("7" * 32, rule="hostile-rule",
+                            file="src/h.c", line=1,
+                            message=hostile)]
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td)
+            write_jsonl(os.path.join(out, FINDINGS_FILES["cppcheck"]),
+                        rows)
+            refresh_step(out, "cppcheck")
+            set_step_metrics(out, "cppcheck", {"findings": 1})
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            text = self.markdown(dest)
+            line = ("src/h.c:1:2: bad ```x``` | pipe  [31m red  "
+                    "next line")
+            self.assertIn(line, text)
+            self.assertIn("````\n" + line + "\n````", text)
+            self.assertIn("\n### Б.3 Clang-tidy\n", text)
+            self.assertIn("Все находки перечислены в приложении Б "
+                          "«Находки инструментов».", text)
+
+    def test_appendix_b_decided_bullets(self):
+        """A rule's decisions are one bullet per decided finding
+        carrying the full finding line, so two findings sharing
+        file/line/col stay distinguishable; the undecided twin's
+        message appears only inside the fenced block."""
+        fp_first = "5" * 32
+        fp_second = "6" * 32
+        rows = [finding_row(fp_first, rule="same-rule",
+                            file="src/s.c", line=7,
+                            message="first message"),
+                finding_row(fp_second, rule="same-rule",
+                            file="src/s.c", line=7,
+                            message="second message")]
+        accepted = [(fp_second, "cppcheck", "same-rule", "src/s.c",
+                     "defect", "real defect")]
+        with tempfile.TemporaryDirectory() as td:
+            vav = make_vav(td, accepted=accepted)
+            out, run = make_results(
+                td, dir_digest(vav), rich=True,
+                accepted_metrics={"findings": 5, "new": 4,
+                                  "accepted": 0, "known_defects": 1,
+                                  "stale": 0})
+            write_jsonl(os.path.join(out, FINDINGS_FILES["cppcheck"]),
+                        rows)
+            refresh_step(out, "cppcheck")
+            set_step_metrics(out, "cppcheck", {"findings": 2})
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            text = self.markdown(dest)
+            self.assertIn("**`same-rule`** — 2", text)
+            self.assertIn("src/s.c:7:2: first message\n"
+                          "src/s.c:7:2: second message", text)
+            self.assertIn(
+                "С решением верификатора:\n\n"
+                "- `src/s.c:7:2: second message` — "
+                "известный дефект, 2026-12-15\n", text)
+            self.assertEqual(text.count("С решением верификатора:"),
+                             1)
+            self.assertNotIn("- `src/s.c:7:2: first message`",
+                             text)
+            self.assertEqual(text.count("first message"), 1)
+            self.assertIn("Все находки перечислены в приложении Б "
+                          "«Находки инструментов».", text)
+
+    def test_appendix_v_message_and_output(self):
+        """Appendix В renders each failed/errored case's message and
+        output; the testsuite-level system-out is never read, a
+        failure's body stands in when the case has none, and the
+        first failure child wins."""
+        xml = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+               '<testsuites>\n<testsuite name="(empty)">\n'
+               '<system-out>suite level noise</system-out>\n'
+               '<testcase name="fails" classname="fails" status="run">'
+               '<failure message="assert failed">detailed body'
+               '</failure>'
+               '<system-out>line one\nline two</system-out>'
+               '</testcase>\n'
+               '<testcase name="errs" classname="errs" status="run">'
+               '<error message="err msg"/>'
+               '<system-out>err output</system-out>'
+               '</testcase>\n'
+               '<testcase name="body" classname="body" status="run">'
+               '<failure message="m">body text here</failure>'
+               '</testcase>\n'
+               '<testcase name="bare" classname="bare" status="run">'
+               '<failure message="only msg"/>'
+               '</testcase>\n'
+               '<testcase name="two" classname="two" status="run">'
+               '<failure message="first msg"/>'
+               '<failure message="second msg"/>'
+               '<system-out>two out</system-out>'
+               '</testcase>\n'
+               '<testcase name="ok" classname="ok" status="run"/>'
+               '<testcase name="skip" classname="skip" '
+               'status="disabled"/>'
+               '</testsuite>\n</testsuites>\n')
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td)
+            set_junit(out, "test", xml)
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            cases = {c["name"]: c for c in self.model(dest)["cases"]
+                     if c["step"] == "test"}
+            fails = cases["fails"]
+            self.assertEqual(fails["message"], "assert failed")
+            self.assertEqual(fails["output"], "line one\nline two")
+            self.assertIs(fails["output_truncated"], False)
+            errs = cases["errs"]
+            self.assertEqual(errs["status"], "error")
+            self.assertEqual(errs["message"], "err msg")
+            self.assertEqual(errs["output"], "err output")
+            self.assertEqual(cases["body"]["output"],
+                             "body text here")
+            bare = cases["bare"]
+            self.assertEqual(bare["message"], "only msg")
+            self.assertNotIn("output", bare)
+            self.assertNotIn("output_truncated", bare)
+            self.assertEqual(cases["two"]["message"], "first msg")
+            self.assertEqual(cases["two"]["output"], "two out")
+            for name in ("ok", "skip"):
+                for key in ("message", "output", "output_truncated"):
+                    self.assertNotIn(key, cases[name])
+            for c in cases.values():
+                self.assertNotIn("suite level noise",
+                                 c.get("output") or "")
+            text = self.markdown(dest)
+            self.assertIn("Вывод непройденных тестов — в приложении "
+                          "В.", text)
+            for head in ("### В.1 `fails` — Release, не пройден",
+                         "### В.2 `errs` — Release, ошибка",
+                         "### В.3 `body` — Release, не пройден",
+                         "### В.4 `bare` — Release, не пройден",
+                         "### В.5 `two` — Release, не пройден"):
+                self.assertIn(head, text)
+            self.assertIn("Сообщение: assert failed", text)
+            self.assertIn("```\nline one\nline two\n```", text)
+            self.assertIn("```\nbody text here\n```", text)
+            self.assertIn("Сообщение: only msg", text)
+            self.assertIn("Сообщение: first msg", text)
+            self.assertIn("Вывод в протоколе отсутствует.", text)
+            self.assertNotIn("suite level noise", text)
+            self.assertNotIn("detailed body", text)
+
+    def test_appendix_v_output_bounds(self):
+        """output keeps the first 40 lines and at most 4000 chars;
+        output_truncated is set and the note names the evidence
+        file."""
+        many = "\n".join("line %02d" % i for i in range(1, 42))
+        wide = "x" * 4001
+        xml = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+               '<testsuites>\n<testsuite name="(empty)">\n'
+               '<testcase name="many" classname="many" status="run">'
+               '<failure message="m"/>'
+               '<system-out>' + many + '</system-out>'
+               '</testcase>\n'
+               '<testcase name="wide" classname="wide" status="run">'
+               '<failure message="m"/>'
+               '<system-out>' + wide + '</system-out>'
+               '</testcase>\n'
+               '</testsuite>\n</testsuites>\n')
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td)
+            set_junit(out, "test", xml)
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            cases = {c["name"]: c for c in self.model(dest)["cases"]
+                     if c["step"] == "test"}
+            self.assertEqual(len(cases["many"]["output"]
+                                 .split("\n")), 40)
+            self.assertTrue(cases["many"]["output_truncated"])
+            self.assertEqual(len(cases["wide"]["output"]), 4000)
+            self.assertTrue(cases["wide"]["output_truncated"])
+            text = self.markdown(dest)
+            self.assertEqual(
+                text.count("Вывод сокращён до первых 40 строк и 4000 "
+                           "знаков; полностью — в файле "
+                           "`tests/unit.xml`."), 2)
+            self.assertIn("line 40", text)
+            self.assertNotIn("line 41", text)
+
+    def test_appendix_v_output_sanitized(self):
+        """CR, U+2028 and U+2029 become line breaks, other control
+        characters spaces, tab survives, trailing whitespace is
+        stripped and blank edges dropped; the message collapses to
+        one line."""
+        xml = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+               '<testsuites>\n<testsuite name="(empty)">\n'
+               '<testcase name="ctl" classname="ctl" status="run">'
+               '<failure message="a&#x0D;b"/>'
+               '<system-out>a&#x7F;b&#x85;c&#x0D;d&#x2028;e\tf  '
+               '\n\n\ng&#x2029;h\n\n</system-out>'
+               '</testcase>\n'
+               '</testsuite>\n</testsuites>\n')
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(td)
+            set_junit(out, "test", xml)
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            case = [c for c in self.model(dest)["cases"]
+                    if c["step"] == "test"][0]
+            self.assertEqual(case["message"], "a b")
+            self.assertEqual(case["output"],
+                             "a b c\nd\ne\tf\n\n\ng\nh")
+            self.assertIs(case["output_truncated"], False)
+
+    def test_appendix_v_unparsed_builds(self):
+        """When cases were read but a test build's step produced
+        none (an ERROR step's JUnit is not read), appendix В names
+        the missing builds right after the intro; with no failed
+        cases left it still says so in the parsed-protocols
+        sentence."""
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(
+                td, verdicts={"san": "ERROR"})
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            text = self.markdown(dest)
+            self.assertIn(
+                "Для каждого непройденного теста приведены "
+                "сообщение и вывод теста из протокола.\n\n"
+                "Протоколы тестов не разобраны: сборка с "
+                "санитайзерами; см. раздел 10 "
+                "«Ограничения и непроверенное».", text)
+            self.assertLess(
+                text.index("Протоколы тестов не разобраны"),
+                text.index("### В.1"))
+            self.assertIn("### В.1 `test_b` — Release, не пройден",
+                          text)
+            self.assertIn("### В.2 `test_c` — Release, ошибка",
+                          text)
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(
+                td, verdicts={"test": "ERROR", "san": "ERROR"})
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            text = self.markdown(dest)
+            self.assertIn(
+                "Протоколы тестов не разобраны: Release, сборка с "
+                "санитайзерами; см. раздел 10 "
+                "«Ограничения и непроверенное».", text)
+            self.assertIn("В разобранных протоколах непройденных "
+                          "тестов нет.", text)
+            self.assertNotIn("### В.", text)
+
+    def test_appendix_v_no_cases(self):
+        """When no test/cov/san protocol was parsed at all,
+        appendix В says there is no case data and claims neither
+        'no failed tests' nor a list of missing builds."""
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.fixture(
+                td, verdicts={"test": "ERROR", "cov": "ERROR",
+                              "san": "ERROR"})
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            appendix = self.markdown(dest).split(
+                "## Приложение В", 1)[1]
+            self.assertIn(
+                "Нет данных об отдельных тестах (см. раздел 10 "
+                "«Ограничения и непроверенное»).", appendix)
+            self.assertNotIn("Непройденных тестов нет.", appendix)
+            self.assertNotIn("В разобранных протоколах", appendix)
+            self.assertNotIn("Протоколы тестов не разобраны",
+                             appendix)
+            self.assertNotIn("### В.", appendix)
+
+    def test_appendices_empty_states(self):
+        """Empty findings lists render 'Находок нет.', an unread
+        step's count reads 'нет данных' like section 7, and an
+        all-pass run renders the appendix В empty sentence; the old
+        protocol index heading is gone."""
+        with tempfile.TemporaryDirectory() as td:
+            out, vav, run = self.clean_run(
+                td, verdicts={"tidy": "ERROR"},
+                accepted_metrics={"findings": 0, "new": 0,
+                                  "accepted": 0, "known_defects": 0,
+                                  "stale": 0})
+            for step, metrics in (
+                    ("build", {"findings": 0, "warnings": 1,
+                               "warnings_outside": 0}),
+                    ("cppcheck", {"findings": 0, "files": 4}),
+                    ("fuzz", {"findings": 0, "targets": 1,
+                              "inputs": 9, "failing_inputs": 1,
+                              "sanitizer_reports": 1})):
+                write_jsonl(os.path.join(out, FINDINGS_FILES[step]),
+                            [])
+                refresh_step(out, step)
+                set_step_metrics(out, step, metrics)
+            dest = os.path.join(td, "dest")
+            r = run_report(out, vav, dest)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            text = self.markdown(dest)
+            self.assertEqual(text.count("Находок нет."), 3)
+            self.assertIn("Записей: нет данных.", text)
+            self.assertIn("### Б.3 Clang-tidy", text)
+            self.assertIn("В разобранных протоколах непройденных "
+                          "тестов нет.", text)
+            self.assertNotIn("Непройденных тестов нет.", text)
+            self.assertNotIn("Протоколы тестов не разобраны", text)
+            self.assertNotIn("Нет данных об отдельных тестах", text)
+            self.assertNotIn("Указатель протоколов", text)
+
 
 class MdEscapeTest(unittest.TestCase):
     """The single Markdown-escaping filter, unit-level (no deps)."""
@@ -2140,6 +2530,81 @@ class MdEscapeTest(unittest.TestCase):
     def test_none_and_numbers(self):
         self.assertEqual(report.md_escape(None), "")
         self.assertEqual(report.md_escape(7), "7")
+
+
+class SanitizerTest(unittest.TestCase):
+    """native_text and the appendix filters, unit-level (no deps)."""
+
+    def test_native_text_normalises(self):
+        out = report.native_text(
+            "a\r\nb\rc\u2028d\u2029e\x1b[31mf\x7fg\x01h\tend  \n\n")
+        self.assertEqual(out, "a\nb\nc\nd\nef g h\tend")
+
+    def test_native_text_edges(self):
+        # leading and trailing blank lines drop, interior ones stay,
+        # and only trailing whitespace is stripped per line
+        self.assertEqual(report.native_text("\n\n\na\n\n\nb\n \n\n"),
+                         "a\n\n\nb")
+        self.assertEqual(report.native_text("  x  \n  y"),
+                         "  x\n  y")
+        self.assertEqual(report.native_text(""), "")
+        self.assertEqual(report.native_text(None), "")
+
+    def test_native_message_one_line(self):
+        self.assertEqual(report.native_message("a\nb\tc"), "a b c")
+        self.assertEqual(report.native_message("  x  "), "x")
+        self.assertEqual(report.native_message(None), "")
+
+    def test_bounded_output(self):
+        out, trunc = report._bounded_output(
+            "\n".join("l%d" % i for i in range(41)))
+        self.assertTrue(trunc)
+        self.assertEqual(len(out.split("\n")), 40)
+        out, trunc = report._bounded_output("x" * 4001)
+        self.assertTrue(trunc)
+        self.assertEqual(len(out), 4000)
+        out, trunc = report._bounded_output("x" * 4000)
+        self.assertFalse(trunc)
+        self.assertEqual(len(out), 4000)
+        out, trunc = report._bounded_output("\n".join(["l"] * 40))
+        self.assertFalse(trunc)
+        self.assertEqual(len(out.split("\n")), 40)
+
+    def test_md_fence(self):
+        self.assertEqual(report.md_fence("a\nb"), "```\na\nb\n```")
+        self.assertEqual(report.md_fence("a```b"), "````\na```b\n````")
+        self.assertEqual(report.md_fence("a````b"),
+                         "`````\na````b\n`````")
+        self.assertEqual(report.md_fence("a\n\n"), "```\na\n```")
+        self.assertEqual(report.md_fence("`x`"), "```\n`x`\n```")
+
+    def test_finding_line(self):
+        f = {"file": "src/a.c", "line": 3, "col": 2, "message": "m"}
+        self.assertEqual(report.finding_line(f), "src/a.c:3:2: m")
+        f["col"] = 0
+        self.assertEqual(report.finding_line(f), "src/a.c:3: m")
+        f["col"] = 2
+        f["message"] = "a\nb\x01c\u2028d"
+        self.assertEqual(report.finding_line(f), "src/a.c:3:2: a b c d")
+
+    def test_finding_groups(self):
+        findings = [
+            {"step": "cppcheck", "rule": "b-rule", "file": "f2",
+             "line": 1, "col": 0, "fingerprint": "2" * 32,
+             "message": ""},
+            {"step": "cppcheck", "rule": "a-rule", "file": "f1",
+             "line": 2, "col": 1, "fingerprint": "1" * 32,
+             "message": ""},
+            {"step": "tidy", "rule": "x-rule", "file": "f",
+             "line": 1, "col": 0, "fingerprint": "3" * 32,
+             "message": ""}]
+        groups = report.finding_groups(findings, "cppcheck")
+        self.assertEqual([r for r, _ in groups],
+                         ["a-rule", "b-rule"])
+        rows = groups[0][1] + groups[1][1]
+        self.assertEqual([f["fingerprint"] for f in rows],
+                         ["1" * 32, "2" * 32])
+        self.assertEqual(report.finding_groups(findings, "fuzz"), [])
 
 
 if __name__ == "__main__":

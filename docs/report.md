@@ -36,8 +36,10 @@ Only verified sources are used: the run's records, the evidence files
 they list (JUnit XML for `test`/`cov`/`san`, `findings/*.jsonl` for
 `build`/`cppcheck`/`tidy`/`fuzz`, `logs/versions.txt` for the recorded
 timestamp, `provenance.txt` for the recorded git ids) and the three
-snapshot configs. No log is rendered; every case and finding lands
-in `report.json` with a locator.
+snapshot configs. The Markdown renders the findings as one-line
+`file:line:col: message` entries (appendix Б) and, for each failed or
+errored case, its message and bounded output (appendix В); every case
+and finding still lands in `report.json` with a locator.
 
 ## What it writes
 
@@ -48,6 +50,14 @@ is refused, and an ancestor symlink resolving into an input makes the
 path non-disjoint. The directory is created only after every check
 and the render succeeded; the two files are written exclusively, and
 a write failure removes only the files this call created.
+
+`REPORT.md` ends with appendices: А - the evidence registry; Б -
+every finding of the `build`/`cppcheck`/`tidy`/`fuzz` steps as
+`file:line:col: message` lines grouped by check and rule, with the
+verifier's decisions listed as bullets under their rule; В - for each
+failed or errored JUnit case, its message and bounded output, and a
+note when a test build's protocol was not parsed or no cases were
+read at all.
 
 Exit codes: `0` - the draft was delivered, whatever the recorded
 verdict (a FAIL, FINDINGS or ERROR run is a valid input and its
@@ -74,7 +84,16 @@ report-only dependencies the producers never import - and Python
   testsuite names), class, name, 1-based occurrence per (suite path,
   class, name), observed status (the same `case_verdict` logic
   `junit_summary.py` uses, counted once for the JUnit totals) and a
-  `#testcase[k]` locator. JUnit totals are cross-checked against the
+  `#testcase[k]` locator. A failed or errored case also carries
+  `message` (the `message` attribute of the first `<failure>` or
+  `<error>` child, collapsed to one line), `output` (the case's own
+  `<system-out>` text, or that child's body when the case has none -
+  sanitised, the first 40 lines and at most 4000 characters) and
+  `output_truncated`; passed and skipped cases carry none of the
+  three. `k` in `#testcase[k]` and `#row[k]` is the 1-based record
+  number in the file: `#testcase[2]` is the second testcase element
+  of the XML, `#row[2]` the second JSONL row of a findings list.
+  JUnit totals are cross-checked against the
   step's recorded metrics when present.
 - `findings[]` - every native JSONL row of the findings producers,
   parsed LF-line by LF-line with duplicate keys, non-integer numbers
